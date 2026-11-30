@@ -13,7 +13,7 @@ import type { EntityAccess } from "@/modules/documents/access";
 import { ensureSystemLocations, postMovementTx, reverseMovementTx } from "@/modules/inventory/engine";
 import { isOpenForReceipt, refreshPoReceiptStatus } from "@/modules/procurement/po";
 import { startOfToday } from "@/modules/tasks/rules";
-import { refreshChallanStatus } from "./challan";
+import { projectsOfLocations, refreshChallanStatus, refreshProjectDelivery } from "./challan";
 import { evaluateProof, missingProofMessage } from "./proof-rules";
 
 /** Mandatory proof for a receipt, from its current (non-deleted) attachments. */
@@ -32,7 +32,9 @@ async function assertProof(client: Tx | typeof db, grn: Parameters<typeof receip
  *   DRAFT → SUBMITTED (site engineer) → POSTED (verifier; stock increases) | REJECTED → (edit) → SUBMITTED
  *   POSTED → REVERSED (opposite stock entries; only if not billed and stock still available)
  * Stock increases ONLY at posting, ONLY by the accepted quantity, ONLY at the receiving
- * location (a site delivery lands in the site store, never in the central warehouse).
+ * location. A PO delivery lands at the PO's delivery location (the project site store) by default;
+ * the receiver may instead take it into an active warehouse (e.g. material ordered beyond the site's
+ * need). Warehouse stock is general stock: it reaches the project only when issued on a challan.
  */
 
 const optId = uuid.optional().nullable().or(z.literal("")).transform((v) => (v ? v : null));
@@ -42,6 +44,8 @@ export const grnSchema = z.object({
   clientKey: z.string().uuid(),
   poId: optId,
   challanId: optId,
+  /** PO receipts only: where the material is taken into stock. Empty = the PO's delivery location. */
+  locationId: optId,
   receiptDate: dateString,
   supplierChallanNo: optionalText("Supplier challan no.", 60),
   supplierInvoiceNo: optionalText("Supplier invoice no.", 60),
@@ -112,6 +116,18 @@ function headerFrom(source: Source) {
   return { poId: null, challanId: c.id, projectId: c.toLocation?.projectId ?? c.projectId, locationId: c.toLocationId!, partyId: null };
 }
 
+/**
+ * Receiving location. Challans always land at their destination. A PO lands at its delivery location
+ * unless the receiver picks an active warehouse instead.
+ */
+async function resolveLocation(actor: Actor, source: Source, requested: string | null, client: Tx | typeof db = db) {
+  if (source.kind === "challan") return source.challan.toLocationId!;
+  if (!requested || requested === source.po.deliveryLocationId) return source.po.deliveryLocationId;
+  const loc = await client.stockLocation.findFirst({ where: { id: requested, organizationId: actor.organizationId, status: "ACTIVE", type: "WAREHOUSE" }, select: { id: true } });
+  if (!loc) throw new ValidationError("Receive into the PO's delivery location or an active warehouse.", { locationId: "Choose the site store or a warehouse." });
+  return loc.id;
+}
+
 /** Creates (or, for a repeated client key, returns) a site receipt. Duplicate taps never create two GRNs. */
 export async function createGrn(actor: Actor, input: unknown) {
   requirePermission(actor, "grn.create");
@@ -120,7 +136,7 @@ export async function createGrn(actor: Actor, input: unknown) {
   if (existing) return { ...existing, duplicate: true };
   const settings = await getCommercialSettings(actor.organizationId);
   const source = await loadSource(actor, data);
-  const head = headerFrom(source);
+  const head = { ...headerFrom(source), locationId: await resolveLocation(actor, source, data.locationId) };
   if (head.projectId) await assertProjectUsable(actor, head.projectId);
   const lines = await buildLines(source, data.lines, settings.allowReceiptOnUnapprovedPo);
   // Proof is mandatory for supplier receipts and is uploaded to the saved draft, so a brand-new
@@ -177,9 +193,10 @@ export async function updateGrn(actor: Actor, id: string, version: number, input
   const settings = await getCommercialSettings(actor.organizationId);
   const source = await loadSource(actor, data);
   const lines = await buildLines(source, data.lines, settings.allowReceiptOnUnapprovedPo);
+  const locationId = await resolveLocation(actor, source, data.locationId);
   if (data.submit) await assertProof(db, { id, poId: grn.poId, challanId: grn.challanId, lines: lines.map((l) => ({ damagedQty: String(l.damagedQty ?? "0"), rejectedQty: String(l.rejectedQty ?? "0") })) });
   await db.$transaction(async (tx) => {
-    await transition(tx.grn, { id, organizationId: actor.organizationId, version }, ["DRAFT", "REJECTED"], { receiptDate: toDbDate(data.receiptDate)!, supplierChallanNo: data.supplierChallanNo, supplierInvoiceNo: data.supplierInvoiceNo, vehicleNo: data.vehicleNo, receivedByName: data.receivedByName, remarks: data.remarks, latitude: data.latitude, longitude: data.longitude, status: data.submit ? "SUBMITTED" : "DRAFT", submittedById: data.submit ? actor.id : null, submittedAt: data.submit ? new Date() : null, statusNote: null }, "receipt");
+    await transition(tx.grn, { id, organizationId: actor.organizationId, version }, ["DRAFT", "REJECTED"], { locationId, receiptDate: toDbDate(data.receiptDate)!, supplierChallanNo: data.supplierChallanNo, supplierInvoiceNo: data.supplierInvoiceNo, vehicleNo: data.vehicleNo, receivedByName: data.receivedByName, remarks: data.remarks, latitude: data.latitude, longitude: data.longitude, status: data.submit ? "SUBMITTED" : "DRAFT", submittedById: data.submit ? actor.id : null, submittedAt: data.submit ? new Date() : null, statusNote: null }, "receipt");
     await tx.grnLine.deleteMany({ where: { grnId: id } });
     await tx.grnLine.createMany({ data: lines.map((l) => ({ ...l, grnId: id })) });
     await writeAudit({ organizationId: actor.organizationId, actorId: actor.id, action: "grn.updated", entityType: "grn", entityId: id, projectId: grn.projectId, summary: `Edited receipt ${grn.number}${data.submit ? " and confirmed it" : ""}` }, tx);
@@ -251,6 +268,7 @@ async function postGrnTx(tx: Tx, actor: Actor, grn: Awaited<ReturnType<typeof lo
       }
       await refreshChallanStatus(tx, grn.challanId);
     }
+    await refreshProjectDelivery(tx, [grn.projectId, ...(await projectsOfLocations(tx, [grn.locationId]))]);
     await writeAudit({ organizationId: actor.organizationId, actorId: actor.id, action: "grn.posted", entityType: "grn", entityId: id, projectId: grn.projectId, summary: `Posted receipt ${grn.number}${poNumber ? ` against ${poNumber}` : ""} to stock` }, tx);
   }
 }
@@ -296,6 +314,7 @@ export async function grnAction(actor: Actor, id: string, action: "submit" | "re
     }
     if (grn.poId) await refreshPoReceiptStatus(tx, grn.poId);
     if (grn.challanId) await refreshChallanStatus(tx, grn.challanId);
+    await refreshProjectDelivery(tx, [grn.projectId, ...(await projectsOfLocations(tx, [grn.locationId]))]);
     await log(tx, "Reversed");
   });
 }
@@ -336,11 +355,13 @@ export async function receiptSource(actor: Actor, kind: "po" | "challan", id: st
   const ibs = await db.itemBrand.findMany({ where: { id: { in: ibIds } }, select: { id: true, item: { select: { name: true, code: true, unit: true, images: { select: { path: true }, orderBy: { sortOrder: "asc" }, take: 1 } } }, brand: { select: { name: true } } } });
   const name = new Map(ibs.map((i) => [i.id, i]));
   if (source.kind === "po") {
-    const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { party: { select: { name: true } }, deliveryLocation: { select: { name: true } }, project: { select: { id: true, code: true, name: true } } } });
-    return { kind, id, number: po.number, status: po.status, party: po.party.name, location: po.deliveryLocation.name, project: po.project, lines: source.po.lines.map((l) => ({ sourceLineId: l.id, itemBrandId: l.itemBrandId, item: { name: name.get(l.itemBrandId)!.item.name, code: name.get(l.itemBrandId)!.item.code, unit: name.get(l.itemBrandId)!.item.unit }, image: name.get(l.itemBrandId)!.item.images[0]?.path ?? null, brand: name.get(l.itemBrandId)!.brand.name, ordered: dec3(l.quantity), alreadyAccepted: dec3(l.acceptedQty), expected: pendingOnPoLine(l) })) };
+    const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { party: { select: { name: true } }, deliveryLocation: { select: { name: true, type: true } }, project: { select: { id: true, code: true, name: true } } } });
+    const warehouses = await db.stockLocation.findMany({ where: { organizationId: actor.organizationId, status: "ACTIVE", type: "WAREHOUSE", id: { not: po.deliveryLocationId } }, orderBy: { name: "asc" }, select: { id: true, name: true } });
+    const locationOptions = [{ id: po.deliveryLocationId, name: po.deliveryLocation.name, kind: po.deliveryLocation.type === "SITE" ? ("site" as const) : ("warehouse" as const) }, ...warehouses.map((w) => ({ ...w, kind: "warehouse" as const }))];
+    return { kind, id, number: po.number, status: po.status, party: po.party.name, location: po.deliveryLocation.name, locationId: po.deliveryLocationId, locationOptions, project: po.project, lines: source.po.lines.map((l) => ({ sourceLineId: l.id, itemBrandId: l.itemBrandId, item: { name: name.get(l.itemBrandId)!.item.name, code: name.get(l.itemBrandId)!.item.code, unit: name.get(l.itemBrandId)!.item.unit }, image: name.get(l.itemBrandId)!.item.images[0]?.path ?? null, brand: name.get(l.itemBrandId)!.brand.name, ordered: dec3(l.quantity), alreadyAccepted: dec3(l.acceptedQty), expected: pendingOnPoLine(l) })) };
   }
   const c = await db.challan.findUniqueOrThrow({ where: { id }, include: { fromLocation: { select: { name: true } }, toLocation: { select: { name: true } }, project: { select: { id: true, code: true, name: true } } } });
-  return { kind, id, number: c.number, status: c.status, party: c.fromLocation?.name ?? "—", location: c.toLocation?.name ?? "—", project: c.project, lines: source.challan.lines.map((l) => ({ sourceLineId: l.id, itemBrandId: l.itemBrandId, item: { name: name.get(l.itemBrandId)!.item.name, code: name.get(l.itemBrandId)!.item.code, unit: name.get(l.itemBrandId)!.item.unit }, image: name.get(l.itemBrandId)!.item.images[0]?.path ?? null, brand: name.get(l.itemBrandId)!.brand.name, ordered: dec3(l.quantity), alreadyAccepted: dec3(l.receivedQty), expected: inTransitOnChallanLine(l) })) };
+  return { kind, id, number: c.number, status: c.status, party: c.fromLocation?.name ?? "—", location: c.toLocation?.name ?? "—", locationId: c.toLocationId, locationOptions: [] as { id: string; name: string; kind: "site" | "warehouse" }[], project: c.project, lines: source.challan.lines.map((l) => ({ sourceLineId: l.id, itemBrandId: l.itemBrandId, item: { name: name.get(l.itemBrandId)!.item.name, code: name.get(l.itemBrandId)!.item.code, unit: name.get(l.itemBrandId)!.item.unit }, image: name.get(l.itemBrandId)!.item.images[0]?.path ?? null, brand: name.get(l.itemBrandId)!.brand.name, ordered: dec3(l.quantity), alreadyAccepted: dec3(l.receivedQty), expected: inTransitOnChallanLine(l) })) };
 }
 
 export async function getGrn(actor: Actor, id: string) {

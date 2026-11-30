@@ -13,6 +13,7 @@ import type { EntityAccess } from "@/modules/documents/access";
 import { ensureSiteLocation, ensureSystemLocations, postMovementTx } from "@/modules/inventory/engine";
 import { startOfToday } from "@/modules/tasks/rules";
 import { advanceProjectStatus } from "@/modules/projects/lifecycle";
+import { soBillingPosition } from "@/modules/sales/so-running-bill";
 
 /**
  * Delivery challans.
@@ -218,26 +219,64 @@ export async function dispatchChallanTx(tx: Tx, actor: Actor, c: Prisma.ChallanG
           const [sl] = await tx.$queryRaw<{ quantity: string; delivered_qty: string; returned_qty: string }[]>`SELECT quantity::text, delivered_qty::text, returned_qty::text FROM so_lines WHERE id = ${l.soLineId}::uuid FOR UPDATE`;
           const net = subQty(sl!.delivered_qty, sl!.returned_qty);
           if (cmpQty(addQty(net, dec3(l.quantity)), sl!.quantity) > 0) throw new ValidationError(`Line ${l.lineNo}: delivery exceeds the sales-order quantity (${sl!.quantity}, delivered ${net}).`);
-          await tx.soLine.update({ where: { id: l.soLineId }, data: { deliveredQty: { increment: dec3(l.quantity) } } });
         }
       }
     }
-    if (c.soId) await refreshSoFulfilment(tx, c.soId);
+    // delivered_qty is recomputed from the stock movements just posted (no separate increment here).
+    const soProject = c.soId ? (await tx.salesOrder.findUnique({ where: { id: c.soId }, select: { projectId: true } }))?.projectId : null;
+    await refreshProjectDelivery(tx, [c.projectId, soProject, ...(await projectsOfLocations(tx, [c.fromLocationId, c.toLocationId]))]);
     await writeAudit({ organizationId: actor.organizationId, actorId: actor.id, action: "challan.dispatched", entityType: "challan", entityId: c.id, projectId: c.projectId, summary: `Dispatched challan ${c.number}${internal ? " (stock now in transit)" : ""}` }, tx);
   }
 }
 
+/** Re-syncs delivery on every open sales order of the sales order's project (see refreshProjectDelivery). */
 export async function refreshSoFulfilment(tx: Tx, soId: string) {
-  const so = await tx.salesOrder.findUnique({ where: { id: soId }, include: { lines: true } });
-  if (!so || !["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED"].includes(so.status)) return;
-  const net = (l: (typeof so.lines)[number]) => subQty(dec3(l.deliveredQty), dec3(l.returnedQty));
-  const any = so.lines.some((l) => cmpQty(net(l), "0") > 0);
-  const all = so.lines.every((l) => cmpQty(net(l), dec3(l.quantity)) >= 0);
-  const status = all ? "FULFILLED" : any ? "PARTIALLY_FULFILLED" : "APPROVED";
-  if (status !== so.status) {
-    await tx.salesOrder.update({ where: { id: soId }, data: { status, version: { increment: 1 } } });
-    await advanceProjectStatus(tx, so.projectId, null);
+  const so = await tx.salesOrder.findUnique({ where: { id: soId }, select: { projectId: true } });
+  if (so) await refreshProjectDelivery(tx, [so.projectId]);
+}
+
+/**
+ * Keeps so_lines.delivered_qty and the sales-order status in step with what actually reached the project:
+ * the same figure running bills use (soBillingPosition — dispatched site challans, direct supplier-to-site
+ * receipts, client deliveries, net of returns / transfers out). Untraced deliveries are shared FIFO across
+ * the project's orders, so every open order of the project is refreshed together. Call it after any
+ * document that moves stock into or out of a project site.
+ */
+export async function refreshProjectDelivery(tx: Tx, projectIds: (string | null | undefined)[]) {
+  for (const projectId of new Set(projectIds.filter((p): p is string => !!p))) {
+    // CLOSED orders keep their delivered quantity in sync (requirements use it) but never change status.
+    const sos = await tx.salesOrder.findMany({ where: { projectId, status: { in: ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"] } }, orderBy: { createdAt: "asc" }, select: { id: true, status: true } });
+    let changed = false;
+    for (const s of sos) {
+      const { so, lines } = await soBillingPosition(tx, s.id);
+      const byId = new Map(so.lines.map((l) => [l.id, l]));
+      const material = lines.filter((p) => p.kind === "MATERIAL" && byId.get(p.soLineId)?.itemBrandId);
+      for (const p of material) {
+        const l = byId.get(p.soLineId)!;
+        // delivered_qty − returned_qty is the net delivered quantity everywhere it is read.
+        const target = addQty(p.delivered, dec3(l.returnedQty));
+        if (cmpQty(target, dec3(l.deliveredQty)) !== 0) await tx.soLine.update({ where: { id: l.id }, data: { deliveredQty: target } });
+      }
+      // Status follows material only (services / installation are never delivered on a challan).
+      if (!material.length || s.status === "CLOSED") continue;
+      const any = material.some((p) => cmpQty(p.delivered, "0") > 0);
+      const all = material.every((p) => cmpQty(p.delivered, p.contractQty) >= 0);
+      const status = all ? "FULFILLED" : any ? "PARTIALLY_FULFILLED" : "APPROVED";
+      if (status !== s.status) {
+        await tx.salesOrder.update({ where: { id: s.id }, data: { status, version: { increment: 1 } } });
+        changed = true;
+      }
+    }
+    if (changed) await advanceProjectStatus(tx, projectId, null);
   }
+}
+
+/** Projects whose site store is one of these locations. */
+export async function projectsOfLocations(tx: Tx, locationIds: (string | null | undefined)[]) {
+  const ids = [...new Set(locationIds.filter((l): l is string => !!l))];
+  if (!ids.length) return [];
+  const locs = await tx.stockLocation.findMany({ where: { id: { in: ids }, type: "SITE", projectId: { not: null } }, select: { projectId: true } });
+  return locs.map((l) => l.projectId!);
 }
 
 /** Internal challans: derive receipt status from line counters (called by GRN posting / reversal). */
@@ -298,6 +337,7 @@ export async function challanAction(actor: Actor, id: string, action: "dispatch"
       }
       await tx.challanLine.update({ where: { id: l.id }, data: { writtenOffQty: { increment: left } } });
     }
+    await refreshProjectDelivery(tx, [c.projectId, ...(await projectsOfLocations(tx, [c.fromLocationId, c.toLocationId]))]);
     await writeAudit({ organizationId: actor.organizationId, actorId: actor.id, action: "challan.discrepancy_closed", entityType: "challan", entityId: id, projectId: c.projectId, summary: `Closed transit discrepancy on ${c.number} (${resolution === "RETURN" ? "returned to source" : "written off"}) – ${opts.note}` }, tx);
   });
 }

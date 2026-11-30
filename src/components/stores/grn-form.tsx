@@ -1,9 +1,10 @@
 "use client";
 
-import { Camera, CheckCheck, Loader2, MapPin, Save } from "lucide-react";
+import { Camera, CheckCheck, Loader2, MapPin, Save, Warehouse } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
+import { SingleSelect } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +21,9 @@ export type ReceiptSourceView = {
   number: string;
   party: string;
   location: string;
+  locationId?: string | null;
+  /** PO receipts: the PO's delivery location first, then active warehouses. Empty = fixed destination. */
+  locationOptions?: { id: string; name: string; kind: "site" | "warehouse" }[];
   project: { id: string; code: string; name: string } | null;
   lines: { sourceLineId: string; item: { name: string; code: string; unit: string }; image?: string | null; brand: string; ordered: string; alreadyAccepted: string; expected: string }[];
 };
@@ -35,17 +39,21 @@ function accepted(l: LineState) {
 }
 
 /** Mobile-first receipt form. One client key per form mount makes repeated taps / retries idempotent. */
-export function GrnForm({ source, header, lines: initialLines, grnId, version }: { source: ReceiptSourceView; header: GrnHeader; lines?: Record<string, LineState>; grnId?: string; version?: number }) {
+export function GrnForm({ source, header, lines: initialLines, grnId, version, locationId: initialLocationId }: { source: ReceiptSourceView; header: GrnHeader; lines?: Record<string, LineState>; grnId?: string; version?: number; locationId?: string | null }) {
   const router = useRouter();
   const [clientKey] = useState(() => crypto.randomUUID());
   const [h, setH] = useState<GrnHeader>(header);
   const [lines, setLines] = useState<Record<string, LineState>>(() => initialLines ?? Object.fromEntries(source.lines.map((l) => [l.sourceLineId, { received: cmpQty(l.expected, "0") > 0 ? l.expected : "0", damaged: "0", rejected: "0", remarks: "" }])));
+  const [locationId, setLocationId] = useState<string | null>(initialLocationId ?? source.locationId ?? null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"draft" | "submit" | null>(null);
   const [locating, setLocating] = useState(false);
   const [dirty, setDirty] = useState(false);
   useUnsavedWarning(dirty && !busy);
   const challan = source.kind === "challan";
+  const locOptions = source.locationOptions ?? [];
+  const dest = locOptions.find((o) => o.id === locationId);
+  const toWarehouse = !challan && dest?.kind === "warehouse" && locOptions[0]?.kind === "site";
   const setHead = (p: Partial<GrnHeader>) => {
     setDirty(true);
     setH((s) => ({ ...s, ...p }));
@@ -78,6 +86,7 @@ export function GrnForm({ source, header, lines: initialLines, grnId, version }:
       clientKey,
       poId: challan ? null : source.id,
       challanId: challan ? source.id : null,
+      locationId: challan ? null : locationId,
       ...h,
       submit,
       lines: source.lines.map((l) => {
@@ -105,12 +114,27 @@ export function GrnForm({ source, header, lines: initialLines, grnId, version }:
         <p className="text-xs text-muted-foreground">{challan ? "Receiving transfer challan — material photos and the signed challan are required to confirm the receipt" : "Receiving purchase order — material photos and the supplier's delivery challan are required to confirm the receipt"}</p>
         <p className="text-lg font-semibold">{source.number}</p>
         <p>
-          From <span className="font-medium">{source.party}</span> → <span className="font-medium">{source.location}</span>
+          From <span className="font-medium">{source.party}</span> → <span className="font-medium">{dest?.name ?? source.location}</span>
         </p>
         {source.project && (
           <p className="text-muted-foreground">
             Project {source.project.code} – {source.project.name}
           </p>
+        )}
+        {!challan && locOptions.length > 1 && (
+          <div className="mt-3 border-t pt-3">
+            <label htmlFor="grn-loc" className="mb-1 block text-xs font-medium text-muted-foreground">
+              Receive into
+            </label>
+            <SingleSelect id="grn-loc" allowClear={false} options={locOptions.map((o) => ({ value: o.id, label: o.name, hint: o.kind === "site" ? "Site store" : "Warehouse" }))} value={locationId} onChange={(v) => { setDirty(true); setLocationId(v); }} invalid={!!errors.locationId} />
+            {errors.locationId && <p className="mt-1 text-xs text-destructive">{errors.locationId}</p>}
+            {toWarehouse && (
+              <p className="mt-2 flex gap-2 text-xs text-muted-foreground">
+                <Warehouse className="mt-0.5 size-3.5 shrink-0" />
+                Goes into warehouse stock, not the site. It counts towards the project (and its running bills) only when you issue it to site on a challan.
+              </p>
+            )}
+          </div>
         )}
       </div>
 
@@ -129,7 +153,7 @@ export function GrnForm({ source, header, lines: initialLines, grnId, version }:
           </div>
         </div>
         <p className="text-sm text-muted-foreground">
-          Enter what physically arrived. {challan ? "Damaged material goes to quarantine; anything short stays “in transit” until the store closes the challan." : "Only accepted quantity is added to site stock. Damaged or rejected material is recorded but not added."}
+          Enter what physically arrived. {challan ? "Damaged material goes to quarantine; anything short stays “in transit” until the store closes the challan." : `Only accepted quantity is added to ${toWarehouse ? "warehouse" : "site"} stock. Damaged or rejected material is recorded but not added.`}
         </p>
         {source.lines.map((l, i) => {
           const x = lines[l.sourceLineId]!;

@@ -4,6 +4,7 @@ import { ConflictError, ForbiddenError, NotFoundError, ValidationError, isUnique
 import { can, type Actor, type PermissionKey } from "@/lib/permissions/definitions";
 import { toDbDate } from "@/lib/validations/common";
 import { startOfToday } from "@/modules/tasks/rules";
+import { projectsOfLocations, refreshProjectDelivery } from "@/modules/stores/challan";
 import * as repo from "./repository";
 import { directionFor } from "./rules";
 import { brandInputSchema, brandListQuerySchema, itemInputSchema, itemListQuerySchema, ledgerQuerySchema, linkBrandSchema, movementSchema, stockQuerySchema } from "./validation";
@@ -205,7 +206,11 @@ export async function postStockMovement(actor: Actor, input: unknown, evidence?:
     reason: data.reason,
     idempotencyKey: data.idempotencyKey,
     sourceType: "manual",
-  }, (tx, txn) => storeEvidenceTx(tx, actor, { entityType: "stock_txn", entityId: txn.id, projectId: null, label: `stock entry ${txn.code}`, category: "OTHER", description: `Evidence: ${data.reason}`, fileName: evidence.fileName, bytes: evidence.bytes }));
+  }, async (tx, txn) => {
+    await storeEvidenceTx(tx, actor, { entityType: "stock_txn", entityId: txn.id, projectId: null, label: `stock entry ${txn.code}`, category: "OTHER", description: `Evidence: ${data.reason}`, fileName: evidence.fileName, bytes: evidence.bytes });
+    // A manual entry at a project's site store can change what counts as delivered on its sales orders.
+    await refreshProjectDelivery(tx, await projectsOfLocations(tx, [data.locationId]));
+  });
 }
 
 export async function getStockSummary(actor: Actor, rawQuery: unknown) {

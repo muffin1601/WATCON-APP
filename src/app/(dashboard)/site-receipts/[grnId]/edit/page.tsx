@@ -30,6 +30,7 @@ export default async function EditGrnPage({ params }: PageProps<"/site-receipts/
         grnId={grn.id}
         version={grn.version}
         source={source}
+        locationId={grn.location.id}
         lines={lines}
         header={{ receiptDate: grn.receiptDate.toISOString().slice(0, 10), supplierChallanNo: grn.supplierChallanNo ?? "", supplierInvoiceNo: grn.supplierInvoiceNo ?? "", vehicleNo: grn.vehicleNo ?? "", receivedByName: grn.receivedByName ?? "", remarks: grn.remarks ?? "", latitude: grn.latitude ?? "", longitude: grn.longitude ?? "" }}
       />

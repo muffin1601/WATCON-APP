@@ -8,6 +8,7 @@ import { can, type Actor } from "@/lib/permissions/definitions";
 import { optionalText, text, uuid, dateString, toDbDate } from "@/lib/validations/common";
 import { assertProjectUsable, assertProjectVisible, dec3, parseInput, projectRequiredScoped, requirePermission } from "@/modules/commercial/core";
 import { startOfToday } from "@/modules/tasks/rules";
+import { projectsOfLocations, refreshProjectDelivery } from "@/modules/stores/challan";
 import { ensureSiteLocation, ensureSystemLocations, postMovementTx, reverseMovementTx } from "./engine";
 import { fromMilli, toMilli } from "./rules";
 import { quantity } from "./validation";
@@ -209,7 +210,11 @@ export async function reverseStockEntry(actor: Actor, txnId: string, input: unkn
   const t = await db.stockTransaction.findFirst({ where: { id: txnId, organizationId: actor.organizationId }, select: { sourceType: true, type: true } });
   if (!t) throw new NotFoundError("Stock entry");
   if (t.sourceType && t.sourceType !== "manual" && t.sourceType !== "project") throw new ValidationError("This entry was posted by a document. Reverse or cancel the source document instead.");
-  return db.$transaction((tx) => reverseMovementTx(tx, actor.organizationId, actor.id, txnId, data.reason, startOfToday()));
+  return db.$transaction(async (tx) => {
+    const r = await reverseMovementTx(tx, actor.organizationId, actor.id, txnId, data.reason, startOfToday());
+    await refreshProjectDelivery(tx, await projectsOfLocations(tx, [r.locationId]));
+    return r;
+  });
 }
 
 export function locationCapabilities(actor: Actor) {

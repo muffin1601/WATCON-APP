@@ -10,7 +10,7 @@ import { dateString, optionalText, text, toDbDate, uuid } from "@/lib/validation
 import { assertProjectUsable, assertProjectVisible, dec2, dec3, dec4, getCommercialSettings, isSuperAdmin, parseInput, projectRequiredScoped, requireAnyPermission, requirePermission, requireSuperAdmin, transition } from "@/modules/commercial/core";
 import { gstRateField, optPct, priceDocument, projectIdField, qtyField, rateField } from "@/modules/commercial/pricing";
 import type { EntityAccess } from "@/modules/documents/access";
-import { refreshSoFulfilment } from "@/modules/stores/challan";
+import { refreshProjectDelivery, refreshSoFulfilment } from "@/modules/stores/challan";
 import { soQtyByLine } from "./client-po";
 import { loadClient, lockClientPo, optDate, optId } from "./shared";
 import { advanceProjectStatus } from "@/modules/projects/lifecycle";
@@ -323,6 +323,8 @@ export async function salesOrderAction(actor: Actor, id: string, action: SoActio
           await log(tx, "Confirmed", ` (₹${dec2(so.total)}) — now locked; changes need a Super Admin-approved amendment`);
           await syncRequirementsFromSo(tx, actor.organizationId, actor.id, so.projectId);
           await advanceProjectStatus(tx, so.projectId, actor.id);
+          // Material already at site (untraced deliveries) counts towards the newly confirmed order.
+          await refreshSoFulfilment(tx, so.id);
         } else {
           await transition(tx.salesOrder, w, ["PENDING_APPROVAL"], { status: "REJECTED", statusNote: opts.note }, "sales order");
           await log(tx, "Rejected");
@@ -335,6 +337,8 @@ export async function salesOrderAction(actor: Actor, id: string, action: SoActio
         await transition(tx.salesOrder, w, LOCKED, { status: "CLOSED", statusNote: opts.note }, "sales order");
         await tx.soAmendmentRequest.updateMany({ where: { soId: id, status: "PENDING" }, data: { status: "WITHDRAWN", decisionNote: "Sales order closed", decidedAt: new Date() } });
         await log(tx, "Closed");
+        // Sync delivered quantities first: a closed order's requirements drop to what was delivered.
+        await refreshProjectDelivery(tx, [so.projectId]);
         await syncRequirementsFromSo(tx, actor.organizationId, actor.id, so.projectId);
         await advanceProjectStatus(tx, so.projectId, actor.id);
       });
@@ -591,7 +595,7 @@ export async function listSalesOrders(actor: Actor, raw: unknown) {
   };
   const [total, rows, byStatus, pendingAmendments] = await Promise.all([
     db.salesOrder.count({ where }),
-    db.salesOrder.findMany({ where, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { project: { select: { id: true, code: true } }, party: { select: { id: true, name: true } }, clientPo: { select: { number: true } }, lines: { select: { quantity: true, deliveredQty: true, returnedQty: true } }, amendmentRequests: { where: { status: "PENDING" }, select: { id: true } } } }),
+    db.salesOrder.findMany({ where, orderBy: [{ orderDate: "desc" }, { createdAt: "desc" }], skip: (q.page - 1) * q.pageSize, take: q.pageSize, include: { project: { select: { id: true, code: true } }, party: { select: { id: true, name: true } }, clientPo: { select: { number: true } }, lines: { select: { kind: true, itemBrandId: true, quantity: true, deliveredQty: true, returnedQty: true } }, amendmentRequests: { where: { status: "PENDING" }, select: { id: true } } } }),
     db.salesOrder.groupBy({ by: ["status"], where: base, _count: true, _sum: { total: true } }),
     db.soAmendmentRequest.count({ where: { status: "PENDING", so: base } }),
   ]);
@@ -601,8 +605,11 @@ export async function listSalesOrders(actor: Actor, raw: unknown) {
     pageSize: q.pageSize,
     pendingAmendments,
     rows: rows.map((r) => {
-      const qty = r.lines.reduce((a, l) => a + Number(l.quantity), 0);
-      const del = r.lines.reduce((a, l) => a + Number(l.deliveredQty) - Number(l.returnedQty), 0);
+      // Material lines only (services are never delivered); average share delivered per line, as on the order page.
+      const mat = r.lines.filter((l) => l.kind === "MATERIAL" && l.itemBrandId && Number(l.quantity) > 0);
+      const share = mat.reduce((a, l) => a + Math.min(Math.max(Number(l.deliveredQty) - Number(l.returnedQty), 0), Number(l.quantity)) / Number(l.quantity), 0);
+      const qty = mat.length;
+      const del = share;
       return { id: r.id, number: r.number, revision: r.revision, status: r.status, orderDate: r.orderDate.toISOString(), deliveryDate: r.deliveryDate?.toISOString() ?? null, total: dec2(r.total), party: r.party, project: r.project, clientPo: r.clientPo?.number ?? null, fulfilledPct: qty > 0 ? Math.min(100, Math.round((del / qty) * 100)) : 0, pendingAmendment: r.amendmentRequests.length > 0 };
     }),
     byStatus: Object.fromEntries(byStatus.map((b) => [b.status, { count: b._count, total: dec2(b._sum.total) }])) as Record<string, { count: number; total: string }>,

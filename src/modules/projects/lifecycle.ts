@@ -7,7 +7,8 @@ import { db, type Tx } from "@/lib/db";
  *
  * Progress = value delivered to the client ÷ sales order value, over the project's approved
  * sales orders and their material lines (lines with an item; services can't be delivered by
- * challan). Delivered quantity is net of returns and capped at the ordered quantity; values use
+ * challan). Delivered quantity (so_lines.delivered_qty, synced from site challans, direct site
+ * receipts and client deliveries net of returns) is capped at the ordered quantity; values use
  * the saved line taxable amounts. Projects without a sales order fall back to task progress.
  */
 
@@ -19,6 +20,7 @@ export type DeliveryProgress = { progress: number; orderValue: string; delivered
 export async function deliveryProgressByProject(projectIds: string[]): Promise<Map<string, DeliveryProgress>> {
   const map = new Map<string, DeliveryProgress>();
   if (!projectIds.length) return map;
+  // so_lines.delivered_qty is kept in sync with soBillingPosition by refreshProjectDelivery (stores/challan).
   const rows = await db.$queryRaw<{ project_id: string; order_value: string; delivered_value: string }[]>`
     SELECT so.project_id::text AS project_id,
            COALESCE(SUM(l.taxable), 0)::text AS order_value,
@@ -30,6 +32,7 @@ export async function deliveryProgressByProject(projectIds: string[]): Promise<M
     WHERE so.project_id = ANY(${projectIds}::uuid[])
       AND so.status::text = ANY(${DRIVING_SO}::text[])
       AND l.item_brand_id IS NOT NULL
+      AND l.kind::text = 'MATERIAL'
     GROUP BY so.project_id`;
   for (const r of rows) {
     const order = Number(r.order_value);
