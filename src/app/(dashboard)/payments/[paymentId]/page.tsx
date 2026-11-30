@@ -66,7 +66,7 @@ export default async function PaymentPage({ params }: PageProps<"/payments/[paym
         </p>
       )}
       {p.status === "CANCELLED" && (
-        <p className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm">
+        <p className="mb-4 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-900 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-100">
           Cancelled by {p.cancelledBy?.fullName} on {formatDateTime(p.cancelledAt)}: {p.cancelReason}
         </p>
       )}

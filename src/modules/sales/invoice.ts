@@ -324,6 +324,15 @@ export async function invoicePrefill(actor: Actor, opts: { raBillId?: string | n
   if (opts.soId) {
     const so = await db.salesOrder.findFirst({ where: { AND: [{ id: opts.soId }, projectRequiredScoped(actor) as Prisma.SalesOrderWhereInput] }, include: { party: { select: { name: true, stateCode: true, paymentTermsDays: true } }, project: { select: { id: true, code: true, name: true } }, lines: { orderBy: { lineNo: "asc" } } } });
     if (!so) throw new NotFoundError("Sales order");
+    // Orders billed by running bills are invoiced from each certified bill, never directly (see createInvoice).
+    const ras = await db.raBill.findMany({ where: { soId: so.id, status: { not: "CANCELLED" } }, orderBy: { raNumber: "asc" }, select: { id: true, number: true, raNumber: true, status: true } });
+    if (ras.length) {
+      const due = ras.find((r) => r.status === "CLIENT_CERTIFIED");
+      const blocker = due
+        ? `${so.number} is billed by running bills. ${due.number} (RA-${due.raNumber}) is certified — raise its invoice from the running bill.`
+        : `${so.number} is billed by running bills. Certify the latest running bill (or generate the next one) and invoice it from there.`;
+      return { source: "SO" as const, id: so.id, title: so.number, project: so.project, party: so.party.name, partyState: so.party.stateCode, paymentTermsDays: so.party.paymentTermsDays, ready: false, blocker, next: due ? { href: `/client-invoices/new?raBillId=${due.id}`, label: `Invoice ${due.number}` } : { href: `/sales-orders/${so.id}`, label: `Open ${so.number}` }, deductions: null, lines: [] };
+    }
     const lines = so.lines.map((l) => {
       const open = subQty(subQty(dec3(l.deliveredQty), dec3(l.returnedQty)), dec3(l.invoicedQty));
       const max = cmpQty(open, "0") > 0 ? open : "0";

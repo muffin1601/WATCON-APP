@@ -4,6 +4,7 @@ import { InvoiceForm } from "@/components/sales/invoice-form";
 import { projectCrumbs } from "@/components/projects/project-breadcrumbs";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/states";
+import { Button } from "@/components/ui/button";
 import { requirePagePermission } from "@/lib/auth/session";
 import { taxModeFor } from "@/lib/money";
 import { orNotFound } from "@/lib/pages";
@@ -67,7 +68,7 @@ export default async function NewInvoicePage({ searchParams }: PageProps<"/clien
   return (
     <>
       <PageHeader title={`New invoice · ${pre.title}`} description={pre.party} breadcrumbs={[...projectCrumbs(project, "invoices", { label: "Client invoices", href: "/client-invoices" }), { label: "New invoice" }]} />
-      {!pre.ready ? <EmptyState title="Cannot invoice yet" description={pre.blocker ?? "This document is not ready to be invoiced."} /> : <InvoiceForm source={pre.source} sourceId={pre.id} lines={pre.lines} deductions={pre.deductions} taxMode={taxModeFor(settings.stateCode, pre.partyState)} defaultDue={due} />}
+      {!pre.ready ? <EmptyState title="Cannot invoice yet" description={pre.blocker ?? "This document is not ready to be invoiced."} action={"next" in pre && pre.next ? <Button asChild size="sm"><Link href={pre.next.href}>{pre.next.label}</Link></Button> : undefined} /> : <InvoiceForm source={pre.source} sourceId={pre.id} lines={pre.lines} deductions={pre.deductions} taxMode={taxModeFor(settings.stateCode, pre.partyState)} defaultDue={due} />}
     </>
   );
 }
