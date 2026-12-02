@@ -55,7 +55,7 @@ export default async function NotePage({ params }: PageProps<"/notes/[noteId]">)
                 { label: "Against", value: n.supplierBill ? <Link className="hover:underline" href={`/supplier-bills/${n.supplierBill.id}`}>{n.supplierBill.number} (invoice {n.supplierBill.supplierInvoiceNo})</Link> : n.clientInvoice ? <Link className="hover:underline" href={`/client-invoices/${n.clientInvoice.id}`}>{n.clientInvoice.number}</Link> : "—" },
                 { label: "Project", value: n.project ? <Link className="hover:underline" href={`/projects/${n.project.id}?tab=notes`}>{n.project.code} – {n.project.name}</Link> : "—" },
                 { label: "Date", value: formatDate(n.noteDate) },
-                { label: "Party reference", value: n.partyNoteRef },
+                { label: n.partyRole === "CLIENT" ? "Note reference" : "Party reference", value: n.partyNoteRef },
                 { label: "Taxable", value: <Money value={n.taxable} /> },
                 { label: `GST ${Number(n.gstRate)}% (${n.taxMode === "INTRA" ? "CGST + SGST" : "IGST"})`, value: <Money value={n.taxAmount} /> },
                 { label: "Total", value: <Money value={n.total} /> },

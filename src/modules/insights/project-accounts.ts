@@ -5,6 +5,7 @@ import { can, type Actor } from "@/lib/permissions/definitions";
 import { assertProjectVisible, dec2, requirePermission } from "@/modules/commercial/core";
 import { getMrp } from "@/modules/planning/service";
 import { clientAccount, type ClientAccount } from "@/modules/sales/client-account";
+import { poFinancial } from "@/modules/procurement/po";
 
 /**
  * Project Accounts dashboard (workflow v2 · Phase 8) — operational, not a general ledger.
@@ -150,7 +151,7 @@ export async function projectTransactions(actor: Actor, projectId: string, limit
   await assertProjectVisible(actor, projectId);
   const where = { organizationId: actor.organizationId, projectId };
   const [inv, pays, ras, bills, notes, grns, challans] = await Promise.all([
-    db.clientInvoice.findMany({ where: { ...where, status: { not: "DRAFT" } }, select: { id: true, number: true, kind: true, invoiceDate: true, total: true, status: true, party: { select: { name: true } } }, orderBy: { invoiceDate: "desc" }, take: limit }),
+    db.clientInvoice.findMany({ where: { ...where, status: { not: "DRAFT" } }, select: { id: true, number: true, kind: true, source: true, financialYear: true, invoiceDate: true, total: true, status: true, party: { select: { name: true } } }, orderBy: { invoiceDate: "desc" }, take: limit }),
     db.payment.findMany({ where, select: { id: true, number: true, direction: true, refundOfId: true, paymentDate: true, amount: true, tdsAmount: true, status: true, party: { select: { name: true } } }, orderBy: { paymentDate: "desc" }, take: limit }),
     db.raBill.findMany({ where: { ...where, status: { not: "DRAFT" } }, select: { id: true, number: true, raNumber: true, billDate: true, netPayable: true, status: true, party: { select: { name: true } } }, orderBy: { billDate: "desc" }, take: limit }),
     db.supplierBill.findMany({ where: { ...where, status: { not: "DRAFT" } }, select: { id: true, number: true, supplierInvoiceNo: true, invoiceDate: true, total: true, status: true, party: { select: { name: true } } }, orderBy: { invoiceDate: "desc" }, take: limit }),
@@ -160,7 +161,7 @@ export async function projectTransactions(actor: Actor, projectId: string, limit
   ]);
   const iso = (d: Date | null) => (d ?? new Date(0)).toISOString();
   const rows: (Omit<ProjectTxn, "proofs"> & { entity: string; id: string })[] = [
-    ...inv.map((r) => ({ id: r.id, entity: "client_invoice", key: `inv:${r.id}`, date: iso(r.invoiceDate), kind: r.kind === "PROFORMA" ? "Proforma (advance request)" : "Client invoice", number: r.number, party: r.party.name, amount: dec2(r.total), flow: (r.kind === "PROFORMA" ? "NONE" : "IN") as ProjectTxn["flow"], status: r.status, href: `/client-invoices/${r.id}` })),
+    ...inv.map((r) => ({ id: r.id, entity: "client_invoice", key: `inv:${r.id}`, date: iso(r.invoiceDate), kind: r.source === "EXTERNAL" ? `Invoice (FY ${r.financialYear})` : r.kind === "PROFORMA" ? "Proforma (legacy advance request)" : "Client invoice (legacy WATCON)", number: r.number, party: r.party.name, amount: dec2(r.total), flow: "NONE" as const, status: r.status, href: r.source === "EXTERNAL" ? `/invoice-records/${r.id}` : `/client-invoices/${r.id}` })),
     ...pays.map((r) => ({ id: r.id, entity: "payment", key: `pay:${r.id}`, date: iso(r.paymentDate), kind: r.direction === "IN" ? "Client receipt" : r.refundOfId ? "Refund to client" : "Supplier payment", number: r.number, party: r.party.name, amount: addMoney(dec2(r.amount), dec2(r.tdsAmount)), flow: (r.direction === "IN" ? "IN" : "OUT") as ProjectTxn["flow"], status: r.status, href: `/payments/${r.id}` })),
     ...ras.map((r) => ({ id: r.id, entity: "ra_bill", key: `ra:${r.id}`, date: iso(r.billDate), kind: `Running bill RA-${r.raNumber}`, number: r.number, party: r.party.name, amount: dec2(r.netPayable), flow: "NONE" as const, status: r.status, href: `/running-bills/${r.id}` })),
     ...bills.map((r) => ({ id: r.id, entity: "supplier_bill", key: `bill:${r.id}`, date: iso(r.invoiceDate), kind: "Supplier bill", number: `${r.number} (${r.supplierInvoiceNo})`, party: r.party.name, amount: dec2(r.total), flow: "OUT" as const, status: r.status, href: `/supplier-bills/${r.id}` })),
@@ -208,4 +209,30 @@ export async function accountsReconciliation(organizationId: string) {
     ...refunds.map((r) => ({ code: "payment_refunded", detail: `Receipt ${r.number}: stored refunded ${r.stored}, refunds ${r.actual}` })),
   ];
   return { errors: issues.length, issues };
+}
+
+/**
+ * Section D of project accounts: every purchase order issued for this project with its supplier position
+ * (`poFinancial`, decimal-safe). Warehouse and office purchases (no project) are never listed or charged here.
+ */
+export async function projectPurchases(actor: Actor, projectId: string) {
+  requirePermission(actor, "accounts.view");
+  await assertProjectVisible(actor, projectId);
+  const pos = await db.purchaseOrder.findMany({
+    where: { organizationId: actor.organizationId, projectId, purpose: "PROJECT", status: { notIn: ["DRAFT", "CANCELLED", "REJECTED", "PENDING_APPROVAL"] } },
+    orderBy: { orderDate: "desc" },
+    take: 200,
+    select: {
+      id: true,
+      number: true,
+      status: true,
+      orderDate: true,
+      total: true,
+      party: { select: { id: true, name: true } },
+      lines: { select: { quantity: true, acceptedQty: true, total: true } },
+      bills: { select: { status: true, total: true, netPayable: true, paidAmount: true, adjustedAmount: true } },
+      payments: { where: { status: "POSTED" }, select: { amount: true, allocatedAmount: true } },
+    },
+  });
+  return pos.map((p) => ({ id: p.id, number: p.number, status: p.status, orderDate: p.orderDate.toISOString(), supplier: p.party, financial: poFinancial(p)! }));
 }

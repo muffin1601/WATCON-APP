@@ -4,11 +4,12 @@ import { billAction, billPrefillFromPo, createBill, getBill, listBills } from "@
 import { createNote, noteAction } from "@/modules/payables/notes";
 import { allocatePayment, cancelPayment, createPayment, getPayment, reverseAllocation } from "@/modules/payables/payments";
 import { createPo, poAction } from "@/modules/procurement/po";
-import { commercialFixture, day, errorOf, key, type CFx, receiveWithProof } from "./commercial-helpers";
+import { commercialFixture, coverWithSalesOrder, day, errorOf, key, type CFx, receiveWithProof } from "./commercial-helpers";
 
 let fx: CFx;
 beforeEach(async () => {
   fx = await commercialFixture();
+  for (const projectId of [fx.p1.id, fx.p2.id]) await coverWithSalesOrder(fx, { projectId, items: [{ itemBrandId: fx.ibUltra.id }, { itemBrandId: fx.ibAcc.id }] });
 });
 
 type Versioned = "purchaseOrder" | "grn" | "supplierBill" | "payment" | "adjustmentNote";
@@ -93,9 +94,10 @@ describe("supplier bills", () => {
     // The GRN line records only what was actually accepted; the PO line records the full billed quantity.
     expect((await db.grnLine.findUniqueOrThrow({ where: { id: gl.id } })).billedQty.toFixed(0)).toBe("20");
     expect((await db.poLine.findUniqueOrThrow({ where: { id: po.lines[0]!.id } })).billedQty.toFixed(0)).toBe("25");
-    // An Admin (bills.approve) cancels a final bill directly; a user without it cannot. It restores both counters exactly.
-    expect((await errorOf(billAction(fx.roles.ac.actor, bill.id, "cancel", { version: await v("supplierBill", bill.id), note: "Re-enter after GRN" }))).message).toMatch(/permission/);
-    await billAction(fx.actors.admin, bill.id, "cancel", { version: await v("supplierBill", bill.id), note: "Re-enter after GRN" });
+    // Only the Super Admin cancels a final bill; Admins and Accounts cannot. It restores both counters exactly.
+    expect((await errorOf(billAction(fx.roles.ac.actor, bill.id, "cancel", { version: await v("supplierBill", bill.id), note: "Re-enter after GRN" }))).message).toMatch(/Only the Super Admin/);
+    expect((await errorOf(billAction(fx.actors.admin, bill.id, "cancel", { version: await v("supplierBill", bill.id), note: "Re-enter after GRN" }))).message).toMatch(/Only the Super Admin/);
+    await billAction(fx.actors.superAdmin, bill.id, "cancel", { version: await v("supplierBill", bill.id), note: "Re-enter after GRN" });
     expect((await db.grnLine.findUniqueOrThrow({ where: { id: gl.id } })).billedQty.toFixed(0)).toBe("0");
     expect((await db.poLine.findUniqueOrThrow({ where: { id: po.lines[0]!.id } })).billedQty.toFixed(0)).toBe("0");
   });
@@ -196,10 +198,10 @@ describe("payments, advances and notes", () => {
     expect(a.id).toBe(b.id);
     expect(await db.payment.count({ where: { organizationId: fx.org.id } })).toBe(1);
     expect((await db.supplierBill.findUniqueOrThrow({ where: { id: bill.id } })).status).toBe("PAID");
-    // Accounts cancel a recorded payment directly, with a reason.
-    expect((await errorOf(cancelPayment(fx.roles.vw.actor, a.id, await v("payment", a.id), "Bounced cheque"))).message).toMatch(/permission/i);
-    expect((await errorOf(cancelPayment(fx.roles.ac.actor, a.id, await v("payment", a.id), ""))).message).toMatch(/reason/);
-    await cancelPayment(fx.roles.ac.actor, a.id, await v("payment", a.id), "Bounced cheque");
+    // Only the Super Admin cancels a recorded payment, with a reason.
+    expect((await errorOf(cancelPayment(fx.roles.ac.actor, a.id, await v("payment", a.id), "Bounced cheque"))).message).toMatch(/Only the Super Admin/);
+    expect((await errorOf(cancelPayment(fx.actors.superAdmin, a.id, await v("payment", a.id), ""))).message).toMatch(/reason/);
+    await cancelPayment(fx.actors.superAdmin, a.id, await v("payment", a.id), "Bounced cheque");
     const after = await db.supplierBill.findUniqueOrThrow({ where: { id: bill.id } });
     expect([after.status, after.paidAmount.toFixed(2)]).toEqual(["APPROVED", "0.00"]);
     const alloc = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: a.id } });
@@ -210,8 +212,9 @@ describe("payments, advances and notes", () => {
     const bill = await approvedBill("10");
     const p = await pay("1180", [{ documentId: bill.id, amount: "1180" }]);
     const alloc = await db.paymentAllocation.findFirstOrThrow({ where: { paymentId: p.id } });
-    await reverseAllocation(fx.roles.ac.actor, alloc.id, "Allocated to the wrong bill");
-    expect((await errorOf(reverseAllocation(fx.roles.ac.actor, alloc.id, "again"))).message).toMatch(/already reversed/);
+    expect((await errorOf(reverseAllocation(fx.roles.ac.actor, alloc.id, "Allocated to the wrong bill"))).message).toMatch(/Only the Super Admin/);
+    await reverseAllocation(fx.actors.superAdmin, alloc.id, "Allocated to the wrong bill");
+    expect((await errorOf(reverseAllocation(fx.actors.superAdmin, alloc.id, "again"))).message).toMatch(/already reversed/);
     expect((await getPayment(fx.roles.ac.actor, p.id)).unallocated).toBe("1180.00");
   });
 

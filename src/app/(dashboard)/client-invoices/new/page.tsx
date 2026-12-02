@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
+import { db } from "@/lib/db";
 import Link from "next/link";
 import { InvoiceForm } from "@/components/sales/invoice-form";
 import { projectCrumbs } from "@/components/projects/project-breadcrumbs";
@@ -24,6 +26,15 @@ export default async function NewInvoicePage({ searchParams }: PageProps<"/clien
   const raBillId = str(sp.raBillId);
   const soId = str(sp.soId);
   const clientPoId = str(sp.clientPoId);
+  // Invoices are made in your accounting software (2026-12-01): unless the legacy switch is on, go to "Record invoice".
+  const legacy = (await db.orgSettings.findUnique({ where: { organizationId: user.organizationId }, select: { internalInvoicing: true } }))?.internalInvoicing ?? false;
+  if (!legacy) {
+    const qs = new URLSearchParams();
+    if (raBillId) qs.set("raBillId", raBillId);
+    if (soId) qs.set("soId", soId);
+    if (str(sp.projectId)) qs.set("projectId", str(sp.projectId)!);
+    redirect(`/invoice-records/new${qs.size ? `?${qs}` : ""}`);
+  }
   const projects = await listProjectOptions(user);
   if (!raBillId && !soId && !clientPoId) {
     // An invoice is always raised from something: a certified running bill, a delivered order or a contract.

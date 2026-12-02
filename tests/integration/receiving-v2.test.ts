@@ -8,13 +8,14 @@ import { getMrp } from "@/modules/planning/service";
 import { createPo, getPo, poAction } from "@/modules/procurement/po";
 import { createSalesOrder, salesOrderAction } from "@/modules/sales/sales-order";
 import { createGrn, getGrn, grnAction, postGrn, updateGrn } from "@/modules/stores/grn";
-import { PDF, PNG, addReceiptProof, commercialFixture, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
+import { PDF, PNG, addReceiptProof, commercialFixture, coverWithSalesOrder, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
 
 /** Workflow v2 · Phase 4 — material receiving with mandatory proof. */
 
 let fx: CFx;
 beforeEach(async () => {
   fx = await commercialFixture();
+  for (const projectId of [fx.p1.id, fx.p2.id]) await coverWithSalesOrder(fx, { projectId, items: [{ itemBrandId: fx.ibUltra.id }, { itemBrandId: fx.ibAcc.id }] });
 });
 
 type M = "purchaseOrder" | "grn" | "supplierBill" | "salesOrder";

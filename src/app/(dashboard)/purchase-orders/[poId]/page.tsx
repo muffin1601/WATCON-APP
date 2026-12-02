@@ -55,7 +55,7 @@ export default async function PoPage({ params }: PageProps<"/purchase-orders/[po
             <span className="text-sm text-muted-foreground">
               {po.party.name} · <Money value={po.total} />
             </span>
-            {po.project ? <ProjectTrace project={po.project} salesOrders={salesOrders} tab="purchase-orders" /> : <span className="text-xs text-muted-foreground">{combined ? "Combined order (projects + general stock)" : "General stock"}</span>}
+            {po.project ? <ProjectTrace project={po.project} salesOrders={salesOrders} tab="purchase-orders" /> : <span className="text-xs text-muted-foreground">{po.purpose === "OFFICE" ? "Office purchase (not charged to any project)" : combined ? "Combined order (projects + general stock)" : "Warehouse / general stock"}</span>}
           </>
         }
         actions={
@@ -113,6 +113,30 @@ export default async function PoPage({ params }: PageProps<"/purchase-orders/[po
                   </div>
                 ))}
               </dl>
+            </Section>
+          )}
+          {financial && (
+            <Section title="Supplier bills & payment history" id="payments" bodyClassName="p-0">
+              {po.bills.length === 0 && po.payments.length === 0 ? (
+                <p className="px-4 py-4 text-sm text-muted-foreground">No supplier bill or payment yet. Supplier bills record the supplier&apos;s actual invoice; they never add stock again.</p>
+              ) : (
+                <ul className="divide-y text-sm">
+                  {po.bills.map((b) => (
+                    <li key={b.id} className="flex flex-wrap gap-x-4 px-4 py-2">
+                      <Link className="font-medium hover:underline" href={`/supplier-bills/${b.id}`}>Bill {b.number}</Link>
+                      <span className="text-muted-foreground">supplier invoice {b.supplierInvoiceNo} · {b.status.replace(/_/g, " ").toLowerCase()}</span>
+                      <span className="ml-auto tabular-nums">{formatINR(b.total)} · paid {formatINR(b.paidAmount)}</span>
+                    </li>
+                  ))}
+                  {po.payments.map((p) => (
+                    <li key={p.id} className="flex flex-wrap gap-x-4 px-4 py-2">
+                      <Link className="font-medium hover:underline" href={`/payments/${p.id}`}>Payment {p.number}</Link>
+                      <span className="text-muted-foreground">{formatDate(p.paymentDate)}{Number(p.unallocated) > 0 ? ` · advance ${formatINR(p.unallocated)} not yet set against a bill` : ""}</span>
+                      <span className="ml-auto tabular-nums">{formatINR(p.amount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </Section>
           )}
           <Section title="Items" bodyClassName="p-0">
@@ -179,7 +203,7 @@ export default async function PoPage({ params }: PageProps<"/purchase-orders/[po
                 { label: "Supplier", value: <Link className="hover:underline" href={`/parties/${po.party.id}`}>{po.party.name}</Link> },
                 { label: "GSTIN / state", value: `${po.party.gstin ?? "Unregistered"} · ${stateName(po.party.stateCode)}` },
                 { label: "Contact", value: [po.party.phone, po.party.email].filter(Boolean).join(" · ") || null },
-                { label: "For", value: po.project ? `${po.project.code} – ${po.project.name}` : combined ? "Several projects / general stock (see lines)" : "General stock" },
+                { label: "For", value: po.project ? `${po.project.code} – ${po.project.name}` : po.purpose === "OFFICE" ? "Office purchase" : combined ? "Several projects / general stock (see lines)" : "Warehouse / general stock" },
                 { label: "Deliver to", value: `${po.deliveryLocation.name}${po.deliveryAddress ? ` — ${po.deliveryAddress}` : ""}` },
                 { label: "Order date / expected", value: `${formatDate(po.orderDate)} → ${formatDate(po.expectedDate)}` },
                 { label: "Payment terms", value: [po.paymentTerms, po.creditDays !== null ? `${po.creditDays} days credit` : null].filter(Boolean).join(" · ") || null },

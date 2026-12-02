@@ -14,7 +14,8 @@ import { prepareRaBillPayment } from "@/modules/sales/quick-bill";
 import { addMoney as addMoneyStr } from "@/lib/money";
 import { generateSoRunningBill, soBillingPosition } from "@/modules/sales/so-running-bill";
 import { issueMaterialToSite } from "@/modules/stores/site-issue";
-import { PDF, commercialFixture, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
+import { reserveStock } from "@/modules/inventory/locations";
+import { PDF, commercialFixture, coverWithSalesOrder, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
 
 /**
  * SO / PO driven workflow (2026-11-27): the sales order runs the client side without a client PO, the
@@ -23,7 +24,7 @@ import { PDF, commercialFixture, day, errorOf, key, receiveWithProof, type CFx }
 
 let fx: CFx;
 beforeEach(async () => {
-  fx = await commercialFixture();
+  fx = await commercialFixture({ legacyInvoicing: true });
 });
 
 type M = "salesOrder" | "raBill" | "clientInvoice" | "purchaseOrder" | "supplierBill" | "clientPo";
@@ -43,7 +44,23 @@ async function issueAndReceive(qty: string, soLineId?: string) {
   return line;
 }
 
+/**
+ * Purchases for a project are capped at the Sales Order shortage (usable warehouse stock counts as cover). These tests want a
+ * supplier delivery straight to site regardless, so the warehouse stock still free is held for another project first.
+ */
+const sheltered = new WeakSet<object>();
+async function shelterWarehouseStock() {
+  if (sheltered.has(fx)) return;
+  sheltered.add(fx);
+  const bal = await db.stockBalance.findFirst({ where: { itemBrandId: fx.ibUltra.id, locationId: fx.warehouse.id } });
+  const free = bal?.onHand.toFixed(0) ?? "0";
+  if (free === "0") return;
+  await coverWithSalesOrder(fx, { projectId: fx.p2.id, items: [{ itemBrandId: fx.ibUltra.id, quantity: free }] });
+  await reserveStock(fx.actors.admin, { projectId: fx.p2.id, itemBrandId: fx.ibUltra.id, locationId: fx.warehouse.id, quantity: free });
+}
+
 async function deliverDirect(qty: string) {
+  await shelterWarehouseStock();
   const po = await createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: qty, rate: "400", gstRate: "18" }] });
   await poAction(fx.actors.admin, po.id, "finalize", { version: await v("purchaseOrder", po.id) });
   const pl = await db.poLine.findFirstOrThrow({ where: { poId: po.id } });
@@ -199,6 +216,7 @@ describe("client side runs on the sales order (client PO optional)", () => {
 
 describe("supplier side runs on the purchase order", () => {
   it("Tests 5–6: advance before receipt, partial receipt, bill and partial payment — PO summary counts each rupee once", async () => {
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }] });
     const po = await createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "100", rate: "100", gstRate: "18" }] }); // ₹11,800
     await poAction(fx.actors.admin, po.id, "finalize", { version: await v("purchaseOrder", po.id) });
     // Supplier advance before any material: a PO advance, not a payable.

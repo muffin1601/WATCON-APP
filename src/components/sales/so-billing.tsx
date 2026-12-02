@@ -18,7 +18,7 @@ import { DEFAULT_CLIENT_MILESTONES, toInput, type MilestoneInput } from "@/modul
 import { createMilestoneInvoiceAction, markMilestoneAchievedAction, setSoMilestonesAction } from "@/modules/sales/quotation-actions";
 
 export type BillingMilestone = { id: string; label: string; basis: string; percent: string | null; amount: string; trigger: string; triggerLabel: string; dueDate: string | null; days: number | null; note: string | null; achievedAt: string | null; eligible: string; eligibleReason: string; billed: string; received: string; billable: string; documentKind: string; state: string; invoices: { id: string; number: string; kind: string; status: string; total: string; received: string }[] };
-export type Billing = { contractValue: string; eligible: string; invoiced: string; proformaBilled: string; received: string; remainingToInvoice: string; outstanding: string; advanceAvailable: string; advanceDocument: string; milestones: BillingMilestone[]; can: { editSchedule: boolean; invoice: boolean; markAchieved: boolean } };
+export type Billing = { contractValue: string; eligible: string; invoiced: string; proformaBilled: string; received: string; remainingToInvoice: string; outstanding: string; advanceAvailable: string; advanceDocument: string; milestones: BillingMilestone[]; can: { editSchedule: boolean; invoice: boolean; recordInvoice?: boolean; markAchieved: boolean } };
 
 const COLORS = ["bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-violet-500", "bg-rose-500", "bg-teal-500"];
 const EVENT_TRIGGERS = ["ON_INSTALLATION", "ON_COMPLETION", "CUSTOM", "ON_DELIVERY", "NET_DAYS"];
@@ -163,6 +163,13 @@ export function SoBilling({ soId, billing, today, savedTemplates }: { soId: stri
                             <Receipt /> {m.documentKind === "PROFORMA" ? "Raise advance request" : "Raise invoice"}
                           </Button>
                         )}
+                        {b.can.recordInvoice && m.billable !== "0.00" && (
+                          <Button size="sm" variant="outline" asChild>
+                            <Link href={`/invoice-records/new?soId=${soId}&basis=${["ADVANCE", "ON_ORDER"].includes(m.trigger) ? "ADVANCE" : "MILESTONE"}`}>
+                              <Receipt /> Record invoice
+                            </Link>
+                          </Button>
+                        )}
                         {b.can.markAchieved && !m.achievedAt && EVENT_TRIGGERS.includes(m.trigger) && m.eligible !== m.amount && (
                           <Button size="sm" variant="ghost" onClick={() => achieved(m)} disabled={busy === m.id}>
                             {busy === m.id ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Confirm reached
@@ -229,7 +236,7 @@ function RaiseInvoiceDialog({ m, today, advanceAvailable, onClose, onDone }: { m
             Cancel
           </Button>
           <Button onClick={save} disabled={busy}>
-            {busy && <Loader2 className="animate-spin" />} Draft {proforma ? "advance request" : "invoice"}
+            {busy && <Loader2 className="animate-spin" />} Draft {proforma ? "advance request" : "Invoice"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -10,7 +10,7 @@ import { challanAction, createChallan } from "@/modules/stores/challan";
 import { createGrn, getGrn, grnAction } from "@/modules/stores/grn";
 import { issueMaterialToSite, siteIssueData } from "@/modules/stores/site-issue";
 import { actorFor } from "./helpers";
-import { PDF, addReceiptProof, commercialFixture, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
+import { PDF, addReceiptProof, commercialFixture, coverWithSalesOrder, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
 
 /** Workflow v2 · Phase 5 — stock overview, issue material to site, site receipts with proof, owner-only adjustments. */
 
@@ -98,6 +98,7 @@ describe("issue material to site", () => {
 
   it("stock reserved for another project cannot be issued", async () => {
     await soNeed("100");
+    await coverWithSalesOrder(fx, { projectId: fx.p2.id, items: [{ itemBrandId: fx.ibUltra.id, quantity: 100 }] });
     await reserveStock(fx.actors.admin, { projectId: fx.p2.id, itemBrandId: fx.ibUltra.id, locationId: fx.warehouse.id, quantity: "70" });
     expect((await siteIssueData(fx.roles.sk.actor, fx.p1.id)).rows[0]).toMatchObject({ atWarehouse: "100", available: "30", suggested: "30" });
     expect((await errorOf(issue("31"))).message).toMatch(/reserved|Insufficient/i);

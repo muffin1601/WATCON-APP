@@ -68,7 +68,7 @@ export async function createPr(actor: Actor, input: unknown) {
   return db.$transaction(async (tx) => {
     const map = await validateLines(tx, actor.organizationId, data.lines);
     const locationId = await resolveLocation(tx, actor, data.projectId, data.deliveryLocationId);
-    await assertAllocations(tx, actor.organizationId, { projectId: data.projectId, label: "This requisition" }, data.lines);
+    await assertAllocations(tx, actor.organizationId, { actor, projectId: data.projectId, label: "This requisition" }, data.lines);
     const number = await nextDocNumber(tx, actor.organizationId, "PR", startOfToday());
     const pr = await tx.purchaseRequisition.create({
       data: {
@@ -96,7 +96,7 @@ export async function updatePr(actor: Actor, id: string, version: number, input:
   return db.$transaction(async (tx) => {
     const map = await validateLines(tx, actor.organizationId, data.lines);
     const locationId = await resolveLocation(tx, actor, data.projectId, data.deliveryLocationId);
-    await assertAllocations(tx, actor.organizationId, { projectId: data.projectId, label: "This requisition" }, data.lines, { prId: id });
+    await assertAllocations(tx, actor.organizationId, { actor, projectId: data.projectId, label: "This requisition" }, data.lines, { prId: id });
     await transition(tx.purchaseRequisition, { id, organizationId: actor.organizationId, version }, ["DRAFT", "REJECTED"], { projectId: data.projectId, deliveryLocationId: locationId, requiredBy: toDbDate(data.requiredBy), purpose: data.purpose, status: "DRAFT", statusNote: null }, "requisition");
     await tx.prLine.deleteMany({ where: { prId: id } });
     await tx.prLine.createMany({ data: data.lines.map((l, i) => ({ prId: id, lineNo: i + 1, itemBrandId: l.itemBrandId, itemId: map.get(l.itemBrandId)!.itemId, quantity: l.quantity, requiredBy: toDbDate(l.requiredBy), requirementId: l.requirementId, notes: l.notes })) });

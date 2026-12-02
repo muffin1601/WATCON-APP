@@ -2,10 +2,11 @@ import { beforeEach, expect, it } from "vitest";
 import { createPo } from "@/modules/procurement/po";
 import { listProjectDocuments, uploadAttachment } from "@/modules/documents/attachments";
 import { listOrgDocuments } from "@/modules/insights/documents";
-import { commercialFixture, day, type CFx } from "./commercial-helpers";
+import { commercialFixture, coverWithSalesOrder, day, type CFx } from "./commercial-helpers";
 
 let fx: CFx;
-beforeEach(async () => { fx = await commercialFixture(); });
+beforeEach(async () => { fx = await commercialFixture();
+  for (const projectId of [fx.p1.id, fx.p2.id]) await coverWithSalesOrder(fx, { projectId, items: [{ itemBrandId: fx.ibUltra.id }, { itemBrandId: fx.ibAcc.id }] }); });
 
 it("hides restricted commercial filenames and totals in both document browsers", async () => {
   const po = await createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "2", rate: "10", gstRate: "18" }] });

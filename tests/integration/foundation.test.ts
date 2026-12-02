@@ -9,11 +9,12 @@ import { postStockMovement } from "@/modules/inventory/service";
 import { createParty, updateParty } from "@/modules/parties/service";
 import { startOfToday } from "@/modules/tasks/rules";
 import { nextDocNumber } from "@/lib/doc-numbering";
-import { commercialFixture, day, errorOf, key, type CFx, PDF } from "./commercial-helpers";
+import { commercialFixture, coverWithSalesOrder, day, errorOf, key, type CFx, PDF } from "./commercial-helpers";
 
 let fx: CFx;
 beforeEach(async () => {
   fx = await commercialFixture();
+  for (const projectId of [fx.p1.id, fx.p2.id]) await coverWithSalesOrder(fx, { projectId, items: [{ itemBrandId: fx.ibUltra.id }, { itemBrandId: fx.ibAcc.id }] });
 });
 
 async function moveToSite(qty: string, itemBrandId = fx.ibUltra.id, projectId = fx.p1.id) {

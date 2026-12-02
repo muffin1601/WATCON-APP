@@ -12,6 +12,7 @@ import { computeMilestones, milestonesSchema, TRIGGERS, validateSchedule, type M
 import { moneyField, priceDocument } from "@/modules/commercial/pricing";
 import { todayString } from "@/modules/inventory/serialize";
 import { optDate } from "./shared";
+import { assertInternalInvoicing } from "./invoice";
 
 /**
  * Milestone billing for sales orders.
@@ -143,12 +144,16 @@ export async function getSoBilling(actor: Actor, soId: string) {
   const settings = await getCommercialSettings(actor.organizationId);
   const s = summarise(so, settings.advanceDocument);
   const anyMilestoneInvoice = so.invoices.some((i) => live(i) && i.milestoneId);
+  const internal = (await db.orgSettings.findUnique({ where: { organizationId: actor.organizationId }, select: { internalInvoicing: true } }))?.internalInvoicing ?? false;
   return {
     ...s,
     advanceDocument: settings.advanceDocument,
     can: {
       editSchedule: can(actor, "so.manage") && !anyMilestoneInvoice && !["CANCELLED", "CLOSED"].includes(so.status),
-      invoice: can(actor, "invoice.manage") && ACTIVE_SO.includes(so.status),
+      /** Legacy only: WATCON-generated milestone invoice / proforma. */
+      invoice: internal && can(actor, "invoice.manage") && ACTIVE_SO.includes(so.status),
+      /** Record the invoice made for a milestone (advance / milestone). */
+      recordInvoice: !internal && can(actor, "invoice.manage") && ACTIVE_SO.includes(so.status),
       markAchieved: can(actor, "so.manage") && ACTIVE_SO.includes(so.status),
     },
   };
@@ -213,6 +218,7 @@ export async function createMilestoneInvoice(actor: Actor, input: unknown) {
   requirePermission(actor, "invoice.manage");
   const data = parseInput(milestoneInvoiceSchema, input);
   if (cmpMoney(data.amount, "0") <= 0) throw new ValidationError("Enter the amount to bill.", { amount: "Above zero." });
+  await assertInternalInvoicing(actor.organizationId);
   const settings = await getCommercialSettings(actor.organizationId);
   return db.$transaction(async (tx) => {
     const m0 = await tx.paymentMilestone.findFirst({ where: { id: data.milestoneId, organizationId: actor.organizationId }, select: { soId: true } });

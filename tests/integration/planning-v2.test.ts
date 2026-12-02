@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { createPoFromPlanning, createRfqFromPlanning } from "@/modules/planning/ordering";
 import { getMrp, listPlanningOrders, saveRequirement, setGeneralPurchaseQty, setPlanningAttributes } from "@/modules/planning/service";
+import { reserveStock } from "@/modules/inventory/locations";
 import { createPo } from "@/modules/procurement/po";
 import { createRfq } from "@/modules/procurement/rfq";
 import { createSalesOrder, salesOrderAction } from "@/modules/sales/sales-order";
-import { commercialFixture, day, errorOf, type CFx } from "./commercial-helpers";
+import { commercialFixture, coverWithSalesOrder, day, errorOf, type CFx } from "./commercial-helpers";
 
 /**
  * Workflow v2 · Phase 2 — Sales Order → Material Planning → direct RFQ / PO, general inventory,
@@ -121,7 +122,7 @@ describe("material planning: project + general inventory, combined ordering", ()
     // Planning path: more than still needs ordering is refused.
     expect((await errorOf(createPoFromPlanning(fx.roles.pu.actor, { partyId: fx.supplier.id, lines: [{ requirementId: p.requirementId, itemBrandId: fx.ibUltra.id, quantity: "101", rate: "400" }] }))).message).toMatch(/only 100 Bag still needs ordering/);
     // Any other path: a PO line linked to the requirement cannot over-allocate it either.
-    expect((await errorOf(createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "101", rate: "400", gstRate: "28", requirementId: p.requirementId }] }))).message).toMatch(/only 100 left to order/);
+    expect((await errorOf(createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "101", rate: "400", gstRate: "28", requirementId: p.requirementId }] }))).message).toMatch(/only 0 needs to be bought/); // stock covers the rest: the shortage cap is stricter than the requirement balance (100)
     // A project PO cannot take another project's (or general) requirement.
     const gReq = saved.lines[1]!.requirementId!;
     expect((await errorOf(createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibAcc.id, quantity: "1", rate: "380", gstRate: "28", requirementId: gReq }] }))).message).toMatch(/planned for general stock/);
@@ -131,6 +132,9 @@ describe("material planning: project + general inventory, combined ordering", ()
 
   it("rate enquiries from planning count as already requested; Already Ordered lists every allocated line", async () => {
     await setup();
+    // The warehouse stock is held for another project, so the whole 300 is a real shortage for this one.
+    await coverWithSalesOrder(fx, { projectId: fx.p2.id, items: [{ itemBrandId: fx.ibUltra.id, quantity: 100 }] });
+    await reserveStock(fx.actors.admin, { projectId: fx.p2.id, itemBrandId: fx.ibUltra.id, locationId: fx.warehouse.id, quantity: "100" });
     const p = (await row()).project(fx.ibUltra.id);
     await createPoFromPlanning(fx.roles.pu.actor, { partyId: fx.supplier.id, lines: [{ requirementId: p.requirementId, itemBrandId: fx.ibUltra.id, quantity: "200", rate: "400" }] });
     const rfq = await createRfqFromPlanning(fx.roles.pu.actor, { supplierIds: [fx.supplier.id, fx.supplier2.id], lines: [{ requirementId: p.requirementId, itemBrandId: fx.ibUltra.id, quantity: "100" }] });
@@ -138,7 +142,7 @@ describe("material planning: project + general inventory, combined ordering", ()
     expect(saved.projectId).toBe(fx.p1.id);
     expect(saved.lines[0]!.requirementId).toBe(p.requirementId);
     expect((await row()).project(fx.ibUltra.id)).toMatchObject({ openRfq: "100", maxOrderQty: "0", toOrder: "0" });
-    expect((await errorOf(createRfq(fx.roles.pu.actor, { projectId: fx.p1.id, title: "Again", supplierIds: [fx.supplier.id], lines: [{ itemId: fx.item.id, itemBrandId: fx.ibUltra.id, quantity: "1", requirementId: p.requirementId }] }))).message).toMatch(/only 0 left to order/);
+    expect((await errorOf(createRfq(fx.roles.pu.actor, { projectId: fx.p1.id, title: "Again", supplierIds: [fx.supplier.id], lines: [{ itemId: fx.item.id, itemBrandId: fx.ibUltra.id, quantity: "1", requirementId: p.requirementId }] }))).message).toMatch(/only 0 (left to order|needs to be bought)/);
 
     const orders = await listPlanningOrders(fx.roles.pu.actor, { scope: "all" });
     expect(orders.rows.map((o) => [o.docType, o.quantity, o.project?.code ?? null]).sort()).toEqual([

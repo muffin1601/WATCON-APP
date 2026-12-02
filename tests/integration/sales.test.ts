@@ -12,7 +12,7 @@ import { commercialFixture, day, errorOf, type CFx } from "./commercial-helpers"
 
 let fx: CFx;
 beforeEach(async () => {
-  fx = await commercialFixture();
+  fx = await commercialFixture({ legacyInvoicing: true });
 });
 
 type M = "clientPo" | "salesOrder" | "raBill" | "clientInvoice";
@@ -55,9 +55,10 @@ describe("client POs", () => {
     expect([row.status, row.approvedById]).toEqual(["ACTIVE", fx.roles.pm.user.id]);
     expect(row.originalTotal?.toFixed(2)).toBe("118000.00");
 
-    // Changing an active contract needs cpo.approve (Admins) — no Super Admin step.
-    expect((await errorOf(clientPoAction(fx.roles.pm.actor, cpo.id, "variation", { version: row.version, note: "Extra scope" }))).message).toMatch(/permission/);
-    await clientPoAction(fx.actors.admin, cpo.id, "variation", { version: row.version, note: "Extra scope" });
+    // Changing an active contract is Super Admin only.
+    expect((await errorOf(clientPoAction(fx.roles.pm.actor, cpo.id, "variation", { version: row.version, note: "Extra scope" }))).message).toMatch(/Only the Super Admin/);
+    expect((await errorOf(clientPoAction(fx.actors.admin, cpo.id, "variation", { version: row.version, note: "Extra scope" }))).message).toMatch(/Only the Super Admin/);
+    await clientPoAction(fx.actors.superAdmin, cpo.id, "variation", { version: row.version, note: "Extra scope" });
     const rev = await db.clientPoRevision.findFirstOrThrow({ where: { clientPoId: cpo.id } });
     expect(rev.revision).toBe(0);
     expect(rev.isVariation).toBe(true);
@@ -293,8 +294,9 @@ describe("sales orders drive the project", () => {
     expect([view.can.issue, view.can.issueBlocked]).toEqual([true, null]);
     const res = await clientInvoiceAction(fx.actors.admin, inv.id, "issue", { version: await v("clientInvoice", inv.id) });
     expect(res?.number).toMatch(/^INV\//);
-    expect((await errorOf(clientInvoiceAction(fx.roles.pm.actor, inv.id, "cancel", { version: await v("clientInvoice", inv.id), note: "Wrong rate" }))).message).toMatch(/permission|not found/i);
-    await clientInvoiceAction(fx.actors.admin, inv.id, "cancel", { version: await v("clientInvoice", inv.id), note: "Wrong rate" });
+    expect((await errorOf(clientInvoiceAction(fx.roles.pm.actor, inv.id, "cancel", { version: await v("clientInvoice", inv.id), note: "Wrong rate" }))).message).toMatch(/permission|Only the Super Admin|not found/i);
+    expect((await errorOf(clientInvoiceAction(fx.actors.admin, inv.id, "cancel", { version: await v("clientInvoice", inv.id), note: "Wrong rate" }))).message).toMatch(/Only the Super Admin/);
+    await clientInvoiceAction(fx.actors.superAdmin, inv.id, "cancel", { version: await v("clientInvoice", inv.id), note: "Wrong rate" });
   });
 
   it("cancelling a confirmed order (Super Admin) cancels its requirement (never deletes it)", async () => {

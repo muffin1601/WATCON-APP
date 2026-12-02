@@ -98,7 +98,7 @@ export function NoteForm({ bills, invoices, initialBillId, initialInvoiceId, tod
         <Field id="note-date" label="Note date" required error={errors.noteDate}>
           <Input id="note-date" type="date" value={v.noteDate} onChange={(e) => set({ noteDate: e.target.value })} />
         </Field>
-        <Field id="note-ref" label={k.role === "SUPPLIER" && k.type === "CREDIT" ? "Supplier's credit note no." : "Reference"} error={errors.partyNoteRef}>
+        <Field id="note-ref" label={k.role === "SUPPLIER" && k.type === "CREDIT" ? "Supplier's credit note no." : k.role === "CLIENT" ? "Credit / debit note reference" : "Reference"} error={errors.partyNoteRef}>
           <Input id="note-ref" value={v.partyNoteRef} onChange={(e) => set({ partyNoteRef: e.target.value })} />
         </Field>
         <Field id="note-taxable" label="Taxable amount ₹" required error={errors.taxable}>

@@ -11,13 +11,13 @@ import { certifyRaBill, getRaBill, raBillAction } from "@/modules/sales/ra-bill"
 import { createSalesOrder, salesOrderAction } from "@/modules/sales/sales-order";
 import { generateSoRunningBill } from "@/modules/sales/so-running-bill";
 import { issueMaterialToSite } from "@/modules/stores/site-issue";
-import { PDF, commercialFixture, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
+import { PDF, commercialFixture, coverWithSalesOrder, day, errorOf, key, receiveWithProof, type CFx } from "./commercial-helpers";
 
 /** Workflow v2 · Phase 8 — supplier bills & payments from POs, project accounts dashboard, reconciliation. */
 
 let fx: CFx;
 beforeEach(async () => {
-  fx = await commercialFixture();
+  fx = await commercialFixture({ legacyInvoicing: true });
 });
 
 type M = "purchaseOrder" | "grn" | "supplierBill" | "salesOrder" | "raBill" | "clientInvoice";
@@ -42,6 +42,7 @@ const stockCount = () => db.stockTransaction.count({ where: { organizationId: fx
 
 describe("supplier bills and payments from a purchase order", () => {
   it("advance against the PO, partial bill, advance adjustment, final payment — no extra stock", async () => {
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }] });
     const po = await receivedPo("50"); // ₹20,000 + GST = ₹23,600
     // Supplier advance before the bill: linked to the PO and its project automatically.
     const adv = await pay({ poId: po.id, amount: "5000" }, { fileName: "advice.pdf", bytes: PDF });
@@ -75,6 +76,7 @@ describe("supplier bills and payments from a purchase order", () => {
     expect(d.supplier).toEqual({ poValue: "0.00", supplierBills: "0.00", paymentsMade: "0.00", advances: "0.00", outstanding: "0.00" });
     expect(d.summary.materialCost).toBe("0.00");
     // Issued to the project: only the issued part becomes project material cost (warehouse average cost).
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }] });
     const c = await issueMaterialToSite(fx.roles.sk.actor, { projectId: fx.p1.id, fromLocationId: fx.warehouse.id, clientKey: key(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "20" }] });
     const cl = await db.challanLine.findFirstOrThrow({ where: { challanId: c.id } });
     await receiveWithProof(fx.roles.se.actor, { clientKey: key(), challanId: c.id, receiptDate: day(), lines: [{ challanLineId: cl.id, receivedQty: "20" }] });
@@ -123,7 +125,7 @@ describe("project accounts dashboard", () => {
     // Transaction history: newest first, every money / material record linked.
     const txns = await projectTransactions(fx.roles.ac.actor, fx.p1.id);
     const kinds = txns.map((t) => t.kind);
-    expect(kinds).toEqual(expect.arrayContaining(["Client invoice", "Client receipt", "Supplier bill", "Supplier payment", "Running bill RA-1", "Material received from supplier"]));
+    expect(kinds).toEqual(expect.arrayContaining(["Client invoice (legacy WATCON)", "Client receipt", "Supplier bill", "Supplier payment", "Running bill RA-1", "Material received from supplier"]));
     expect(txns.every((t) => t.href.startsWith("/"))).toBe(true);
     const grn = txns.find((t) => t.kind === "Material received from supplier")!;
     expect([grn.amount, grn.proofs > 0]).toEqual(["40000.00", true]);

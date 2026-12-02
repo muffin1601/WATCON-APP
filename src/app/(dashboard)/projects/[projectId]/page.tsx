@@ -1,6 +1,9 @@
 import { CalendarDays, MapPin, Pencil, Plus, ShoppingBag, Truck, UserRound } from "lucide-react";
-import { RecordClientPaymentButton } from "@/components/payables/client-account";
-import { projectAccountsDashboard, projectTransactions } from "@/modules/insights/project-accounts";
+import { ClientAccountCard, RecordClientPaymentButton } from "@/components/payables/client-account";
+import { RecordInvoiceButton } from "@/components/sales/invoice-record-ui";
+import { projectAccountsDashboard, projectPurchases, projectTransactions } from "@/modules/insights/project-accounts";
+import { listPayments } from "@/modules/payables/payments";
+import { listInvoiceRecords } from "@/modules/sales/invoice-record";
 import { cn } from "@/lib/utils";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -83,11 +86,11 @@ function buildGroups(user: Actor, counts: Partial<Record<DocKind, DocCount>>, ta
     { key: "overview", label: "Overview", tabs: [{ key: "overview", label: "Overview" }] },
     { key: "tasks", label: "Tasks", tabs: [{ key: "tasks", label: PROJECT_TABS.tasks, count: taskTotal }] },
     { key: "sales", label: "Sales Orders", tabs: [...doc("sales-orders"), ...doc("client-pos")] },
-    { key: "materials", label: "Materials", tabs: [...perm("mrp.view", "planning"), ...perm("items.view", "stock")] },
+    { key: "materials", label: "Material Planning", tabs: [...perm("mrp.view", "planning"), ...perm("items.view", "stock")] },
     { key: "purchases", label: "Purchases", tabs: [...doc("purchase-orders"), ...doc("rate-enquiries"), ...doc("requisitions"), ...doc("supplier-bills"), ...doc("payments")] },
     { key: "site", label: "Site Challans", tabs: [...doc("challans"), ...doc("site-receipts")] },
-    { key: "billing", label: "Running Bills", tabs: [...doc("running-bills"), ...doc("invoices"), ...doc("client-receipts")] },
-    { key: "accounts", label: "Accounts", tabs: [...perm("accounts.view", "accounts"), ...doc("notes")] },
+    { key: "billing", label: "Running Bills", tabs: [...doc("running-bills")] },
+    { key: "accounts", label: "Accounts", tabs: [...perm("accounts.view", "accounts"), ...doc("invoices"), ...doc("client-receipts"), ...doc("notes")] },
     { key: "records", label: "Documents", tabs: [{ key: "documents", label: PROJECT_TABS.documents }, { key: "activity", label: PROJECT_TABS.activity }, { key: "history", label: PROJECT_TABS.history }, { key: "team", label: PROJECT_TABS.team }] },
   ];
   return groups.filter((g) => g.tabs.length > 0);
@@ -414,7 +417,13 @@ async function SiteStock({ user, projectId, sp }: { user: Actor; projectId: stri
 
 async function AccountsTab({ user, projectId }: { user: Actor; projectId: string }) {
   if (!can(user, "accounts.view")) return <EmptyState title="No access to project accounts" description="Ask an administrator for the Project accounts permission." />;
-  const [dash, txns] = await Promise.all([projectAccountsDashboard(user, projectId), projectTransactions(user, projectId, 100)]);
+  const [dash, txns, recorded, receipts, purchases] = await Promise.all([
+    projectAccountsDashboard(user, projectId),
+    projectTransactions(user, projectId, 100),
+    can(user, "invoice.view") ? listInvoiceRecords(user, { projectId, pageSize: 50 }) : null,
+    can(user, "payments.view") ? listPayments(user, { direction: "IN", projectId, pageSize: 50 }) : null,
+    projectPurchases(user, projectId),
+  ]);
   const { client: c, supplier: s, summary: f } = dash;
   const tile = (label: string, value: string | null, hint?: string, tone?: "bad" | "good") => (
     <div key={label}>
@@ -423,34 +432,158 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
       {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
     </div>
   );
+  const clientId = c && c.clients.length === 1 ? c.clients[0]!.id : null;
+  // The eight figures people look for first; every card opens the records behind it.
+  const headline: { label: string; value: string; href: string; tone?: "warn" | "bad" | "good" }[] = [
+    ...(c
+      ? [
+          { label: "Total Sales Order", value: c.contractValue, href: `/projects/${projectId}?tab=sales-orders` },
+          { label: "Total Running Bills", value: c.runningBillTotal, href: `/projects/${projectId}?tab=running-bills` },
+          { label: cmpMoney(c.legacyInvoiced, "0") !== 0 ? "Total Invoiced (+ legacy)" : "Total Invoiced", value: c.invoiced, href: `/invoice-records?projectId=${projectId}` },
+          { label: "Client Paid", value: c.paymentReceived, href: `/projects/${projectId}?tab=client-receipts`, tone: "good" as const },
+          { label: "Outstanding Invoice Amount", value: c.outstandingBilled, href: `/invoice-records?projectId=${projectId}&outstanding=1`, tone: cmpMoney(c.overdue, "0") > 0 ? ("bad" as const) : cmpMoney(c.outstandingBilled, "0") > 0 ? ("warn" as const) : undefined },
+          { label: "Total Remaining to Receive", value: c.remainingContract, href: "#client-summary" },
+        ]
+      : []),
+    { label: "Supplier Payments", value: s.paymentsMade, href: `/projects/${projectId}?tab=payments` },
+    { label: "Supplier Outstanding", value: s.outstanding, href: `/projects/${projectId}?tab=supplier-bills`, tone: cmpMoney(s.outstanding, "0") > 0 ? "warn" : undefined },
+  ];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-3xl text-sm text-muted-foreground">Operational project accounts from approved documents — not a general ledger. Purchase orders are commitments, not expenses; the contract value is not revenue until it is invoiced.</p>
-        <PdfButtons href={`/api/documents/pdf?type=project_accounts&id=${projectId}`} />
+        <p className="max-w-3xl text-sm text-muted-foreground">Project accounts from WATCON records. Official invoices are made in your accounting software and recorded here. Sales orders, running bills and invoices are stages of the same contract — they are shown side by side, never added together.</p>
+        <div className="flex flex-wrap gap-2">
+          {can(user, "invoice.manage") && <RecordInvoiceButton projectId={projectId} />}
+          {can(user, "payments.manage") && <RecordClientPaymentButton projectId={projectId} partyId={clientId} variant="default" />}
+          <PdfButtons href={`/api/documents/pdf?type=project_accounts&id=${projectId}`} />
+        </div>
       </div>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        {headline.map((h) => (
+          <Link key={h.label} href={h.href} className="rounded-xl border bg-card p-3 transition-colors hover:border-primary/50 hover:bg-muted/30">
+            <p className="text-xs text-muted-foreground">{h.label}</p>
+            <p className={cn("text-lg font-semibold tabular-nums", h.tone === "bad" && "text-rose-700", h.tone === "warn" && "text-amber-700", h.tone === "good" && "text-emerald-700")}>{formatINR(h.value)}</p>
+          </Link>
+        ))}
+      </div>
+
       {c && (
-        <Section title="Client side" actions={can(user, "payments.manage") ? <RecordClientPaymentButton projectId={projectId} partyId={c.clients.length === 1 ? c.clients[0]!.id : null} /> : null}>
-          <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-            {tile("Contract value", c.contractValue)}
-            {tile("Total billed", c.invoiced, "issued tax invoices")}
-            {tile("Payment received", c.paymentReceived, "allocated + advances")}
-            {tile("Outstanding invoices", c.outstandingBilled, cmpMoney(c.overdue, "0") > 0 ? `${formatINR(c.overdue)} overdue` : undefined, cmpMoney(c.overdue, "0") > 0 ? "bad" : undefined)}
-            {tile("Unbilled amount", c.unbilled)}
-            {tile("Advances", c.clientAdvances, "not yet set against invoices")}
-            {tile("Total remaining payment", c.remainingContract)}
-          </dl>
-          {c.nextMilestone && <p className="mt-3 text-sm text-muted-foreground">Next payment milestone: <span className="font-medium text-foreground">{c.nextMilestone.label}</span> ({c.nextMilestone.soNumber}) — {formatINR(c.nextMilestone.dueNow)} to receive.</p>}
+        <div id="client-summary">
+          <ClientAccountCard account={c} title="A. Client financial summary" />
+        </div>
+      )}
+
+      {recorded && (
+        <Section title="B. External invoice records" actions={can(user, "invoice.manage") ? <RecordInvoiceButton projectId={projectId} /> : null} bodyClassName="p-0">
+          {recorded.rows.length === 0 ? (
+            <p className="px-4 py-6 text-center text-sm text-muted-foreground">No invoice recorded for this project yet. Make the invoice in your accounting software, then press “Record invoice”.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-sm">
+                <thead className="bg-muted/40 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-medium">Invoice</th>
+                    <th className="px-3 py-2 text-left font-medium">Date</th>
+                    <th className="px-3 py-2 text-left font-medium">Order · for</th>
+                    <th className="px-3 py-2 text-right font-medium">Total</th>
+                    <th className="px-3 py-2 text-right font-medium">Received</th>
+                    <th className="px-3 py-2 text-right font-medium">Outstanding</th>
+                    <th className="px-3 py-2 text-left font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {recorded.rows.map((t) => (
+                    <tr key={t.id}>
+                      <td className="px-3 py-2"><Link href={`/invoice-records/${t.id}`} className="font-medium hover:text-primary hover:underline">{t.number}</Link><div className="text-xs text-muted-foreground">FY {t.financialYear}</div></td>
+                      <td className="px-3 py-2 whitespace-nowrap">{formatDate(t.invoiceDate)}</td>
+                      <td className="px-3 py-2 text-xs">{t.so ? <Link className="hover:underline" href={`/sales-orders/${t.so.id}`}>{t.so.number}</Link> : "—"}{t.runningBills.length > 0 && ` · ${t.runningBills.map((b) => `RA-${b.raNumber}`).join(", ")}`}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(t.total)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(t.received)}</td>
+                      <td className="px-3 py-2 text-right font-medium tabular-nums">{formatINR(t.outstanding)}</td>
+                      <td className="px-3 py-2"><DocStatusBadge status={t.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Section>
       )}
-      <Section title="Supplier side">
+
+      {receipts && (
+        <Section title="C. Client payments" actions={can(user, "payments.manage") ? <RecordClientPaymentButton projectId={projectId} partyId={clientId} /> : null} bodyClassName="p-0">
+          {receipts.rows.length === 0 ? (
+            <p className="px-4 py-6 text-center text-sm text-muted-foreground">No client payment recorded yet. Payments can be recorded before the invoice exists — they are kept as an advance.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-sm">
+                <thead className="bg-muted/40 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-medium">Receipt</th>
+                    <th className="px-3 py-2 text-left font-medium">Date · method</th>
+                    <th className="px-3 py-2 text-right font-medium">Received</th>
+                    <th className="px-3 py-2 text-right font-medium">Set against invoices</th>
+                    <th className="px-3 py-2 text-right font-medium">Advance held</th>
+                    <th className="px-3 py-2 text-left font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {receipts.rows.map((p) => (
+                    <tr key={p.id}>
+                      <td className="px-3 py-2"><Link href={`/payments/${p.id}`} className="font-medium hover:text-primary hover:underline">{p.number}</Link>{p.reference && <div className="text-xs text-muted-foreground">{p.reference}</div>}</td>
+                      <td className="px-3 py-2 text-xs">{formatDate(p.paymentDate)} · {p.mode.replace(/_/g, " ").toLowerCase()}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.gross)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.allocated)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.unallocated)}</td>
+                      <td className="px-3 py-2"><DocStatusBadge status={p.status} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Section>
+      )}
+
+      <Section title="D. Supplier purchases and payments">
         <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-5">
           {tile("PO value", s.poValue, "commitment, not an expense")}
-          {tile("Supplier bills", s.supplierBills)}
+          {tile("Supplier bills", s.supplierBills, "actual supplier invoices")}
           {tile("Payments made", s.paymentsMade)}
           {tile("Advances", s.advances, "paid, not yet set against bills")}
           {tile("Outstanding to suppliers", s.outstanding)}
         </dl>
+        {purchases.length > 0 && (
+          <div className="mt-4 overflow-x-auto rounded-lg border">
+            <table className="w-full min-w-[820px] text-sm">
+              <thead className="bg-muted/40 text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">Purchase order</th>
+                  <th className="px-3 py-2 text-right font-medium">PO value</th>
+                  <th className="px-3 py-2 text-right font-medium">Received</th>
+                  <th className="px-3 py-2 text-right font-medium">Pending</th>
+                  <th className="px-3 py-2 text-right font-medium">Supplier bills</th>
+                  <th className="px-3 py-2 text-right font-medium">Paid (incl. advance)</th>
+                  <th className="px-3 py-2 text-right font-medium">Outstanding</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {purchases.map((p) => (
+                  <tr key={p.id}>
+                    <td className="px-3 py-2"><Link className="font-medium hover:text-primary hover:underline" href={`/purchase-orders/${p.id}`}>{p.number}</Link><div className="text-xs text-muted-foreground">{p.supplier.name}</div></td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.poValue)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.receivedValue)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.pendingValue)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.billed)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.paid)}</td>
+                    <td className="px-3 py-2 text-right font-medium tabular-nums">{formatINR(p.financial.outstanding)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <p className="mt-2 text-xs text-muted-foreground">Only this project&apos;s purchases. Warehouse and office purchases are kept separate; warehouse stock reaches this project&apos;s cost only when it is issued to site.</p>
       </Section>
       <Section title="Project financial summary (excl. GST)">
         <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">

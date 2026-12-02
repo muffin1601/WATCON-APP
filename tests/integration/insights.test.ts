@@ -8,7 +8,7 @@ import { listProjectDocs, projectCommandCenter, projectDocCounts, projectOrderFl
 import { recordConsumption, reverseStockEntry } from "@/modules/inventory/locations";
 import { createPo, poAction } from "@/modules/procurement/po";
 import { createPr, prAction } from "@/modules/procurement/pr";
-import { commercialFixture, day, errorOf, key, makeProject, type CFx, receiveWithProof } from "./commercial-helpers";
+import { commercialFixture, coverWithSalesOrder, day, errorOf, key, makeProject, type CFx, receiveWithProof } from "./commercial-helpers";
 
 let fx: CFx;
 beforeEach(async () => {
@@ -35,6 +35,7 @@ async function seedMoney(projectId: string) {
 
 describe("project workspace & insights", () => {
   it("computes project financial KPIs from approved documents", async () => {
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }, { itemBrandId: fx.ibAcc.id }] });
     const po = await approvedPo(fx.p1.id);
     await receiveWithProof(fx.roles.se.actor, { clientKey: key(), poId: po.id, receiptDate: day(), lines: [{ poLineId: po.lines[0]!.id, receivedQty: "50" }] });
     await seedMoney(fx.p1.id);
@@ -74,6 +75,8 @@ describe("project workspace & insights", () => {
 
   it("never shows another project's records", async () => {
     const p3 = await makeProject(fx.org.id, fx.users.admin.id);
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }] });
+    await coverWithSalesOrder(fx, { projectId: p3.id, items: [{ itemBrandId: fx.ibAcc.id }], actor: fx.actors.admin });
     await approvedPo(fx.p1.id);
     const pr3 = await createPr(fx.actors.admin, { projectId: p3.id, lines: [{ itemBrandId: fx.ibAcc.id, quantity: "5" }] });
     await prAction(fx.actors.admin, pr3.id, "submit", { version: await ver("purchaseRequisition", pr3.id) });
@@ -97,6 +100,7 @@ describe("project workspace & insights", () => {
   });
 
   it("inbox: finalizing needs no second person; items left waiting by the old flow are actionable by the document's users", async () => {
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }] });
     const pr = await createPr(fx.roles.pm.actor, { projectId: fx.p1.id, lines: [{ itemBrandId: fx.ibUltra.id, quantity: "3" }] });
     await prAction(fx.roles.pm.actor, pr.id, "submit", { version: await ver("purchaseRequisition", pr.id) });
     expect((await db.purchaseRequisition.findUniqueOrThrow({ where: { id: pr.id } })).status).toBe("APPROVED");
@@ -116,6 +120,7 @@ describe("project workspace & insights", () => {
   });
 
   it("lists, filters and counts project documents and guides the order flow", async () => {
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }, { itemBrandId: fx.ibAcc.id }] });
     const po = await approvedPo(fx.p1.id);
     await createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier2.id, orderDate: day(), lines: [{ itemBrandId: fx.ibAcc.id, quantity: "2", rate: "10", gstRate: "28" }] });
     const all = await listProjectDocs(fx.roles.pm.actor, fx.p1.id, "po");
@@ -132,7 +137,8 @@ describe("project workspace & insights", () => {
     const flow = await projectOrderFlow(fx.roles.pm.actor, fx.p1.id);
     expect(flow.map((s) => s.key)).toEqual(["contract", "so", "planning", "po", "grn", "issue", "billing", "payments"]);
     expect(flow[0]!.optional).toBe(true);
-    expect(flow[1]!.action).toEqual({ label: "Create sales order", href: `/sales-orders/new?projectId=${fx.p1.id}` });
+    expect(flow[1]!.action?.label).toBe("View sales orders"); // the project has a confirmed order
+    expect((await projectOrderFlow(fx.roles.pm.actor, fx.p2.id))[1]!.action).toEqual({ label: "Create sales order", href: `/sales-orders/new?projectId=${fx.p2.id}` });
     expect(flow[3]!.state).toBe("active");
   });
 

@@ -5,7 +5,7 @@ import { createPo, poAction } from "@/modules/procurement/po";
 import { uploadAttachment } from "@/modules/documents/attachments";
 import { createSalesOrder, getSalesOrder, salesOrderAction } from "@/modules/sales/sales-order";
 import { challanAction, createChallan, getChallan } from "@/modules/stores/challan";
-import { PDF, commercialFixture, day, errorOf, type CFx } from "./commercial-helpers";
+import { PDF, commercialFixture, coverWithSalesOrder, day, errorOf, type CFx } from "./commercial-helpers";
 
 /**
  * Simplified workflow (2026-11-27): daily documents are finalized in one step by their own users;
@@ -52,6 +52,7 @@ describe("client delivery needs proof", () => {
 
 describe("Request change on a finalized document", () => {
   it("notifies every active Super Admin and is audited on the document; nothing about the document changes", async () => {
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }] });
     const po = await createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "5", rate: "400", gstRate: "28" }] });
     await poAction(fx.roles.pu.actor, po.id, "finalize", { version: await ver("purchaseOrder", po.id) });
     const before = await db.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } });

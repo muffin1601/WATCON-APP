@@ -9,7 +9,7 @@ export const PROJECT_TABS = {
   "sales-orders": "Sales orders",
   "client-pos": "Client POs",
   "running-bills": "Running bills",
-  invoices: "Invoices",
+  invoices: "Invoice records",
   "client-receipts": "Receipts",
   planning: "Material planning",
   requisitions: "Requisitions",

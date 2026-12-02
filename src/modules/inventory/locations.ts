@@ -1,4 +1,5 @@
 import "server-only";
+import { soAuthority } from "@/modules/stores/so-authority";
 import { z } from "zod";
 import { writeAudit } from "@/lib/audit";
 import { nextCode } from "@/lib/codes";
@@ -147,6 +148,12 @@ export async function reserveStock(actor: Actor, input: unknown) {
     const loc = await tx.stockLocation.findFirst({ where: { id: data.locationId, organizationId: actor.organizationId }, select: { id: true, name: true, type: true } });
     if (!loc) throw new NotFoundError("Location");
     if (loc.type === "TRANSIT" || loc.type === "QUARANTINE") throw new ValidationError("Stock in transit or quarantine cannot be reserved.");
+    // Reservations follow the confirmed Sales Order: only its items, never above what it still needs.
+    const auth = (await soAuthority(tx, actor.organizationId, data.projectId, [data.itemBrandId])).get(data.itemBrandId)!;
+    if (toMilli(auth.total) <= BigInt(0)) throw new ValidationError(`${auth.name} is not on a confirmed Sales Order of ${project.code}, so it cannot be reserved for the project.`, { itemBrandId: "Not on the Sales Order." });
+    const [mine] = await tx.$queryRaw<{ q: string }[]>`SELECT COALESCE(SUM(quantity - issued_qty),0)::text AS q FROM stock_reservations WHERE item_brand_id = ${data.itemBrandId}::uuid AND project_id = ${data.projectId}::uuid AND status = 'ACTIVE'`;
+    const room = toMilli(auth.remaining) - toMilli(mine?.q ?? "0");
+    if (room < toMilli(data.quantity)) throw new ValidationError(`${project.code} can reserve at most ${fromMilli(room < BigInt(0) ? BigInt(0) : room)} more of ${auth.name}: the Sales Order carries ${auth.total}, ${auth.used} is already sent / delivered and ${mine?.q ?? "0"} is reserved.`, { quantity: "More than the Sales Order still needs." });
     const [bal] = await tx.$queryRaw<{ on_hand: string }[]>`SELECT on_hand::text FROM stock_balances WHERE item_brand_id = ${data.itemBrandId}::uuid AND location_id = ${data.locationId}::uuid FOR UPDATE`;
     const [res] = await tx.$queryRaw<{ q: string }[]>`SELECT COALESCE(SUM(quantity - issued_qty),0)::text AS q FROM stock_reservations WHERE item_brand_id = ${data.itemBrandId}::uuid AND location_id = ${data.locationId}::uuid AND status = 'ACTIVE'`;
     const atp = toMilli(bal?.on_hand ?? "0") - toMilli(res?.q ?? "0");

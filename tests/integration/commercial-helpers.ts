@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "@/lib/db";
 import type { Actor } from "@/lib/permissions/definitions";
 import { createBrand, createItem, linkBrand } from "@/modules/inventory/service";
+import { createSalesOrder, salesOrderAction } from "@/modules/sales/sales-order";
 import { createParty } from "@/modules/parties/service";
 import { startOfToday } from "@/modules/tasks/rules";
 import { actorFor, createUser, standardFixture } from "./helpers";
@@ -43,7 +44,7 @@ export async function makeProject(organizationId: string, managerId: string, mem
  * Commercial fixture on top of the standard one: role-based users, two projects, a cement item
  * with two brands (opening stock in the warehouse), a supplier and a client.
  */
-export async function commercialFixture() {
+export async function commercialFixture(opts: { legacyInvoicing?: boolean } = {}) {
   const fx = await standardFixture();
   const org = fx.org;
   const mk = async (role: Parameters<typeof createUser>[1], name: string) => {
@@ -72,7 +73,9 @@ export async function commercialFixture() {
   const client = await createParty(admin, { name: "Acme Developers", isClient: true, stateCode: "27", paymentTermsDays: 45 });
   const warehouse = await db.stockLocation.findFirstOrThrow({ where: { organizationId: org.id, code: "WH-MAIN" } });
   const transit = await db.stockLocation.findFirstOrThrow({ where: { organizationId: org.id, code: "TRANSIT" } });
-  await db.orgSettings.upsert({ where: { organizationId: org.id }, create: { organizationId: org.id, stateCode: "27", gstin: "27AAPFU0939F1ZV" }, update: {} });
+  await db.orgSettings.upsert({ where: { organizationId: org.id }, create: { organizationId: org.id, stateCode: "27", gstin: "27AAPFU0939F1ZV", internalInvoicing: !!opts.legacyInvoicing }, update: { internalInvoicing: !!opts.legacyInvoicing } });
+  // Official invoices are made in your accounting software (2026-12-01). Suites written for the old WATCON-generated invoices
+  // switch the legacy flag on to keep covering that (historical) path.
 
   return { ...fx, roles: { pm, se, pu, sk, ac, vw, outsider }, p1, p2, item, ultra, acc, ibUltra, ibAcc, supplier, supplier2, client, warehouse, transit };
 }
@@ -103,4 +106,26 @@ export async function receiveWithProof(actor: Actor, input: { clientKey: string;
   const { version } = await db.grn.findUniqueOrThrow({ where: { id: g.id }, select: { version: true } });
   await grnAction(actor, g.id, "submit", { version });
   return g;
+}
+
+// ─────────────── Sales Order cover (strict SO-driven procurement) ───────────────
+
+/**
+ * Creates and confirms a Sales Order carrying the given material items so the project has open requirements
+ * (project POs / challans / reservations are only allowed for items on a confirmed Sales Order).
+ */
+export async function coverWithSalesOrder(
+  fx: CFx,
+  input: { projectId: string; items: { itemBrandId: string; quantity?: string | number }[]; actor?: Actor; rate?: string },
+) {
+  const actor = input.actor ?? (input.projectId === fx.p1.id ? fx.roles.pm.actor : fx.actors.admin);
+  const so = await createSalesOrder(actor, {
+    projectId: input.projectId,
+    partyId: fx.client.id,
+    orderDate: day(),
+    lines: input.items.map((i) => ({ kind: "MATERIAL" as const, itemBrandId: i.itemBrandId, quantity: String(i.quantity ?? 1000), rate: input.rate ?? "500", gstRate: "18" })),
+  });
+  const version = (await db.salesOrder.findUniqueOrThrow({ where: { id: so.id } })).version;
+  await salesOrderAction(actor, so.id, "submit", { version });
+  return db.salesOrder.findUniqueOrThrow({ where: { id: so.id }, include: { lines: true } });
 }

@@ -1,6 +1,6 @@
 # WATCON Enterprise — Complete User Guide
 
-Edition 27 November 2026. Read this guide with your supervisor during training. Menu visibility depends on your permissions. Screenshots marked local contain fictional training data. The audit reports identify tested and untested operations. This guide does not certify production balances.
+Edition 2 December 2026. Read this guide with your supervisor during training. Menu visibility depends on your permissions. Screenshots marked local contain fictional training data. The audit reports identify tested and untested operations. This guide does not certify production balances.
 
 ## Contents
 
@@ -26,7 +26,7 @@ Edition 27 November 2026. Read this guide with your supervisor during training. 
 20. Sales Orders
 21. Challans
 22. Running Bills
-23. Client Invoices
+23. Invoice Records (External Invoice Register)
 24. Payments & Receipts
 25. Credit / Debit Notes
 26. Project Accounts
@@ -876,7 +876,7 @@ Read the saved status. Draft records still need the next action described above.
 
 ### Does it affect stock or accounts?
 
-A client profile creates no receivable. Issued Client Invoices create amounts due.
+A client profile creates no receivable. Recorded invoice records create amounts due.
 
 ### What should I do next?
 
@@ -951,6 +951,14 @@ Prepare a Requisition for the shortage.
 ### Common mistakes to avoid
 
 Do not use another project, brand or party just to make a form save. Do not enter the same physical movement twice. Ask your supervisor before cancelling or reversing a posted record.
+
+### Project purchasing follows the Sales Order
+
+A project can only buy, reserve and issue the items and brands on its confirmed Sales Order, and never more than the actual shortage: what the order needs minus material already at site, in transit, reserved, on order and usable in the warehouse. If stock already covers the need, there is nothing to buy.
+
+Tap the Reserved or Held by others figure on a row to see where the warehouse stock stands: on hand, free, reserved for this project and Sales Order, and reserved for other projects. Stock reserved for another project cannot be used until that reservation is released by someone who may see that project.
+
+Warehouse and office purchases are separate purchase orders without a project (choose Purchase for: Warehouse or Office). They never appear in project accounts.
 
 ## Requisitions
 
@@ -1914,9 +1922,11 @@ Open Running Bills from the left menu. Address: /running-bills.
 
 4. Press Submit to client and share the PDF. It shows previous bills, what is still unpaid (previous outstanding) and the total payable.
 
-5. When the client pays, press Record client payment on the bill. The tax invoice is raised automatically and the payment settles it. Pay in parts if needed — whatever is unpaid is carried into the next running bill.
+5. When the client accepts the bill as submitted, press Client accepted (or Record certification if the client changed quantities).
 
-6. If the client changes quantities, use Record client certification (or Client disputes) before taking payment.
+6. Make the official invoice in your accounting software. Then press Record invoice on the bill and copy the invoice number, date and amounts, and upload the invoice PDF. WATCON never creates the invoice itself.
+
+7. Record client payment on the bill settles the bill's invoice. Money received before the invoice is recorded is kept as the order's advance and is set against the invoice automatically when it is recorded.
 
 ### Important fields
 
@@ -1956,11 +1966,11 @@ Read the saved status. Draft records still need the next action described above.
 
 ### Does it affect stock or accounts?
 
-A running bill does not move stock. Its tax invoice (raised when the client accepts or pays) is the receivable; client payments settle it. Unpaid amounts stay outstanding and appear as previous outstanding on the next bill — they are shown, never billed twice.
+A running bill does not move stock and is not an invoice. It is the payment claim. The official invoice is made in your accounting software and recorded here; the recorded invoice is what the client owes. The bill page shows its value, how much is already on invoice records and what is not yet invoiced. Unpaid amounts appear as previous outstanding on the next bill — shown, never billed twice.
 
 ### What should I do next?
 
-Keep dispatching material on site challans and generate the next running bill each period. Record each client payment on its running bill until the bill shows Paid.
+Make the invoice for the bill and record it, then record each client payment until the invoice shows Paid. Keep dispatching material on site challans and generate the next running bill each period.
 
 ### Common mistakes to avoid
 
@@ -1968,85 +1978,101 @@ Do not use another project, brand or party just to make a form save. Do not ente
 
 ### Check work before billing
 
-Material becomes billable as soon as its site challan is dispatched — the bill does not wait for the site to confirm receipt. If the site later records damage or a shortage (returned or written off), that quantity is deducted on the next bill. If nothing more of that material is dispatched, a GST credit note (quantity × order rate + GST) is raised and applied automatically when the final bill is invoiced — against the final invoice first, then the order's other unpaid invoices. The final bill shows it and takes it off the total payable. The final bill must still bill something (e.g. installation); otherwise raise the credit note from Credit / debit notes. Material that leaves the site again (returns, transfers) is deducted too. The order quantity is always the upper limit.
+Material becomes billable as soon as its site challan is dispatched — the bill does not wait for the site to confirm receipt. If the site later records damage or a shortage (returned or written off), that quantity is deducted on the next bill. If nothing more of that material is dispatched, the final bill shows the shortage / damage credit (quantity × order rate + GST). Raise that credit note in your accounting software and record its number on a client credit note in WATCON. The final bill must still bill something (e.g. installation); otherwise raise the credit note from Credit / debit notes. Material that leaves the site again (returns, transfers) is deducted too. The order quantity is always the upper limit.
+
+### Advance and payments on the bill
+
+The bill shows the client advance received, the advance already adjusted on earlier invoices, the remaining unapplied advance, other client payments, previous outstanding and the remaining claim balance. An advance invoice that is not paid yet is not counted as money received, and an advance is never deducted twice. WATCON does not generate invoices or vouchers — adjustments are made in your accounting software.
+
+### Final bill: shortage and credit note
+
+When material billed earlier did not fully reach the site, the final bill shows Credit note required in your accounting software with the amount. Make the credit note there, then press Record credit note: enter its number, date, taxable and GST amount, choose the invoice it applies to and upload the original. The invoice's outstanding balance drops at once. The same credit note number, or a second note for the same shortage, is refused. Only the Super Admin can cancel a recorded credit note.
 
 ![Local training application: Running Bills](screenshots/local-running-bills.png)
 
 The numbered highlight identifies the page name. The image shows the actual local application with fictional records.
 
-## Client Invoices
+## Invoice Records (External Invoice Register)
 
-Issue the client bill that asks for payment.
+Record the invoices made in your accounting software and track what the client still owes on them.
 
 ### What is this module?
 
-Issue the client bill that asks for payment.
+WATCON does not make invoices. Official invoices are created in your accounting software. The Invoice Records register records each invoice — its own number, date and amounts and the original PDF — and links it to the sales order and the running bills or payment milestone it charges for.
 
 ### Why should I use it?
 
-Issue the client bill that asks for payment.
+So that payments, outstanding amounts and project accounts are calculated from the real invoices. Old invoices generated earlier inside WATCON are kept as legacy records.
 
 ### Who should use it?
 
-Accounts Team. Your granted permissions decide which actions you can use.
+Accounts Team and Admins (permission Record invoices). Viewing needs View client invoices.
 
 ### When should I use it?
 
-Use this module when its step in the job is ready. Check the source document and actual material or payment first.
+Right after the invoice is made in your accounting software — for a running bill, an advance or a payment milestone.
 
 ### How do I open it?
 
-Open Client Invoices from the left menu. Address: /client-invoices.
+Open Accounts → Invoice Records in the left menu (address /invoice-records), or press Record invoice on a project's Accounts tab, a sales order or a running bill.
 
 ### How do I add or operate a record?
 
-1. Open Client Invoices.
+1. Press Record invoice and choose the confirmed sales order. Project and client come from it.
 
-2. Click New invoice.
+2. Choose what it charges for: Running bill(s) — tick each bill and the amount (incl. GST) it covers; a bill may be invoiced in parts. Advance / Payment milestone — choose the milestone from the order's payment schedule (allowed before delivery).
 
-3. Choose the project, client and eligible billing source.
+3. Copy from the invoice: Invoice number, date, due date, taxable amount, CGST, SGST or IGST, other adjustments (round off, TCS, advance adjusted — use a minus sign for a deduction) and the total. The parts must add up to the total.
 
-4. Review quantities, tax and deductions.
+4. Upload the invoice PDF or a clear photo. It is required.
 
-5. Click Create draft invoice.
+5. If the amount differs from the running-bill amounts, a yellow box shows the difference. Write why in the reconciliation note. The invoice amounts are kept exactly as entered.
 
-6. Review and use the authorized issue action.
+6. Press Record invoice. Any advance the client already paid on the order is set against it (this is not new money).
 
 ### Important fields
 
-Invoice date
+Invoice number: exactly as printed in your accounting software. The same number cannot be recorded twice in one financial year.
 
-Due date
+Financial year: worked out from the invoice date (April–March).
 
-Notes on invoice
+Other adjustments: round off, TCS or an advance adjusted on the invoice.
+
+Reconciliation note: why differs from WATCON's figures.
 
 ### How do I save?
 
-Use the save or creation button described above. Read validation messages, correct the named field and try again. On a viewing or report page there is nothing to save.
+Press Record invoice. The button tells you what is still missing. Pressing it twice records the invoice once.
 
 ### How do I view or edit?
 
-Open the record from its list. Use Edit only when it is offered. Final records cannot be edited directly. Admins use Amend, Cancel or Reverse on the record (with a reason). A confirmed Sales Order is the exception: only the Super Admin approves its amendments.
+Open the invoice from the register. A recorded invoice cannot be edited. If it was recorded wrongly or cancelled in your accounting software, the Super Admin cancels the record (with a reason) after any payment on it is un-allocated; then record it again correctly. Others use Request change.
+
+Legacy invoices (made in WATCON before the move to your accounting software) open from the link at the top of the register. After checking one against the original invoice, use Link invoice to add the invoice number, date, total and PDF. Nothing on the legacy invoice or its payments changes.
 
 ### How do I print or download?
 
-Open the saved document. Use Preview to check it, Download to save the PDF, or Print to open printing. Where WhatsApp is shown, check the recipient and attach the downloaded PDF before sending. These actions do not approve or post the document.
+Print the invoice from your accounting software. The uploaded invoice PDF is under Documents on the invoice page.
 
 ### What happens after saving?
 
-Read the saved status. Draft records still need the next action described above. A draft changes nothing until you finalize, confirm or issue it.
+The invoice is open for payment. It appears in the project's Accounts tab (section B) and in the sales order's financial summary.
 
 ### Does it affect stock or accounts?
 
-An issued invoice creates a receivable. Draft and cancelled invoices are excluded from live billed totals.
+No stock movement. The recorded invoice is the amount the client owes. Sales order, running bills and invoice records are stages of the same contract: they are shown side by side and never added together. The total of all invoices on an order can never exceed the order value, so an advance invoice and a material invoice cannot charge the same value twice.
 
 ### What should I do next?
 
-Record client receipts and allocate them to the invoice.
+Record each client payment against the invoice until it shows Paid.
 
 ### Common mistakes to avoid
 
-Do not use another project, brand or party just to make a form save. Do not enter the same physical movement twice. Ask your supervisor before cancelling or reversing a posted record.
+Do not change invoice amounts to match WATCON — explain the difference instead. Do not record the same running-bill amount on two invoices (WATCON refuses it). Do not record a legacy WATCON invoice again from your accounting software — link it instead.
+
+### Credit notes
+
+On an invoice record page press Record credit note to record a credit note made in your accounting software against that invoice (number, date, amounts, original document). It reduces what the client owes and appears under Credit / Debit Notes. WATCON never creates a credit note itself.
 
 ## Payments & Receipts
 
@@ -2082,7 +2108,7 @@ Open Payments & Receipts from the left menu. Address: /payments.
 
 4. Enter Payment date, mode and bank reference.
 
-5. Enter the amount and choose the bills or invoices being settled.
+5. Enter the amount. For a client receipt choose the invoice records it settles (one payment may settle several invoices of the same order), or Keep as advance when no invoice exists yet. Record each payment only once — applying an advance later is not new money.
 
 6. Check each allocation and save.
 
@@ -2232,13 +2258,15 @@ Open Project Accounts from the left menu. Address: /accounts.
 
 ### How do I add or operate a record?
 
-1. Open Project Accounts.
+1. Open the project and its Accounts tab (or Accounts → Project Accounts to compare projects).
 
-2. Review the required project.
+2. The cards at the top show Total Sales Order, Total Running Bills, Total Invoiced, Client Paid, Outstanding Invoice Amount, Total Remaining to Receive, Supplier Payments and Supplier Outstanding. Click a card to open the records behind it.
 
-3. Read the help beside each figure.
+3. A. Client financial summary — contract, delivered, payment claims, Invoiced, payments and outstanding, side by side.
 
-4. Open underlying documents before correcting a difference.
+4. B. External invoice records — with Record invoice. C. Client payments — with Record client payment. D. Supplier purchases and payments — each purchase order with received, billed, paid and outstanding.
+
+5. Figures update as soon as a receipt, challan, running bill, invoice or payment is saved.
 
 ### Important fields
 
@@ -2262,7 +2290,7 @@ Read the saved status. Draft records still need the next action described above.
 
 ### Does it affect stock or accounts?
 
-This is an operational sub-ledger. Margin excludes labour and overheads. Received money and allocated invoice settlement are different measures.
+This page only reads. It is operational project accounting, not a statutory ledger (that stays in your accounting software). Warehouse and office purchases never appear in a project's accounts; warehouse stock counts as project cost only when issued to its site.
 
 ### What should I do next?
 
@@ -2474,6 +2502,12 @@ Recheck the updated status and downstream work.
 
 Do not use another project, brand or party just to make a form save. Do not enter the same physical movement twice. Ask your supervisor before cancelling or reversing a posted record.
 
+### Who can change a finalized record?
+
+Daily work needs no approval: create and edit drafts, confirm Sales Orders, finalize rate enquiries and purchase orders, receive material with proof, issue site challans, confirm deliveries, generate and submit running bills, record invoices, credit notes and client / supplier payments.
+
+Only the Super Admin can amend, cancel, close or reverse a finalized record (sales order, client PO, purchase order, receipt, supplier bill, submitted running bill, invoice record, credit note, payment or payment allocation). Everyone else, including Admins, uses Request change on the record: the reason goes to every Super Admin and is kept in the history. Manual stock adjustments remain owner-only.
+
 ## Administration
 
 Maintain company settings and permitted administration.
@@ -2556,7 +2590,7 @@ Material Planning → Requisitions → Rate Enquiries → Purchase Orders → Si
 
 ### Sales and billing
 
-Clients → Client POs or Quotations → Sales Orders → Challans → Running Bills → Client Invoices → Payments & Receipts → Project Accounts.
+Clients → Client POs or Quotations → Sales Orders → Challans → Running Bills → (invoice made in your accounting software) → Invoice Records → Payments & Receipts → Project Accounts.
 
 ### Partial work and returns
 
@@ -2576,7 +2610,7 @@ Receive 6 filters and then 4. After both supplier GRNs are posted, stock rises b
 
 Agree a client order for 10 filters at ₹1,500 each. Taxable value is ₹15,000, GST ₹2,700 and total ₹17,700. Deliver 4 and then 6 through client-delivery challans. Stock falls first to 6, then to zero.
 
-Prepare the eligible running bills and record client certification. Issue matching Client Invoices. Receive ₹7,080 and then ₹10,620 with allocations. Final client due is zero. For this example use no retention, advance recovery, TDS or other deductions.
+Prepare the eligible running bills and record client certification. Make the matching invoices in your accounting software and record them under Invoice Records. Receive ₹7,080 and then ₹10,620 with allocations. Final client due is zero. For this example use no retention, advance recovery, TDS or other deductions.
 
 Expected material margin is ₹5,000 before labour and overheads, excluding GST. Verify project accounts, all tasks and outstanding documents before project closure. This numerical example is a training worksheet; the audit evidence states which workflows were actually executed.
 
@@ -2614,11 +2648,11 @@ Use an isolated training application. The trainer needs the required permissions
 
 15. Open the Sales Order and click Generate running bill. Dispatched challans fill the quantities automatically; check them and Save. Press Submit to client. A fully billed total of 10 gives ₹17,700 including GST.
 
-16. On the running bill press Record client payment (the invoice is raised automatically). Enter ₹7,080 and save. The ₹10,620 still due is shown as previous outstanding on the next bill; record it later from the same button. Client due becomes zero. Money received before the invoice is kept as an advance; it is set against the invoice automatically when the invoice is issued (oldest advance first).
+16. Make the invoice for ₹17,700 in your accounting software. On the running bill press Record invoice, copy the invoice number, date and amounts and upload the invoice PDF. Then press Record client payment on the bill, enter ₹7,080 and save. The ₹10,620 still due stays outstanding on the invoice and shows as previous outstanding on the next bill; record it later from the same button. Client due becomes zero. Money received before the invoice is recorded is kept as an advance; it is set against the invoice automatically when the invoice is recorded (oldest advance first).
 
 17. Open the supplier bill and use Record payment. Pay and allocate ₹5,000, then ₹6,800. Supplier due becomes zero.
 
-18. Open Project Accounts. Check client invoiced/received ₹17,700, supplier billed/paid ₹11,800, receivable zero and payable zero. The material margin is ₹5,000 before labour and overheads. Compare the underlying records if any number differs.
+18. Open Project Accounts. Check Invoiced / client paid ₹17,700, supplier billed/paid ₹11,800, receivable zero and payable zero. The material margin is ₹5,000 before labour and overheads. Compare the underlying records if any number differs.
 
 19. Complete the assigned tasks. Review open orders, evidence, transit stock and all balances before closing the job. Fully delivered approved Sales Orders can move project status to Completed automatically; that status alone does not prove every bill is paid.
 

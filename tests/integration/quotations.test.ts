@@ -12,7 +12,7 @@ import { commercialFixture, day, errorOf, type CFx } from "./commercial-helpers"
 
 let fx: CFx;
 beforeEach(async () => {
-  fx = await commercialFixture();
+  fx = await commercialFixture({ legacyInvoicing: true });
 });
 
 const ver = async (model: "clientQuotation" | "salesOrder" | "clientInvoice", id: string) => ((await (db[model] as unknown as { findUniqueOrThrow: (a: object) => Promise<{ version: number }> }).findUniqueOrThrow({ where: { id } })).version);

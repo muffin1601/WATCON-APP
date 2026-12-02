@@ -2,6 +2,8 @@ import "server-only";
 import type { db, Tx } from "@/lib/db";
 import { ValidationError } from "@/lib/errors";
 import { addQty, cmpQty, fmtQty, qtyUnits, subQty } from "@/lib/money";
+import type { Actor } from "@/lib/permissions/definitions";
+import { getMrp } from "./service";
 
 /**
  * Line-level allocation of procurement documents to material requirements (project or general
@@ -55,7 +57,27 @@ export type AllocationLine = { requirementId: string | null; itemBrandId: string
  * A PO line ordered from a quotation of an enquiry raised for the same requirement takes over the
  * enquiry's open quantity (moved, not added); only any excess over that open quantity is new.
  */
-export async function assertAllocations(tx: Tx, organizationId: string, doc: { projectId: string | null; label: string }, lines: AllocationLine[], exclude: AllocationExclude = {}) {
+export async function assertAllocations(tx: Tx, organizationId: string, doc: { projectId: string | null; label: string; actor?: Actor }, lines: AllocationLine[], exclude: AllocationExclude = {}) {
+  // A project document buys only what the project's confirmed Sales Order needs: every line is tied to that item's
+  // planning requirement (linked automatically), and an item that is not on the Sales Order is refused.
+  if (doc.projectId) {
+    const loose = lines.filter((l) => !l.requirementId && !l.prLineId);
+    if (loose.length) {
+      const ibs = [...new Set(loose.map((l) => l.itemBrandId))];
+      const [reqs, names] = await Promise.all([
+        tx.materialRequirement.findMany({ where: { organizationId, projectId: doc.projectId, itemBrandId: { in: ibs } }, select: { id: true, itemBrandId: true, status: true } }),
+        tx.itemBrand.findMany({ where: { id: { in: ibs } }, select: { id: true, item: { select: { name: true } }, brand: { select: { name: true } } } }),
+      ]);
+      for (const [i, l] of lines.entries()) {
+        if (l.requirementId || l.prLineId) continue;
+        const r = reqs.find((x) => x.itemBrandId === l.itemBrandId);
+        const n = names.find((x) => x.id === l.itemBrandId);
+        const label = n ? `${n.item.name} – ${n.brand.name}` : `Line ${i + 1}`;
+        if (!r) throw new ValidationError(`${label} is not on a confirmed Sales Order of this project, so it cannot be bought for it. Add it to the Sales Order (amendment), or buy it for the warehouse without a project.`, { [`lines.${i}.itemBrandId`]: "Not on the Sales Order." });
+        l.requirementId = r.id;
+      }
+    }
+  }
   const direct = lines.filter((l) => l.requirementId && !l.prLineId);
   if (!direct.length) return;
   const ids = [...new Set(direct.map((l) => l.requirementId!))];
@@ -100,6 +122,23 @@ export async function assertAllocations(tx: Tx, organizationId: string, doc: { p
     wanted.set(r.id, addQty(wanted.get(r.id) ?? "0", added));
   }
   const already = await allocatedByRequirement(tx, ids, exclude);
+  // Project purchasing is limited to the ACTUAL shortage: what the Sales Order still needs after material already at
+  // site / in transit / reserved, incoming orders and usable warehouse stock (the planning "to order" figure). The
+  // document's own earlier quantity (an edit) is added back.
+  if (doc.actor && doc.projectId && wanted.size) {
+    const own = await allocatedByRequirement(tx, ids, {});
+    const plan = await getMrp({ ...doc.actor, role: "SUPER_ADMIN" } as Actor, { projectId: doc.projectId, view: "all", scope: "project" });
+    for (const [id, qty] of wanted) {
+      const row = plan.rows.find((x) => x.requirementId === id);
+      if (!row) continue;
+      const others = already.get(id) ?? "0";
+      const thisDoc = cmpQty(own.get(id) ?? "0", others) > 0 ? subQty(own.get(id) ?? "0", others) : "0";
+      const allowed = addQty(row.toOrder, thisDoc);
+      if (cmpQty(qty, allowed) > 0) {
+        throw new ValidationError(`${row.item.name} (${row.project?.code ?? "project"}): only ${cmpQty(allowed, "0") > 0 ? allowed : "0"} needs to be bought — the Sales Order needs ${row.requiredQty}; stock already at site, reserved, on order or usable in the warehouse covers the rest. ${doc.label} would buy more than the shortage.`, { lines: "More than the actual shortage." });
+      }
+    }
+  }
   for (const [id, qty] of wanted) {
     const r = byId.get(id)!;
     const used = already.get(id) ?? "0";

@@ -11,7 +11,7 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import { addMoney, addQty, cmpMoney, cmpQty, subMoney, subQty, taxModeFor } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
 import { dateString, optionalText, toDbDate, uuid } from "@/lib/validations/common";
-import { dec2, dec3, dec4, getCommercialSettings, parseInput, projectRequiredScoped, requireAnyPermission, requirePermission, transition } from "@/modules/commercial/core";
+import { isSuperAdmin, requireSuperAdmin, dec2, dec3, dec4, getCommercialSettings, parseInput, projectRequiredScoped, requireAnyPermission, requirePermission, transition } from "@/modules/commercial/core";
 import { priceDocument, qtyOrZero } from "@/modules/commercial/pricing";
 import type { EntityAccess } from "@/modules/documents/access";
 import { cpoLineBilled, lockClientPo, netRate, optDate } from "./shared";
@@ -50,9 +50,19 @@ async function dueFrom(tx: Tx, partyId: string, invoiceDate: string, dueDate: st
   return d;
 }
 
+/**
+ * Official invoices are made in your accounting software (2026-12-01). WATCON generates no tax / proforma invoice unless the
+ * organisation's legacy switch `org_settings.internal_invoicing` is on (kept for old data and tests only).
+ */
+export async function assertInternalInvoicing(organizationId: string, client: Tx | typeof db = db) {
+  const s = await client.orgSettings.findUnique({ where: { organizationId }, select: { internalInvoicing: true } });
+  if (!s?.internalInvoicing) throw new ValidationError("WATCON does not generate invoices. Make the invoice in your accounting software, then use “Record invoice” to record it here.");
+}
+
 export async function createClientInvoice(actor: Actor, input: unknown) {
   requirePermission(actor, "invoice.manage");
   const data = parseInput(invoiceSchema, input);
+  await assertInternalInvoicing(actor.organizationId);
   const settings = await getCommercialSettings(actor.organizationId);
   return db.$transaction(async (tx) => {
     let projectId: string;
@@ -219,6 +229,8 @@ export async function clientInvoiceAction(actor: Actor, id: string, action: Invo
   if (!inv) throw new NotFoundError("Invoice");
   const w = { id, organizationId: actor.organizationId, version: opts.version };
   if (action === "issue") {
+    if (inv.source !== "WATCON" || inv.status !== "DRAFT") throw new ValidationError("Only a legacy WATCON draft can be issued.");
+    await assertInternalInvoicing(actor.organizationId);
     if (!inv.placeOfSupply) throw new ValidationError("This invoice has no place of supply. Set the client's state, then cancel this draft and create the invoice again.");
     // Simplified workflow: the person who prepared the invoice may issue it (no second person).
     return db.$transaction(async (tx) => {
@@ -234,7 +246,8 @@ export async function clientInvoiceAction(actor: Actor, id: string, action: Invo
     });
   }
   if (!opts.note?.trim()) throw new ValidationError("Give a reason for cancelling.", { note: "Reason required." });
-  if (inv.status !== "DRAFT") requirePermission(actor, "invoice.approve", "You do not have permission to cancel an issued invoice.");
+  if (inv.source === "EXTERNAL") throw new ValidationError("A recorded invoice is cancelled from the invoice page (Super Admin).");
+  if (inv.status !== "DRAFT") requireSuperAdmin(actor, "cancel an issued invoice");
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM client_invoices WHERE id = ${id}::uuid FOR UPDATE`;
     const fresh = await tx.clientInvoice.findUniqueOrThrow({ where: { id } });
@@ -276,7 +289,8 @@ export async function getClientInvoice(actor: Actor, id: string) {
   const outstanding = subMoney(subMoney(dec2(inv.netReceivable), dec2(inv.receivedAmount)), dec2(inv.adjustedAmount));
   const overdue = !!inv.dueDate && inv.dueDate < new Date() && ["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && cmpMoney(outstanding, "0") > 0;
   const manager = can(actor, "invoice.manage") || can(actor, "invoice.approve");
-  const issueBlocked = inv.status !== "DRAFT" ? null : !inv.placeOfSupply ? "No place of supply — set the client's state, then recreate this invoice." : null;
+  const internal = (await db.orgSettings.findUnique({ where: { organizationId: actor.organizationId }, select: { internalInvoicing: true } }))?.internalInvoicing ?? false;
+  const issueBlocked = inv.status !== "DRAFT" ? null : !internal ? "Legacy draft: WATCON no longer issues invoices. Make the invoice in your accounting software and record it; cancel this draft." : !inv.placeOfSupply ? "No place of supply — set the client's state, then recreate this invoice." : null;
   return {
     invoice: {
       ...inv,
@@ -299,10 +313,11 @@ export async function getClientInvoice(actor: Actor, id: string) {
     },
     can: {
       edit: can(actor, "invoice.manage") && inv.status === "DRAFT",
-      issue: manager && inv.status === "DRAFT" && !!inv.placeOfSupply,
+      issue: internal && manager && inv.status === "DRAFT" && !!inv.placeOfSupply,
+      linkRecord: can(actor, "invoice.approve") && inv.source === "WATCON" && inv.kind === "TAX_INVOICE" && !["DRAFT", "CANCELLED"].includes(inv.status) && (!inv.externalRef || actor.role === "SUPER_ADMIN"),
       issueBlocked,
-      cancel: (inv.status === "DRAFT" ? manager : can(actor, "invoice.approve") && inv.status === "ISSUED") && cmpMoney(dec2(inv.receivedAmount), "0") === 0 && inv.allocations.length === 0,
-      requestChange: !can(actor, "invoice.approve") && manager && inv.status !== "DRAFT" && inv.status !== "CANCELLED",
+      cancel: (inv.status === "DRAFT" ? manager : isSuperAdmin(actor) && inv.status === "ISSUED") && cmpMoney(dec2(inv.receivedAmount), "0") === 0 && inv.allocations.length === 0,
+      requestChange: !isSuperAdmin(actor) && manager && inv.status !== "DRAFT" && inv.status !== "CANCELLED",
       receive: can(actor, "payments.manage") && ["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && cmpMoney(outstanding, "0") > 0,
     },
   };
@@ -316,6 +331,7 @@ export function defaultDueDate(paymentTermsDays: number | null) {
 /** Source data for the new-invoice form. */
 export async function invoicePrefill(actor: Actor, opts: { raBillId?: string | null; soId?: string | null; clientPoId?: string | null }) {
   requirePermission(actor, "invoice.manage");
+  await assertInternalInvoicing(actor.organizationId);
   if (opts.raBillId) {
     const ra = await db.raBill.findFirst({ where: { AND: [{ id: opts.raBillId }, projectRequiredScoped(actor) as Prisma.RaBillWhereInput] }, include: { party: { select: { name: true, stateCode: true, paymentTermsDays: true } }, project: { select: { id: true, code: true, name: true } }, lines: { include: { clientPoLine: { select: { lineNo: true, description: true, unit: true } }, soLine: { select: { lineNo: true, description: true, unit: true } } } } } });
     if (!ra) throw new NotFoundError("Running bill");

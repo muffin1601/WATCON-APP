@@ -58,6 +58,10 @@ export function PoActions({ id, version, can, partyId, projectId, more = [] }: {
         moreLinks={[
           ...(can.bill && can.receive ? [{ label: "Record supplier bill", href: `/supplier-bills/new?poId=${id}` }] : []),
           ...(can.pay ? [{ label: "Record supplier payment", href: `/payments/new?direction=OUT&poId=${id}&partyId=${partyId}${projectId ? `&projectId=${projectId}` : ""}` }] : []),
+          // An advance = a payment against the PO with no bill selected (kept on the PO until its bills are settled).
+          ...(can.pay ? [{ label: "Record supplier advance", href: `/payments/new?direction=OUT&poId=${id}&partyId=${partyId}&advance=1${projectId ? `&projectId=${projectId}` : ""}` }] : []),
+          ...(can.bill ? [{ label: "Upload supplier invoice (bill)", href: `/supplier-bills/new?poId=${id}` }] : []),
+          { label: "Payment history", href: `/purchase-orders/${id}#payments` },
           ...more,
         ]}
         run={withRequestChange("purchase_order", id, (key, note) => callAction(poActionAction, id, key as never, { version, note, via: key === "send" ? note : null }))}

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
+import { reserveStock } from "@/modules/inventory/locations";
 import { createPoFromPlanning, createRfqFromPlanning } from "@/modules/planning/ordering";
 import { getMrp } from "@/modules/planning/service";
 import { createPo, getPo, poAction } from "@/modules/procurement/po";
 import { convertQuotationToPo, getRfq, recordQuotation } from "@/modules/procurement/rfq";
 import { createSalesOrder, salesOrderAction } from "@/modules/sales/sales-order";
-import { commercialFixture, day, errorOf, type CFx } from "./commercial-helpers";
+import { commercialFixture, coverWithSalesOrder, day, errorOf, type CFx } from "./commercial-helpers";
 
 /**
  * Workflow v2 · Phase 3 — simplified rate enquiries and purchase orders: RFQ from the sales order /
@@ -22,6 +23,9 @@ const soVer = async (id: string) => (await db.salesOrder.findUniqueOrThrow({ whe
 const poVer = async (id: string) => (await db.purchaseOrder.findUniqueOrThrow({ where: { id } })).version;
 
 async function soNeeds(qty = "300") {
+  // The warehouse stock is held for another project, so the whole sales order quantity is a real shortage here.
+  await coverWithSalesOrder(fx, { projectId: fx.p2.id, items: [{ itemBrandId: fx.ibUltra.id, quantity: 100 }] });
+  await reserveStock(fx.actors.admin, { projectId: fx.p2.id, itemBrandId: fx.ibUltra.id, locationId: fx.warehouse.id, quantity: "100" });
   const so = await createSalesOrder(fx.roles.pm.actor, { projectId: fx.p1.id, partyId: fx.client.id, orderDate: day(), deliveryDate: day(14), lines: [{ itemBrandId: fx.ibUltra.id, quantity: qty, rate: "450", gstRate: "28" }] });
   await salesOrderAction(fx.roles.pm.actor, so.id, "submit", { version: await soVer(so.id) });
   const row = (await getMrp(fx.roles.pu.actor, { projectId: fx.p1.id })).rows.find((r) => r.itemBrandId === fx.ibUltra.id)!;
@@ -98,16 +102,20 @@ describe("quotation → purchase order (comparison optional)", () => {
 });
 
 describe("Finalize: one step, no approval wait (simplified workflow)", () => {
-  const draft = async (actor = fx.roles.pu.actor) => createPo(actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "10", rate: "400", gstRate: "28" }] });
+  const draft = async (actor = fx.roles.pu.actor) => {
+    await coverWithSalesOrder(fx, { projectId: fx.p1.id, items: [{ itemBrandId: fx.ibUltra.id }] });
+    return createPo(actor, { projectId: fx.p1.id, partyId: fx.supplier.id, orderDate: day(), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "10", rate: "400", gstRate: "28" }] });
+  };
 
   it("any purchase user finalizes their own PO at once — no separation of duties or amount limit", async () => {
     const a = await draft();
     expect((await getPo(fx.roles.pu.actor, a.id)).can).toMatchObject({ finalize: true, finalizeApproves: true, amend: false, requestChange: false });
     expect(await poAction(fx.roles.pu.actor, a.id, "finalize", { version: await poVer(a.id) })).toEqual({ approved: true });
     expect(await db.purchaseOrder.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ status: "APPROVED", approvedById: fx.roles.pu.user.id, submittedById: fx.roles.pu.user.id });
-    // Once final, a buyer without amend / cancel rights asks for a change; an Admin amends or cancels directly.
+    // Once final, everyone except the Super Admin asks for a change (Admins included); only the Super Admin amends or cancels.
     expect((await getPo(fx.roles.pu.actor, a.id)).can).toMatchObject({ amend: false, cancel: false, requestChange: true });
-    expect((await getPo(fx.actors.admin, a.id)).can).toMatchObject({ amend: true, cancel: true, requestChange: false });
+    expect((await getPo(fx.actors.admin, a.id)).can).toMatchObject({ amend: false, cancel: false, requestChange: true });
+    expect((await getPo(fx.actors.superAdmin, a.id)).can).toMatchObject({ amend: true, cancel: true, requestChange: false });
     // An approval limit configured earlier no longer blocks daily work.
     await db.approvalLimit.create({ data: { organizationId: fx.org.id, roleKey: "PURCHASE", docType: "PO", maxAmount: "100" } }).catch(() => null);
     const e = await draft();

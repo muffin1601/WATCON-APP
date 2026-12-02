@@ -185,6 +185,7 @@ model Organization {
   soAmendmentRequests  SoAmendmentRequest[]
   raBills              RaBill[]
   clientInvoices       ClientInvoice[]
+  invoiceRaAllocations InvoiceRaAllocation[]
   stockCounts          StockCount[]
 
   clientQuotations     ClientQuotation[]
@@ -344,6 +345,9 @@ model User {
   raBillsCertified         RaBill[]              @relation("RabCertifiedBy")
   invoicesCreated          ClientInvoice[]       @relation("InvCreatedBy")
   invoicesIssued           ClientInvoice[]       @relation("InvIssuedBy")
+  invoicesReconciled       ClientInvoice[]       @relation("InvReconciledBy")
+  invoicesExternalLinked   ClientInvoice[]       @relation("InvExternalLinkedBy")
+  invoiceRaAllocations     InvoiceRaAllocation[] @relation("InvRaAllocBy")
   countsCreated            StockCount[]          @relation("CountCreatedBy")
   countsPosted             StockCount[]          @relation("CountPostedBy")
 
@@ -884,6 +888,10 @@ model OrgSettings {
   /// How advance milestones are billed: PROFORMA (advance request, not a tax invoice; GST on the
   /// final tax invoice) or TAX_INVOICE (e.g. services, where GST is due on advances).
   advanceDocument String @default("PROFORMA") @map("advance_document")
+
+  /// Legacy only. Official invoices are made outside WATCON and recorded in WATCON (2026-12-01); when false (default)
+  /// WATCON refuses to create or issue its own tax / proforma invoices. Existing invoices stay readable.
+  internalInvoicing Boolean @default(false) @map("internal_invoicing")
 
   @@map("org_settings")
 }
@@ -1576,48 +1584,51 @@ model QuotationLine {
 // ───────────── D. Purchase orders ─────────────
 
 model PurchaseOrder {
-  id                 String    @id @default(uuid()) @db.Uuid
-  organizationId     String    @map("organization_id") @db.Uuid
+  id                 String          @id @default(uuid()) @db.Uuid
+  organizationId     String          @map("organization_id") @db.Uuid
   number             String
   /// Amendment counter; each amendment snapshots the previous version into po_revisions.
-  revision           Int       @default(0)
-  projectId          String?   @map("project_id") @db.Uuid
-  partyId            String    @map("party_id") @db.Uuid
-  deliveryLocationId String    @map("delivery_location_id") @db.Uuid
-  deliveryAddress    String?   @map("delivery_address")
-  orderDate          DateTime  @map("order_date") @db.Date
-  expectedDate       DateTime? @map("expected_date") @db.Date
-  paymentTerms       String?   @map("payment_terms")
-  advanceAmount      Decimal   @default(0) @map("advance_amount") @db.Decimal(18, 2)
+  revision           Int             @default(0)
+  projectId          String?         @map("project_id") @db.Uuid
+  /// PROJECT when projectId is set; otherwise WAREHOUSE (general stock) or OFFICE — never charged to a project
+  /// (CHECK purchase_orders_purpose_check).
+  purpose            PurchasePurpose @default(PROJECT)
+  partyId            String          @map("party_id") @db.Uuid
+  deliveryLocationId String          @map("delivery_location_id") @db.Uuid
+  deliveryAddress    String?         @map("delivery_address")
+  orderDate          DateTime        @map("order_date") @db.Date
+  expectedDate       DateTime?       @map("expected_date") @db.Date
+  paymentTerms       String?         @map("payment_terms")
+  advanceAmount      Decimal         @default(0) @map("advance_amount") @db.Decimal(18, 2)
   terms              String?
-  internalRemarks    String?   @map("internal_remarks")
-  taxMode            TaxMode   @default(INTRA) @map("tax_mode")
-  placeOfSupply      String?   @map("place_of_supply")
-  taxable            Decimal   @default(0) @db.Decimal(18, 2)
-  discountTotal      Decimal   @default(0) @map("discount_total") @db.Decimal(18, 2)
-  cgst               Decimal   @default(0) @db.Decimal(18, 2)
-  sgst               Decimal   @default(0) @db.Decimal(18, 2)
-  igst               Decimal   @default(0) @db.Decimal(18, 2)
-  charges            Decimal   @default(0) @db.Decimal(18, 2)
-  chargesGstRate     Decimal   @default(0) @map("charges_gst_rate") @db.Decimal(5, 2)
-  roundOff           Decimal   @default(0) @map("round_off") @db.Decimal(18, 2)
-  total              Decimal   @default(0) @db.Decimal(18, 2)
-  status             PoStatus  @default(DRAFT)
-  rfqId              String?   @map("rfq_id") @db.Uuid
-  prId               String?   @map("pr_id") @db.Uuid
-  version            Int       @default(1)
-  createdById        String    @map("created_by_id") @db.Uuid
-  submittedById      String?   @map("submitted_by_id") @db.Uuid
-  submittedAt        DateTime? @map("submitted_at")
-  approvedById       String?   @map("approved_by_id") @db.Uuid
-  approvedAt         DateTime? @map("approved_at")
-  sentAt             DateTime? @map("sent_at")
-  acknowledgedAt     DateTime? @map("acknowledged_at")
-  acknowledgementRef String?   @map("acknowledgement_ref")
-  statusNote         String?   @map("status_note")
-  closedAt           DateTime? @map("closed_at")
-  createdAt          DateTime  @default(now()) @map("created_at")
-  updatedAt          DateTime  @updatedAt @map("updated_at")
+  internalRemarks    String?         @map("internal_remarks")
+  taxMode            TaxMode         @default(INTRA) @map("tax_mode")
+  placeOfSupply      String?         @map("place_of_supply")
+  taxable            Decimal         @default(0) @db.Decimal(18, 2)
+  discountTotal      Decimal         @default(0) @map("discount_total") @db.Decimal(18, 2)
+  cgst               Decimal         @default(0) @db.Decimal(18, 2)
+  sgst               Decimal         @default(0) @db.Decimal(18, 2)
+  igst               Decimal         @default(0) @db.Decimal(18, 2)
+  charges            Decimal         @default(0) @db.Decimal(18, 2)
+  chargesGstRate     Decimal         @default(0) @map("charges_gst_rate") @db.Decimal(5, 2)
+  roundOff           Decimal         @default(0) @map("round_off") @db.Decimal(18, 2)
+  total              Decimal         @default(0) @db.Decimal(18, 2)
+  status             PoStatus        @default(DRAFT)
+  rfqId              String?         @map("rfq_id") @db.Uuid
+  prId               String?         @map("pr_id") @db.Uuid
+  version            Int             @default(1)
+  createdById        String          @map("created_by_id") @db.Uuid
+  submittedById      String?         @map("submitted_by_id") @db.Uuid
+  submittedAt        DateTime?       @map("submitted_at")
+  approvedById       String?         @map("approved_by_id") @db.Uuid
+  approvedAt         DateTime?       @map("approved_at")
+  sentAt             DateTime?       @map("sent_at")
+  acknowledgedAt     DateTime?       @map("acknowledged_at")
+  acknowledgementRef String?         @map("acknowledgement_ref")
+  statusNote         String?         @map("status_note")
+  closedAt           DateTime?       @map("closed_at")
+  createdAt          DateTime        @default(now()) @map("created_at")
+  updatedAt          DateTime        @updatedAt @map("updated_at")
 
   organization     Organization         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   project          Project?             @relation(fields: [projectId], references: [id], onDelete: Restrict)
@@ -2055,6 +2066,10 @@ model AdjustmentNote {
   projectId       String?    @map("project_id") @db.Uuid
   supplierBillId  String?    @map("supplier_bill_id") @db.Uuid
   clientInvoiceId String?    @map("client_invoice_id") @db.Uuid
+  /// Client credit notes recorded for a final running bill's shortage / return: the bill they settle (2026-12-02).
+  raBillId        String?    @map("ra_bill_id") @db.Uuid
+  /// Financial year of the credit note date; a credit note number is unique per company + year (live client notes).
+  financialYear   String?    @map("financial_year")
   noteDate        DateTime   @map("note_date") @db.Date
   partyNoteRef    String?    @map("party_note_ref")
   reason          String
@@ -2075,11 +2090,13 @@ model AdjustmentNote {
   project       Project?       @relation(fields: [projectId], references: [id], onDelete: Restrict)
   supplierBill  SupplierBill?  @relation(fields: [supplierBillId], references: [id], onDelete: Restrict)
   clientInvoice ClientInvoice? @relation(fields: [clientInvoiceId], references: [id], onDelete: Restrict)
+  raBill        RaBill?        @relation(fields: [raBillId], references: [id], onDelete: Restrict)
   createdBy     User           @relation("NoteCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   approvedBy    User?          @relation("NoteApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
 
   @@unique([organizationId, number])
   @@index([partyId])
+  @@index([raBillId])
   @@map("adjustment_notes")
 }
 
@@ -2388,17 +2405,19 @@ model RaBill {
   createdAt             DateTime     @default(now()) @map("created_at")
   updatedAt             DateTime     @updatedAt @map("updated_at")
 
-  organization        Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  project             Project        @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  clientPo            ClientPo?      @relation(fields: [clientPoId], references: [id], onDelete: Restrict)
-  salesOrder          SalesOrder?    @relation(fields: [soId], references: [id], onDelete: Restrict)
-  party               Party          @relation(fields: [partyId], references: [id], onDelete: Restrict)
-  createdBy           User           @relation("RabCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  submittedBy         User?          @relation("RabSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
-  engineerCertifiedBy User?          @relation("RabEngineerBy", fields: [engineerCertifiedById], references: [id], onDelete: Restrict)
-  certifiedBy         User?          @relation("RabCertifiedBy", fields: [certifiedById], references: [id], onDelete: Restrict)
+  organization        Organization          @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  project             Project               @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  clientPo            ClientPo?             @relation(fields: [clientPoId], references: [id], onDelete: Restrict)
+  salesOrder          SalesOrder?           @relation(fields: [soId], references: [id], onDelete: Restrict)
+  party               Party                 @relation(fields: [partyId], references: [id], onDelete: Restrict)
+  createdBy           User                  @relation("RabCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  submittedBy         User?                 @relation("RabSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  engineerCertifiedBy User?                 @relation("RabEngineerBy", fields: [engineerCertifiedById], references: [id], onDelete: Restrict)
+  certifiedBy         User?                 @relation("RabCertifiedBy", fields: [certifiedById], references: [id], onDelete: Restrict)
   lines               RaBillLine[]
   invoice             ClientInvoice?
+  recordAllocations   InvoiceRaAllocation[]
+  creditNotes         AdjustmentNote[]
 
   @@unique([organizationId, number])
   @@unique([clientPoId, raNumber])
@@ -2491,11 +2510,61 @@ model ClientInvoice {
   /// TAX_INVOICE (GST invoice) or PROFORMA (advance request - not a tax invoice).
   kind        InvoiceKind       @default(TAX_INVOICE)
 
-  @@unique([organizationId, number])
+  // ── External invoice register (2026-12-01) ──
+  /// WATCON = legacy internally generated; EXTERNAL = recorded from the accounting software (number = the invoice number as issued there).
+  source             InvoiceSource         @default(WATCON)
+  /// Indian financial year of the invoice, e.g. "2026-27" (invoice numbers are unique per company + year).
+  financialYear      String?               @map("financial_year")
+  externalBasis      ExternalInvoiceBasis? @map("external_basis")
+  /// Other amounts on the external invoice (round off, TCS, advance adjusted …), signed; total = taxable + taxes + this.
+  otherAdjustments   Decimal               @default(0) @map("other_adjustments") @db.Decimal(18, 2)
+  /// External invoice amount − WATCON amount it is linked to (running bills / legacy invoice); never applied to the amounts.
+  discrepancyAmount  Decimal               @default(0) @map("discrepancy_amount") @db.Decimal(18, 2)
+  reconciliationNote String?               @map("reconciliation_note")
+  reconciledById     String?               @map("reconciled_by_id") @db.Uuid
+  reconciledAt       DateTime?             @map("reconciled_at")
+  /// Legacy WATCON invoices: the verified external invoice this record corresponds to (number, year, invoice total).
+  externalRef        String?               @map("external_ref")
+  externalRefYear    String?               @map("external_ref_year")
+  externalTotal      Decimal?              @map("external_total") @db.Decimal(18, 2)
+  externalLinkedById String?               @map("external_linked_by_id") @db.Uuid
+  externalLinkedAt   DateTime?             @map("external_linked_at")
+  /// Repeated submit of the same record form returns the first record.
+  idempotencyKey     String?               @map("idempotency_key")
+  reconciledBy       User?                 @relation("InvReconciledBy", fields: [reconciledById], references: [id], onDelete: Restrict)
+  externalLinkedBy   User?                 @relation("InvExternalLinkedBy", fields: [externalLinkedById], references: [id], onDelete: Restrict)
+  raAllocations      InvoiceRaAllocation[]
+
+  // Numbers: WATCON numbers unique per organisation; EXTERNAL numbers unique per organisation + financial year
+  // (live records) — both hand-written partial unique indexes in migration 20261201090000_external_tally_invoices (+ 20261201100000 renames).
+  @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status])
   @@index([projectId])
   @@index([partyId])
+  @@index([soId])
   @@map("client_invoices")
+}
+
+/// Running-bill amount (incl. GST) covered by a recorded external invoice. Σ live allocations per bill ≤ the bill's
+/// value; reversed (never deleted) when the invoice record is cancelled.
+model InvoiceRaAllocation {
+  id             String    @id @default(uuid()) @db.Uuid
+  organizationId String    @map("organization_id") @db.Uuid
+  invoiceId      String    @map("invoice_id") @db.Uuid
+  raBillId       String    @map("ra_bill_id") @db.Uuid
+  amount         Decimal   @db.Decimal(18, 2)
+  createdById    String    @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
+  reversedAt     DateTime? @map("reversed_at")
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invoice      ClientInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  raBill       RaBill        @relation(fields: [raBillId], references: [id], onDelete: Restrict)
+  createdBy    User          @relation("InvRaAllocBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([invoiceId, raBillId])
+  @@index([raBillId])
+  @@map("invoice_ra_allocations")
 }
 
 model InvoiceLine {
@@ -2581,6 +2650,28 @@ enum ClientQuotationStatus {
 enum InvoiceKind {
   TAX_INVOICE
   PROFORMA
+}
+
+/// Who produced the invoice. WATCON = legacy invoice generated inside this app (kept for history);
+/// EXTERNAL = an official invoice made in the accounting software and only recorded here (number and amounts as issued there).
+enum InvoiceSource {
+  WATCON
+  EXTERNAL
+}
+
+/// What a recorded external invoice charges for.
+enum ExternalInvoiceBasis {
+  RUNNING_BILL
+  ADVANCE
+  MILESTONE
+  OTHER
+}
+
+/// Who a purchase order is for. Only PROJECT purchases reach project accounts.
+enum PurchasePurpose {
+  PROJECT
+  WAREHOUSE
+  OFFICE
 }
 
 /// Quotation to a client (before the sales order). "Viewed" and "Expired" are derived from

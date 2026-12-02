@@ -33,6 +33,7 @@ const DRIVING = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"] as co
 const LIVE_RA = { not: "CANCELLED" as const };
 const Z = "0";
 const max0q = (v: string) => (cmpQty(v, Z) > 0 ? v : Z);
+const max0m = (v: string) => (cmpMoney(v, Z) > 0 ? v : "0.00");
 const minq = (a: string, b: string) => (cmpQty(a, b) < 0 ? a : b);
 
 export const soRunningBillSchema = z.object({
@@ -167,10 +168,60 @@ export async function soBillingPosition(client: Tx | typeof db, soId: string, op
   return { so, lines };
 }
 
+/**
+ * Material physically received at the project site per SO line (posted supplier-to-site receipts and challan
+ * receipts at the site, net of reversals / transfers / returns out, plus client deliveries from a warehouse),
+ * shared FIFO over the project's confirmed orders that carry the material and capped at each line's quantity.
+ * Information only (the accounts summary); billing uses `soBillingPosition`.
+ */
+export async function soSiteReceivedByLine(client: Tx | typeof db, soId: string) {
+  const so = await client.salesOrder.findUniqueOrThrow({ where: { id: soId }, select: { organizationId: true, projectId: true, lines: { where: { kind: "MATERIAL", itemBrandId: { not: null } }, select: { id: true, itemBrandId: true } } } });
+  const ibIds = [...new Set(so.lines.map((l) => l.itemBrandId!))];
+  const out = new Map<string, string>();
+  if (!ibIds.length) return out;
+  const rows = await client.$queryRaw<{ ib: string; qty: string }[]>`
+    SELECT m.item_brand_id::text AS ib, COALESCE(SUM(
+      (CASE WHEN m.type = 'REVERSAL' THEN -m.quantity ELSE m.quantity END) *
+      (CASE
+        WHEN l.type = 'SITE' AND l.project_id = ${so.projectId}::uuid AND COALESCE(o.type, m.type) IN ('RECEIPT', 'TRANSFER_IN') THEN 1
+        WHEN l.type = 'SITE' AND l.project_id = ${so.projectId}::uuid AND COALESCE(o.type, m.type) IN ('TRANSFER_OUT', 'RETURN_TO_SUPPLIER') THEN -1
+        WHEN l.type <> 'SITE' AND m.project_id = ${so.projectId}::uuid AND COALESCE(o.type, m.type) = 'CLIENT_DELIVERY' THEN 1
+        ELSE 0 END)), 0)::text AS qty
+    FROM stock_transactions m JOIN stock_locations l ON l.id = m.location_id
+    LEFT JOIN stock_transactions o ON o.id = m.reversal_of_id
+    WHERE m.organization_id = ${so.organizationId}::uuid AND m.item_brand_id = ANY(${ibIds}::uuid[])
+    GROUP BY 1`;
+  // Traced: posted site receipts of challan lines issued for a specific order line go to that line first.
+  const traced = await client.$queryRaw<{ so_line_id: string; qty: string }[]>`
+    SELECT cl.so_line_id::text AS so_line_id, COALESCE(SUM(gl.accepted_qty), 0)::text AS qty
+    FROM grn_lines gl JOIN grns g ON g.id = gl.grn_id JOIN challan_lines cl ON cl.id = gl.challan_line_id
+    WHERE g.organization_id = ${so.organizationId}::uuid AND g.status = 'POSTED' AND g.project_id = ${so.projectId}::uuid
+      AND cl.so_line_id IS NOT NULL AND cl.item_brand_id = ANY(${ibIds}::uuid[])
+    GROUP BY 1`;
+  const tracedBy = new Map(traced.map((t) => [t.so_line_id, fmtQty(qtyUnits(t.qty))]));
+  const pool = new Map(rows.map((r) => [r.ib, max0q(fmtQty(qtyUnits(r.qty)))]));
+  const projectLines = await client.soLine.findMany({ where: { kind: "MATERIAL", itemBrandId: { in: ibIds }, so: { projectId: so.projectId, status: { in: [...DRIVING] } } }, select: { id: true, itemBrandId: true, quantity: true }, orderBy: [{ so: { createdAt: "asc" } }, { lineNo: "asc" }] });
+  for (const pl of projectLines) {
+    const left = pool.get(pl.itemBrandId!) ?? Z;
+    const take = minq(minq(left, tracedBy.get(pl.id) ?? Z), dec3(pl.quantity));
+    pool.set(pl.itemBrandId!, subQty(left, take));
+    out.set(pl.id, take);
+  }
+  // Untraced receipts (direct supplier-to-site, legacy challans) are shared oldest order first.
+  for (const pl of projectLines) {
+    const left = pool.get(pl.itemBrandId!) ?? Z;
+    const have = out.get(pl.id) ?? Z;
+    const take = minq(left, max0q(subQty(dec3(pl.quantity), have)));
+    pool.set(pl.itemBrandId!, subQty(left, take));
+    out.set(pl.id, addQty(have, take));
+  }
+  return out;
+}
+
 /** Previous bills, outstanding receivables and advance available for a sales order (excluding one bill). */
 async function soStatement(client: Tx | typeof db, soId: string, excludeRaBillId?: string) {
   const [prev, invoices, soReceipts] = await Promise.all([
-    client.raBill.findMany({ where: { soId, status: LIVE_RA, ...(excludeRaBillId ? { id: { not: excludeRaBillId } } : {}) }, select: { id: true, number: true, raNumber: true, status: true, billDate: true, claimedAmount: true, certifiedAmount: true, netPayable: true, advanceRecovery: true, isFinal: true }, orderBy: { raNumber: "asc" } }),
+    client.raBill.findMany({ where: { soId, status: LIVE_RA, ...(excludeRaBillId ? { id: { not: excludeRaBillId } } : {}) }, select: { id: true, number: true, raNumber: true, status: true, billDate: true, claimedAmount: true, certifiedAmount: true, netPayable: true, advanceRecovery: true, isFinal: true, recordAllocations: { where: { reversedAt: null, invoice: { status: { not: "CANCELLED" } } }, select: { amount: true } } }, orderBy: { raNumber: "asc" } }),
     client.clientInvoice.findMany({ where: { soId, status: { not: "CANCELLED" } }, select: { id: true, raBillId: true, kind: true, status: true, netReceivable: true, receivedAmount: true, adjustedAmount: true } }),
     client.payment.findMany({ where: { soId, direction: "IN", status: "POSTED" }, select: { amount: true, tdsAmount: true, allocatedAmount: true, refundedAmount: true } }),
   ]);
@@ -182,7 +233,13 @@ async function soStatement(client: Tx | typeof db, soId: string, excludeRaBillId
   // Outstanding: issued tax invoices (net − received − adjusted), draft invoices in full, and previous
   // running bills that are not invoiced yet (their net payable). Proformas are requests, not receivables.
   const invOutstanding = taxInvoices.map((i) => (i.status === "DRAFT" ? dec2(i.netReceivable) : subMoney(subMoney(dec2(i.netReceivable), dec2(i.receivedAmount)), dec2(i.adjustedAmount))));
-  const raNotInvoiced = prev.filter((p) => !invoicedRa.has(p.id)).map((p) => dec2(p.netPayable));
+  // A bill covered (partly) by recorded invoice records: those invoices are already in invOutstanding, so only the
+  // part of its net payable not yet on an invoice is still added (never both).
+  const raNotInvoiced = prev.filter((p) => !invoicedRa.has(p.id)).map((p) => {
+    const onRecords = addMoney(Z, ...p.recordAllocations.map((a) => dec2(a.amount)));
+    const rest = subMoney(dec2(p.netPayable), onRecords);
+    return cmpMoney(rest, Z) > 0 ? rest : "0.00";
+  });
   const previousOutstanding = addMoney(Z, ...invOutstanding, ...raNotInvoiced);
   // Received = settled on this order's invoices + the unallocated part of receipts recorded against the order
   // (an advance held for it). Allocated rupees are already in invoice.receivedAmount, so none is counted twice.
@@ -209,7 +266,7 @@ async function build(tx: Tx, actor: Actor, data: Data, excludeRaBillId?: string)
     const legacy = await tx.raBill.findFirst({ where: { clientPoId: so.clientPoId, status: LIVE_RA }, select: { number: true, raNumber: true } });
     if (legacy) throw new ValidationError(`${so.number}'s client PO is already billed on its own running bills (RA-${legacy.raNumber}, ${legacy.number}). Continue billing there so the contract keeps one cumulative statement.`);
   }
-  if (await tx.clientInvoice.count({ where: { soId: so.id, milestoneId: { not: null }, kind: "TAX_INVOICE", status: { not: "CANCELLED" } } })) throw new ValidationError(`${so.number} is already billed by payment-milestone tax invoices. Continue billing there (advance proformas are fine with running bills).`);
+  if (await tx.clientInvoice.count({ where: { soId: so.id, milestoneId: { not: null }, kind: "TAX_INVOICE", source: "WATCON", status: { not: "CANCELLED" } } })) throw new ValidationError(`${so.number} is already billed by payment-milestone tax invoices. Continue billing there (advance proformas are fine with running bills).`);
   const { lines: pos } = await soBillingPosition(tx, so.id, { excludeRaBillId });
   const st = await soStatement(tx, so.id, excludeRaBillId);
   if (st.hasFinal) throw new ValidationError("The final running bill for this sales order has already been raised.");
@@ -362,9 +419,24 @@ export async function soRunningBillPreview(actor: Actor, soId: string) {
 
 /** Previous bills of the same order with what is still outstanding on each — for the bill page / PDF. */
 export async function previousBillsWithOutstanding(client: Tx | typeof db, soId: string, beforeRaNumber: number) {
-  const bills = await client.raBill.findMany({ where: { soId, status: LIVE_RA, raNumber: { lt: beforeRaNumber } }, orderBy: { raNumber: "asc" }, select: { id: true, number: true, raNumber: true, billDate: true, netPayable: true, invoice: { select: { number: true, status: true, netReceivable: true, receivedAmount: true, adjustedAmount: true } } } });
+  const bills = await client.raBill.findMany({ where: { soId, status: LIVE_RA, raNumber: { lt: beforeRaNumber } }, orderBy: { raNumber: "asc" }, select: { id: true, number: true, raNumber: true, billDate: true, netPayable: true, invoice: { select: { number: true, status: true, netReceivable: true, receivedAmount: true, adjustedAmount: true } }, recordAllocations: { where: { reversedAt: null, invoice: { status: { not: "CANCELLED" } } }, select: { amount: true, invoice: { select: { number: true, taxable: true, cgst: true, sgst: true, igst: true, netReceivable: true, receivedAmount: true, adjustedAmount: true } } } } } });
   return bills.map((b) => {
     const inv = b.invoice && b.invoice.status !== "CANCELLED" ? b.invoice : null;
+    if (!inv && b.recordAllocations.length) {
+      // Recorded invoice records: this bill's share of each invoice's outstanding + any part not yet on the invoice records.
+      let onRecords = "0.00";
+      let out = "0.00";
+      for (const a of b.recordAllocations) {
+        const i = a.invoice;
+        const gross = addMoney(dec2(i.taxable), dec2(i.cgst), dec2(i.sgst), dec2(i.igst));
+        const iOut = subMoney(subMoney(dec2(i.netReceivable), dec2(i.receivedAmount)), dec2(i.adjustedAmount));
+        onRecords = addMoney(onRecords, dec2(a.amount));
+        out = addMoney(out, cmpMoney(gross, Z) > 0 ? fmtMoney(divRound(money(iOut) * money(dec2(a.amount)), money(gross))) : "0.00");
+      }
+      const rest = subMoney(dec2(b.netPayable), onRecords);
+      const outstanding = addMoney(out, cmpMoney(rest, Z) > 0 ? rest : "0.00");
+      return { id: b.id, number: b.number, raNumber: b.raNumber, billDate: b.billDate.toISOString(), netPayable: dec2(b.netPayable), invoice: `${b.recordAllocations.map((a) => a.invoice.number).join(", ")}`, received: max0m(subMoney(dec2(b.netPayable), outstanding)), outstanding };
+    }
     const received = inv ? addMoney(dec2(inv.receivedAmount), dec2(inv.adjustedAmount)) : "0.00";
     const outstanding = inv ? (inv.status === "DRAFT" ? dec2(inv.netReceivable) : subMoney(dec2(inv.netReceivable), received)) : dec2(b.netPayable);
     return { id: b.id, number: b.number, raNumber: b.raNumber, billDate: b.billDate.toISOString(), netPayable: dec2(b.netPayable), invoice: inv?.number ?? null, received, outstanding };
@@ -373,3 +445,39 @@ export async function previousBillsWithOutstanding(client: Tx | typeof db, soId:
 
 /** Previous outstanding + this bill − the GST credit note a final bill raises for shortage / damage. */
 export const totalPayable = (previousOutstanding: string, netPayable: string, shortageCredit = "0") => subMoney(addMoney(previousOutstanding, netPayable), shortageCredit);
+
+/**
+ * Client advance position of a sales order, from the authoritative invoice records and payment counters
+ * (2026-12-02). Each rupee is counted once:
+ *   advanceReceived   money actually received as advance = received on advance invoice records + receipts held
+ *                     unallocated for the order + received on legacy proformas. An advance invoice that is still
+ *                     unpaid is NOT money received (shown separately as `advanceInvoicedUnpaid`).
+ *   advanceAdjusted   advance already taken off later invoices: negative "other adjustments" on invoice records
+ *                     (recorded as issued) + the advance recovery on legacy invoices — never deducted again here.
+ *   remainingAdvance  advanceReceived − advanceAdjusted (not below zero): still available to set against invoices.
+ *   otherPayments     money received on the order's non-advance invoices.
+ */
+export async function soAdvancePosition(client: Tx | typeof db, soId: string) {
+  const [invoices, receipts, allocs] = await Promise.all([
+    client.clientInvoice.findMany({ where: { soId, status: { notIn: ["DRAFT", "CANCELLED"] } }, select: { kind: true, source: true, externalBasis: true, otherAdjustments: true, advanceRecovery: true, receivedAmount: true, adjustedAmount: true, netReceivable: true } }),
+    client.payment.findMany({ where: { soId, direction: "IN", status: "POSTED", refundOfId: null }, select: { amount: true, tdsAmount: true, allocatedAmount: true, refundedAmount: true } }),
+    // Money received first and set against an invoice LATER (an advance applied) vs paid against it when recorded.
+    client.paymentAllocation.findMany({ where: { reversedAt: null, payment: { status: "POSTED" }, clientInvoice: { soId, kind: "TAX_INVOICE", status: { notIn: ["DRAFT", "CANCELLED"] } } }, select: { amount: true, allocatedAt: true, payment: { select: { createdAt: true } }, clientInvoice: { select: { source: true, externalBasis: true, createdAt: true } } } }),
+  ]);
+  const isAdv = (i: (typeof invoices)[number]) => i.kind === "PROFORMA" || (i.source === "EXTERNAL" && i.externalBasis === "ADVANCE");
+  const adv = invoices.filter(isAdv);
+  const rest = invoices.filter((i) => !isAdv(i) && i.kind === "TAX_INVOICE");
+  const out = (i: (typeof invoices)[number]) => max0m(subMoney(subMoney(dec2(i.netReceivable), dec2(i.receivedAmount)), dec2(i.adjustedAmount)));
+  const held = addMoney(Z, ...receipts.map((p) => max0m(subMoney(subMoney(addMoney(dec2(p.amount), dec2(p.tdsAmount)), dec2(p.allocatedAmount)), dec2(p.refundedAmount)))));
+  // An advance applied to a non-advance invoice: the money was received BEFORE that invoice was recorded.
+  const appliedLater = addMoney(Z, ...allocs.filter((a) => !(a.clientInvoice?.source === "EXTERNAL" && a.clientInvoice?.externalBasis === "ADVANCE") && a.payment.createdAt.getTime() < a.clientInvoice!.createdAt.getTime()).map((a) => dec2(a.amount)));
+  const advanceReceived = addMoney(Z, ...adv.map((i) => dec2(i.receivedAmount)), held, appliedLater);
+  const advanceAdjusted = addMoney(Z, ...rest.map((i) => (cmpMoney(dec2(i.otherAdjustments), Z) < 0 ? subMoney(Z, dec2(i.otherAdjustments)) : "0.00")), ...rest.map((i) => dec2(i.advanceRecovery)), appliedLater);
+  return {
+    advanceReceived,
+    advanceAdjusted,
+    remainingAdvance: max0m(subMoney(advanceReceived, advanceAdjusted)),
+    advanceInvoicedUnpaid: addMoney(Z, ...adv.filter((i) => i.kind !== "PROFORMA").map(out)),
+    otherPayments: max0m(subMoney(addMoney(Z, ...rest.map((i) => dec2(i.receivedAmount))), appliedLater)),
+  };
+}

@@ -52,7 +52,7 @@ export default async function NewPaymentPage({ searchParams }: PageProps<"/payme
   const title = direction === "OUT" ? "Record supplier payment" : "Record client receipt";
   return (
     <>
-      <PageHeader title={title} description={direction === "OUT" ? "Pay approved bills, or record an advance to set against bills later." : "Record money received against issued invoices, including TDS deducted by the client."} breadcrumbs={project ? payablesCrumbs(project, tab, "New") : [{ label: "Payments & receipts", href: `/payments?direction=${direction}` }, { label: "New" }]} />
+      <PageHeader title={title} description={direction === "OUT" ? "Pay approved bills, or record an advance to set against bills later." : "Record money received once: set it against recorded invoice records, or keep it as an advance when no invoice exists yet. TDS deducted by the client counts too."} breadcrumbs={project ? payablesCrumbs(project, tab, "New") : [{ label: "Payments & receipts", href: `/payments?direction=${direction}` }, { label: "New" }]} />
       <PaymentForm
         key={`${partyId}-${projectId}-${po?.id ?? ""}-${so?.id ?? ""}`}
         po={po ? { id: po.id, number: po.number, generalStock: !po.projectId } : null}

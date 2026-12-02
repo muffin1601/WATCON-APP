@@ -100,7 +100,7 @@ export async function salesOrderPdf(actor: Actor, id: string): Promise<PdfDoc> {
 
 // ───────────── Running account bill ─────────────
 export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
-  const { bill } = await getRaBill(actor, id);
+  const { bill, advance } = await getRaBill(actor, id);
   const [org, party] = await Promise.all([loadPdfOrg(actor.organizationId), loadParty(actor.organizationId, bill.partyId)]);
   const so = bill.basis === "SO";
   const st = bill.statement;
@@ -143,6 +143,13 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
           { label: "Previously billed", value: rs(st.previousBilled) },
           { label: "Received to date", value: rs(st.receivedToDate) },
           { label: "Previous outstanding", value: rs(st.previousOutstanding) },
+          ...(advance && (!isZero(advance.advanceReceived) || !isZero(advance.advanceAdjusted))
+            ? [
+                { label: "Client advance received", value: rs(advance.advanceReceived) },
+                { label: "Advance already adjusted", value: rs(advance.advanceAdjusted) },
+                { label: "Remaining unapplied advance", value: rs(advance.remainingAdvance), strong: true },
+              ]
+            : []),
         ]
       : undefined,
     tableTitle: so ? "Material, services & installation (previous / this bill / cumulative)" : "Measurement & billing (quantities)",
@@ -177,7 +184,7 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
       { label: "GST", value: rs(bill.gstAmount) },
       ...deductions.map((d) => ({ label: d.label, value: `- ${rs(d.v)}`, kind: "deduction" as const })),
       { label: so ? "Current new billing (net)" : "Net payable", value: rs(bill.netPayable), kind: "net" },
-      ...(so && !isZero(bill.shortageCredit) ? [{ label: "Less: GST credit note, shortage / damage", value: `- ${rs(bill.shortageCredit)}`, kind: "deduction" as const }] : []),
+      ...(so && !isZero(bill.shortageCredit) ? [{ label: "Credit note required (shortage / damage)", value: `- ${rs(bill.shortageCredit)}`, kind: "deduction" as const }] : []),
       ...(so && (!isZero(st.previousOutstanding) || !isZero(bill.shortageCredit))
         ? [
             { label: "Add: previous outstanding", value: rs(st.previousOutstanding), kind: "info" as const },

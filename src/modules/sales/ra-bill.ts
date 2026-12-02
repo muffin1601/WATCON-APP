@@ -7,11 +7,12 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import { addMoney, addQty, cmpMoney, cmpQty, pctOf, qtyTimesRate, subMoney, subQty } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
 import { dateString, optionalText, text, toDbDate, uuid } from "@/lib/validations/common";
-import { dec2, dec3, dec4, parseInput, projectRequiredScoped, requireAnyPermission, requirePermission, transition } from "@/modules/commercial/core";
+import { isSuperAdmin, requireSuperAdmin, dec2, dec3, dec4, parseInput, projectRequiredScoped, requireAnyPermission, requirePermission, transition } from "@/modules/commercial/core";
 import { optMoney, qtyOrZero } from "@/modules/commercial/pricing";
 import type { EntityAccess } from "@/modules/documents/access";
 import { RA_CERTIFIED, cpoLineBilled, lockClientPo, netRate } from "./shared";
-import { certifySoRunningBillTx, previousBillsWithOutstanding, totalPayable } from "./so-running-bill";
+import { certifySoRunningBillTx, previousBillsWithOutstanding, soAdvancePosition, totalPayable } from "./so-running-bill";
+import { raInvoicedPositions, raValue } from "./invoice-record";
 
 /**
  * Running account (RA) bills against a client PO:
@@ -198,12 +199,15 @@ export async function raBillAction(actor: Actor, id: string, action: RaAction, o
         await log(tx, "Resubmitted to client");
       });
     case "cancel":
-      if (r.status === "CLIENT_CERTIFIED") requirePermission(actor, "rabill.approve", "You do not have permission to cancel a certified running bill.");
+      // A bill already submitted to the client is final: only the Super Admin cancels it.
+      if (r.status !== "DRAFT") requireSuperAdmin(actor, "cancel a running bill that was submitted to the client");
       else requireAnyPermission(actor, ["rabill.manage", "rabill.approve"]);
       need(opts.note, "Give a reason for cancelling.");
       return db.$transaction(async (tx) => {
         const inv = await tx.clientInvoice.count({ where: { raBillId: id, status: { not: "CANCELLED" } } });
         if (inv) throw new ValidationError("This bill has been invoiced. Cancel the invoice first.");
+        const recorded = await tx.invoiceRaAllocation.count({ where: { raBillId: id, reversedAt: null, invoice: { status: { not: "CANCELLED" } } } });
+        if (recorded) throw new ValidationError("A recorded invoice covers this bill. The Super Admin must cancel that record first.");
         await transition(tx.raBill, w, [...OPEN, "CLIENT_CERTIFIED"], { status: "CANCELLED", statusNote: opts.note }, "running bill");
         await log(tx, "Cancelled");
       });
@@ -273,7 +277,19 @@ export async function getRaBill(actor: Actor, id: string) {
   const previousBills = r.soId ? await previousBillsWithOutstanding(db, r.soId, r.raNumber) : [];
   const certifiedNow = (RA_CERTIFIED as readonly string[]).includes(r.status);
   const gross = certifiedNow ? dec2(r.certifiedAmount) : dec2(r.claimedAmount);
+  // External invoicing of this bill: value incl. GST, already on invoice records, still to invoice.
+  const tp = (await raInvoicedPositions(db, [r.id])).get(r.id);
+  const value = raValue(r);
+  const invoicedRecords = tp?.recorded ?? "0.00";
+  const recordLeft = tp?.legacyNumber ? "0.00" : cmpMoney(subMoney(value, invoicedRecords), "0") > 0 ? subMoney(value, invoicedRecords) : "0.00";
+  const internal = (await db.orgSettings.findUnique({ where: { organizationId: actor.organizationId }, select: { internalInvoicing: true } }))?.internalInvoicing ?? false;
+  const advance = r.soId ? await soAdvancePosition(db, r.soId) : null;
+  // Everything still claimed on the order up to this bill: recorded invoices' outstanding + bills not yet invoiced (live).
+  const claimsOutstanding = r.soId ? addMoney("0", ...(await previousBillsWithOutstanding(db, r.soId, r.raNumber + 1)).map((b) => b.outstanding)) : "0.00";
+  const invoiceable = !["DRAFT", "INTERNAL_REVIEW", "CANCELLED"].includes(r.status);
   return {
+    advance: advance && { ...advance, claimsOutstanding, remainingClaim: cmpMoney(subMoney(claimsOutstanding, advance.remainingAdvance), "0") > 0 ? subMoney(claimsOutstanding, advance.remainingAdvance) : "0.00" },
+    recorded: { value, invoiced: invoicedRecords, remaining: recordLeft, invoices: tp?.invoices ?? [], legacyInvoice: tp?.legacyNumber ?? null },
     bill: {
       ...r,
       claimedAmount: dec2(r.claimedAmount),
@@ -304,11 +320,16 @@ export async function getRaBill(actor: Actor, id: string) {
       certify: certifier && ["SUBMITTED", "DISPUTED"].includes(r.status),
       dispute: certifier && r.status === "SUBMITTED",
       resubmit: manager && r.status === "DISPUTED",
-      cancel: r.status === "CLIENT_CERTIFIED" ? can(actor, "rabill.approve") : manager && (OPEN as readonly string[]).includes(r.status),
-      requestChange: !can(actor, "rabill.approve") && manager && (RA_CERTIFIED as readonly string[]).includes(r.status),
-      invoice: can(actor, "invoice.manage") && r.status === "CLIENT_CERTIFIED",
-      /** One click: certify as claimed + create + issue the invoice. */
-      acceptAndInvoice: certifier && (can(actor, "invoice.manage") || can(actor, "invoice.approve")) && ["SUBMITTED", "DISPUTED"].includes(r.status),
+      cancel: r.status === "DRAFT" ? manager : isSuperAdmin(actor) && ([...OPEN, "CLIENT_CERTIFIED"] as string[]).includes(r.status),
+      requestChange: !isSuperAdmin(actor) && manager && (RA_CERTIFIED as readonly string[]).includes(r.status),
+      /** Legacy only (org switch): WATCON-generated invoice. */
+      invoice: internal && can(actor, "invoice.manage") && r.status === "CLIENT_CERTIFIED",
+      /** One click: certify as claimed (+ legacy: create + issue the invoice). */
+      acceptAndInvoice: internal && certifier && (can(actor, "invoice.manage") || can(actor, "invoice.approve")) && ["SUBMITTED", "DISPUTED"].includes(r.status),
+      accept: !internal && certifier && ["SUBMITTED", "DISPUTED"].includes(r.status),
+      /** Record the invoice made for this bill (sales-order bills). */
+      recordInvoice: !!r.soId && can(actor, "invoice.manage") && invoiceable && cmpMoney(recordLeft, "0") > 0,
+      internalInvoicing: internal,
     },
   };
 }

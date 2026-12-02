@@ -18,7 +18,7 @@ import { CommercialPdf } from "@/components/documents/commercial-pdf";
 import { commercialFixture, day, key, receiveWithProof } from "./commercial-helpers";
 
 it("ABC Hotel: partial supplier receipts, bill, deliveries, certified RA, invoice and two-sided settlement reconcile", async () => {
-  const fx = await commercialFixture();
+  const fx = await commercialFixture({ legacyInvoicing: true });
   await db.project.update({ where: { id: fx.p1.id }, data: { name: "ABC Hotel Swimming Pool Installation" } });
   const item = await createItem(fx.actors.admin, { name: "Training pool filter", unit: "Nos" });
   const brand = await createBrand(fx.actors.admin, { name: "Training brand" });
@@ -28,6 +28,11 @@ it("ABC Hotel: partial supplier receipts, bill, deliveries, certified RA, invoic
     return row.version;
   };
   const stock = async () => (await db.itemBrand.findUniqueOrThrow({ where: { id: ib.id } })).currentQty.toFixed(3);
+  const cpo = await createClientPo(fx.roles.pm.actor, { projectId: fx.p1.id, partyId: fx.client.id, clientPoNumber: "ABC-TRAINING-001", poDate: day(), placeOfSupply: "27", lines: [{ itemId: item.id, description: "Pool filters", unit: "Nos", quantity: "10", rate: "1500", gstRate: "18" }] });
+  await clientPoAction(fx.roles.pm.actor, cpo.id, "submit", { version: await version("clientPo", cpo.id) });
+  const cl = await db.clientPoLine.findFirstOrThrow({ where: { clientPoId: cpo.id } });
+  const so = await createSalesOrder(fx.roles.pm.actor, { projectId: fx.p1.id, partyId: fx.client.id, clientPoId: cpo.id, orderDate: day(), lines: [{ clientPoLineId: cl.id, itemBrandId: ib.id, quantity: "10", rate: "1500", gstRate: "18" }] });
+  await salesOrderAction(fx.roles.pm.actor, so.id, "submit", { version: await version("salesOrder", so.id) });
   const po = await createPo(fx.roles.pu.actor, { projectId: fx.p1.id, partyId: fx.supplier.id, deliveryLocationId: fx.warehouse.id, orderDate: day(), lines: [{ itemBrandId: ib.id, quantity: "10", rate: "1000", gstRate: "18" }] });
   await poAction(fx.roles.pu.actor, po.id, "submit", { version: await version("purchaseOrder", po.id) });
   expect(await stock()).toBe("0.000");
@@ -41,11 +46,6 @@ it("ABC Hotel: partial supplier receipts, bill, deliveries, certified RA, invoic
   await billAction(fx.roles.ac.actor, bill.id, "submit", { version: await version("supplierBill", bill.id) });
   expect(bill.total.toFixed(2)).toBe("11800.00");
   expect(await stock()).toBe("10.000"); // bills never double-post a GRN
-  const cpo = await createClientPo(fx.roles.pm.actor, { projectId: fx.p1.id, partyId: fx.client.id, clientPoNumber: "ABC-TRAINING-001", poDate: day(), placeOfSupply: "27", lines: [{ itemId: item.id, description: "Pool filters", unit: "Nos", quantity: "10", rate: "1500", gstRate: "18" }] });
-  await clientPoAction(fx.roles.pm.actor, cpo.id, "submit", { version: await version("clientPo", cpo.id) });
-  const cl = await db.clientPoLine.findFirstOrThrow({ where: { clientPoId: cpo.id } });
-  const so = await createSalesOrder(fx.roles.pm.actor, { projectId: fx.p1.id, partyId: fx.client.id, clientPoId: cpo.id, orderDate: day(), lines: [{ clientPoLineId: cl.id, itemBrandId: ib.id, quantity: "10", rate: "1500", gstRate: "18" }] });
-  await salesOrderAction(fx.roles.pm.actor, so.id, "submit", { version: await version("salesOrder", so.id) });
   expect(await stock()).toBe("10.000");
   const sl = await db.soLine.findFirstOrThrow({ where: { soId: so.id } });
   for (const qty of ["4", "6"]) {

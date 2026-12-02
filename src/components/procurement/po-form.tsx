@@ -23,6 +23,8 @@ export type LocOpt = { id: string; name: string; type: string; projectId: string
 
 export type PoFormValues = {
   projectId: string | null;
+  /** Without a project: general warehouse stock (default) or an office purchase — never charged to a project. */
+  purpose?: "WAREHOUSE" | "OFFICE" | null;
   partyId: string | null;
   deliveryLocationId: string | null;
   deliveryAddress: string;
@@ -61,6 +63,7 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
     setBusy(true);
     const payload = {
       ...v,
+      purpose: v.projectId ? null : (v.purpose ?? "WAREHOUSE"),
       lines: v.lines.map((l) => ({ id: l.id ?? null, itemBrandId: l.itemBrandId, description: l.description, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, prLineId: l.links?.prLineId ?? null, quotationLineId: l.links?.quotationLineId ?? null })),
     };
     const res = poId ? await callAction(updatePoAction, poId, version!, payload, { finalize }) : await callAction(createPoAction, payload, { finalize });
@@ -96,6 +99,14 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
             <SingleSelect id="po-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => set({ projectId: x, deliveryLocationId: siteOf(x) })} placeholder="General stock (no project)" invalid={!!errors.projectId} />
           )}
         </Field>
+        {!v.projectId && (
+          <Field id="po-purpose" label="Purchase for" error={errors.purpose} help="Warehouse and office purchases are kept out of project accounts.">
+            <select id="po-purpose" className="h-9 w-full rounded-md border bg-card px-2 text-sm" value={v.purpose ?? "WAREHOUSE"} disabled={!!amendment} onChange={(e) => set({ purpose: e.target.value as "WAREHOUSE" | "OFFICE" })}>
+              <option value="WAREHOUSE">Warehouse / general stock</option>
+              <option value="OFFICE">Office purchase</option>
+            </select>
+          </Field>
+        )}
         <Field id="po-party" label="Supplier" required error={errors.partyId} help={supplier ? `Tax: ${mode === "INTRA" ? "CGST + SGST (same state)" : "IGST (inter-state)"}` : undefined}>
           <SingleSelect id="po-party" options={suppliers.map((s) => ({ value: s.id, label: s.name, hint: s.gstin ?? "Unregistered", disabled: s.status !== "ACTIVE" }))} value={v.partyId} onChange={(x) => set({ partyId: x })} allowClear={false} disabled={!!amendment} placeholder="Select supplier" invalid={!!errors.partyId} />
           <Link href="/parties/new?type=supplier&returnTo=/purchase-orders/new" className="mt-1 inline-block text-xs text-primary hover:underline">

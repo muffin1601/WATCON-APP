@@ -1,6 +1,6 @@
 # Workflow v2 — Progress
 
-_Last updated: 2026-11-27_
+_Last updated: 2026-12-02 (Batch 5 final verification at the end; Batch 4 — external invoice records & project accounts; see section at the end)_
 
 ## Resume here
 
@@ -470,4 +470,59 @@ Owner: all users are Admins; the Super Admin approves only SO amendments (SO clo
 - 2026-11-26 — Phase 8 complete. Full Vitest 283/283 (33 files); tsc clean; eslint 0 errors (11 old warnings).
 - 2026-11-27 — SO / PO driven correction. Full Vitest 296/296; tsc clean; eslint 0 errors.
 - 2026-11-27 — Final verification: browser E2E on production build (`watcon_e2e`), 6 fixes, manuals regenerated, Vitest 296/296, build ✅.
+- 2026-12-01 — Batch 4: external invoice register, client payments, project accounts. Vitest 312/312, tsc clean, eslint 0 errors, build ✅, browser E2E on `watcon_e2e` ✅. Not committed / deployed / migrated in production.
 - 2026-11-26 — Phase 9 complete. Full Vitest 284/284 (34 files); tsc clean; eslint 0 errors (11 old warnings). Five PDFs rendered and visually checked. Stopped before Phase 10.
+
+## Batch 4 (2026-12-01) — External invoice records, client payments & project accounts
+
+Owner brief: WATCON generates running bills only; official invoices are made in your accounting software and only recorded here. Rules in `BUSINESS-RULES.md` §"External invoice records & project accounts".
+
+**Schema** — migration `20261201090000_external_tally_invoices (folder name kept; it is already applied locally)` (additive; applied to **local dev, test and `watcon_e2e` only**; `migrate diff` vs schema empty):
+- `client_invoices`: `source` (WATCON legacy / EXTERNAL, back-filled WATCON), `financial_year`, `external_basis`, `other_adjustments`, `discrepancy_amount`, `reconciliation_note/_by/_at`, legacy link `external_ref/_ref_year/_total/_linked_by/_at`, `idempotency_key`. CHECK `client_invoices_tally_check`.
+- Number uniqueness replaced by **hand-written partial indexes** (keep them): `client_invoices_watcon_number_key` (org, number) for WATCON; `client_invoices_tally_number_key` (org, FY, upper(number)) for live TALLY; `client_invoices_external_ref_key` for verified legacy references.
+- New `invoice_ra_allocations` (invoice ↔ running bill amount, CHECK > 0, reversed not deleted).
+- `org_settings.internal_invoicing` (default **false** = WATCON never generates invoices).
+- `purchase_orders.purpose` PROJECT / WAREHOUSE / OFFICE (back-filled; CHECK project ⇔ PROJECT).
+
+**Built**
+- `modules/sales/invoice-record.ts`: `recordInvoiceRecord` (mandatory original document stored in the same transaction, exact-amount check, FY from date, per-company+FY duplicate check under an advisory lock + partial index, running-bill allocation under row locks, milestone cap, order-value ceiling, discrepancy + reconciliation note by `Invoice.approve`, auto-apply held advance, idempotent), `cancelInvoiceRecord` (**Super Admin**, reason, payments un-allocated first, allocations reversed), `linkLegacyInvoiceToRecord`, `legacyInvoiceReport`, register / detail / prefill queries, `raInvoicedPositions`, `soRaInvoicing`. Actions `Invoice-record-actions.ts`.
+- Internal invoice generation blocked in services (`assertInternalInvoicing`): createClientInvoice, invoicePrefill, issue of legacy drafts, milestone invoices, "Client accepted — invoice now", automatic invoice behind "Record client payment". New `acceptRaBill` (certify as claimed only) and `raBillPaymentTarget` (pay the bill's open invoice, else an advance on the SO).
+- Running bills: invoicing panel (value / on invoice records / not yet invoiced), "Record invoice", cancel refused while a invoice covers the bill; statement & "previous bills" count allocations (no double outstanding).
+- `client-account.ts`: dispatched value, received-at-site value (traced challan receipts first, then FIFO — `soSiteReceivedByLine`), running-bill total (each bill once), RA not yet invoiced, vs legacy invoiced, discrepancies. `ClientAccountCard` regrouped into Contract / Delivered / Payment claims / Actual invoiced / Payments / Outstanding.
+- UI: `/invoice-records` (register), `/invoice-records/new` (record form), `/invoice-records/[id]`; legacy `/client-invoices/[id]` redirects records, shows "legacy" notice + **Link invoice**; `/client-invoices/new` redirects to the record form. Record invoice / Record client payment on Accounts, SO, running bill, register, milestone panel. Project **Accounts** tab: 8 clickable headline figures + sections A–D (client summary, invoice records, client payments, supplier purchases per PO). Sidebar: Client Invoices removed, **Accounts → Invoice Records** added; project tab "Materials" → "Material Planning"; invoices / receipts moved under Accounts.
+- Supplier side: `poFinancial` (decimal-safe — replaced float maths in `getPo`), PO "Supplier bills & payment history", More: Record supplier advance / Upload supplier invoice / Payment history; PO form "Purchase for" (warehouse / office) when no project; `projectPurchases`.
+- Client credit/debit notes: reference labelled "Credit / debit note reference". Permission descriptions updated (run `npm run db:seed` after deploy to refresh them).
+- `scripts/report-legacy-invoices.ts` (read-only). Help (`content.json`) + manuals regenerated (MD, PDF, DOCX, Quick Start; edition 1 Dec 2026) — libraries installed to a temp folder because `.audit-tools` is unreadable; screenshots still show older screens.
+
+**Tests**: new `tests/integration/invoice-records.test.ts` (9 tests: full chain, no internal generation, validations/duplicates/idempotency, partial multi-RA allocation + discrepancy, advance/milestone before delivery + duplicate-charge prevention + multi-invoice payment + reversal + refund, Super Admin-only cancel, legacy compatibility, PO supplier summary, warehouse/office separation). The 8 suites that exercise legacy WATCON invoicing use `commercialFixture({ legacyInvoicing: true })`; `accounts-v2` label expectation updated. **Full Vitest 312/312 (37 files)**; tsc clean; eslint 0 errors (11 old warnings); production build ✅.
+
+**Browser (production build on `watcon_e2e`, port 3100, E2E-only account)** — seeded SO/2026-27/0005 (50 m pipe, ₹29,500, 50/40/10) → 2 challans received with proof → RAB-0008 / RAB-0009 via services; then in the browser: advance receipt ₹5,000 (proof) → advance invoice WAT/E2E/ADV-01 ₹14,750 (PDF upload; advance auto-applied) → RA-1 "Client accepted" (no invoice generated) → duplicate number `wat/e2e/adv-01` refused → WAT/E2E/101 ₹11,800 → RA-2 at full value refused (order ceiling) → WAT/E2E/102 with −₹2,950 advance adjustment → partial ₹6,000 from the bill's "Record client payment" → one ₹18,500 receipt across 3 invoices → all Paid, outstanding ₹0, remaining ₹0; legacy INV/2026-27/0004 linked to your accounting software WAT/OLD/0004 (₹1 difference needs and keeps a note; amounts/payments unchanged); old new-invoice URL redirects; nav verified. Bug found & fixed: "Received at site" ignored challan→SO-line tracing (showed ₹0). Audit script on `watcon_e2e`: 0 stock errors, 0 account mismatches. Legacy report: 4 unverified legacy invoices remain (expected), 0 ambiguous.
+
+**Not done / blockers**
+- Production migration not applied (needs owner approval); after it, run `npm run db:seed`.
+- Existing production legacy invoices stay WATCON records; run `scripts/report-legacy-invoices.ts` (read-only, with approval) and link verified invoice numbers by hand.
+- Final-bill shortage credit: no longer auto-raised (it was raised when WATCON issued the invoice); the bill shows it — raise the credit note in your accounting software and record it.
+- Running-bill "advance recovery" deduction still only counts legacy proforma receipts; advance invoices are adjusted on the side (negative other adjustment).
+- Not browser-tested: Super Admin cancel of a invoice and non-admin roles (covered by integration tests only); phone-width layout of the new pages.
+- Policy question: the brief says only Super Admin may cancel/reverse finalized records, but the 2026-11-28 owner rule moved most cancels to Admins. Only the new the accounting software-invoice cancel was made Super Admin-only; existing documents were left as on 2026-11-28.
+
+
+## Batch 5 (2026-12-02) — final corrections and verification
+
+Rules: `BUSINESS-RULES.md` §"Batch 5". Production steps: `PRODUCTION-RUNBOOK.md` (instructions only, nothing executed).
+
+**Changed**
+- **Permissions:** every finalized amend / cancel / close / reverse is Super Admin-only (SO, client PO, PO, receipt reversal, final supplier bill, submitted running bill, issued invoice, invoice record, applied credit note, payment, allocation reversal) — service guards + `can.*` flags; others get Request change (payments now too). Manual stock adjustment stays owner-only.
+- **Strict Sales Order control (gaps found by new tests, all fixed):** project PO / RFQ / PR lines are auto-linked to the SO requirement and refused when the item is not on the SO (`planning/allocation.ts`); purchases capped at the actual shortage (planning "to order"); reservations require the item on the SO and cap at what it still needs (`stores/so-authority.ts`, `inventory/locations.ts`); site challans (issue to site) cannot carry items outside the SO or exceed its quantity (`stores/challan.ts`). Reservation breakdown dialog in Material Planning (`planning/reservation-breakdown.ts`, `components/planning/stock-breakdown.tsx`, "Held by others" column).
+- **Running bill:** advance & payments panel (`soAdvancePosition`, claims outstanding, remaining claim balance) on page and PDF; no double deduction; unpaid advance invoice ≠ money received. Account summary "remaining to receive" now also subtracts credit notes (bug found in the browser run).
+- **Credit notes:** migration `20261202090000_client_credit_note_records`; `sales/credit-note-record.ts` (`recordClientCreditNote`, `creditRequirement`, `creditNoteContext`); "Credit note required in your accounting software" indicator on the final bill; Record credit note on the bill and the invoice record page; WATCON never creates or auto-raises one.
+- Mobile: `FormSection` / `Field` no longer overflow at phone width (invoice record form). PDF wording: shortage line reads "Credit note required".
+
+**Tests:** new `strict-so-stock.test.ts` (11), `credit-advance.test.ts` (4); permission expectations updated; 15 older suites given Sales Order cover through `coverWithSalesOrder` (tests only — a subagent did this, I re-ran everything). **Full Vitest 327/327 (39 files)**, `tsc` clean, ESLint 0 errors (12 warnings, all unused-variable style), production build ✅.
+
+**Browser (production build, disposable `watcon_e2e`, isolation printed `current_database = watcon_e2e`)** — passed: planning with sufficient stock (no purchase) and with a shortage; two projects sharing one item (reserve → other project sees "held by others", breakdown dialog, over-reservation refused); excess PO quantity refused, exact shortage PO finalized; missing receiving proof blocks Confirm, damage photo required, partial receipt (3 of 4) posted; site challan UI limited to what is available; site receipt with damage; running bills incl. cumulative unpaid; advance panel before / after the invoice record; invoice record with document; duplicate number refused; final bill credit-note indicator → credit note recorded (document mandatory, duplicate number and double shortage refused, balance updated); client partial + final payments; supplier bill + payment reconcile on the PO; office and warehouse purchase orders kept out of project accounts; Admin sees Request change (no Amend / Cancel), Super Admin reverses an allocation and cancels a payment; normal employees (PM, storekeeper, buyer, accounts) completed their daily steps; phone-width overflow audit of 12 screens (0 px overflow after the fix).
+**Not done in the browser:** Sales Order creation form and Rate Enquiry → quotation → PO were seeded by script / covered by Batch 3–4 runs and tests; camera capture (no camera) — file pickers only; Admin attempting the cancel by direct URL (covered by backend tests); non-admin Request change submission.
+
+**Reconciliation (`watcon_e2e`):** stock audit 0 errors / 0 warnings; accounts reconciliation 0 mismatches; legacy-invoice report 0 unverified / 0 ambiguous (fresh DB). PDFs rendered and inspected: quotation, sales order, rate enquiry, PO, challan, receipt (GRN), running bills (advance case and final-bill credit case), payment receipt, project accounts statement — logo, quantities, rates and GST totals consistent; no tax-invoice PDF is offered.
+
+**Remaining:** production migrations (10 pending, see runbook) + `db:seed` need owner approval and the backup / rehearsal steps; legacy production invoices must be linked by hand; a final bill with nothing left to bill still cannot carry a shortage credit (raise the credit note from Credit / debit notes as before); the real camera / device upload path was not exercised.

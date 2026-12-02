@@ -6,7 +6,7 @@ import type { Actor } from "@/lib/permissions/definitions";
 import { optionalText, uuid } from "@/lib/validations/common";
 import { parseInput, requireAnyPermission } from "@/modules/commercial/core";
 import { startOfToday } from "@/modules/tasks/rules";
-import { clientInvoiceAction, createClientInvoice } from "./invoice";
+import { assertInternalInvoicing, clientInvoiceAction, createClientInvoice } from "./invoice";
 import { certifyRaBill } from "./ra-bill";
 
 const schema = z.object({ clientCertRef: optionalText("Client reference", 100), issue: z.boolean().default(true) });
@@ -24,6 +24,7 @@ const schema = z.object({ clientCertRef: optionalText("Client reference", 100), 
 export async function acceptRaBillAndInvoice(actor: Actor, raBillId: string, input: unknown) {
   requireAnyPermission(actor, ["rabill.certify", "rabill.manage"], "You do not have permission to record client certification.");
   requireAnyPermission(actor, ["invoice.manage", "invoice.approve"], "You do not have permission to create invoices.");
+  await assertInternalInvoicing(actor.organizationId);
   const data = parseInput(schema, input);
   const id = parseInput(uuid, raBillId);
   const bill = await db.raBill.findFirst({ where: { id, organizationId: actor.organizationId }, include: { lines: true } });
@@ -49,11 +50,48 @@ export async function acceptRaBillAndInvoice(actor: Actor, raBillId: string, inp
 }
 
 /**
- * "Record client payment" on a running bill (owner rule 2026-11-27: the client pays the running bill). The
+ * "Client accepted" (2026-12-01, invoices made in your accounting software): certifies every line at its claimed quantity, with the
+ * existing deductions — nothing else. The official invoice is then made in your accounting software and recorded here.
+ */
+export async function acceptRaBill(actor: Actor, raBillId: string, input: unknown) {
+  requireAnyPermission(actor, ["rabill.certify", "rabill.manage"], "You do not have permission to record client certification.");
+  const data = parseInput(schema, input);
+  const id = parseInput(uuid, raBillId);
+  const bill = await db.raBill.findFirst({ where: { id, organizationId: actor.organizationId }, include: { lines: true } });
+  if (!bill) throw new ValidationError("Running bill not found.");
+  if (!["SUBMITTED", "DISPUTED"].includes(bill.status)) throw new ValidationError("Only a bill submitted to the client can be accepted.");
+  await certifyRaBill(actor, id, bill.version, {
+    clientCertRef: data.clientCertRef ?? "Accepted as claimed",
+    clientCertDate: startOfToday().toISOString().slice(0, 10),
+    otherDeductions: bill.otherDeductions.toFixed(2),
+    deductionNotes: bill.deductionNotes,
+    lines: bill.lines.map((l) => ({ lineId: l.id, certifiedQty: l.claimedQty.toFixed(3) })),
+  });
+  return { certified: true };
+}
+
+/**
+ * "Record client payment" on a running bill when invoices are made in your accounting software (2026-12-01): nothing is generated.
+ * The payment goes against the oldest open invoice recorded for this bill; when there is none yet it is
+ * received against the sales order (an advance on it, applied automatically when the invoice is recorded).
+ */
+export async function raBillPaymentTarget(actor: Actor, raBillId: string) {
+  requireAnyPermission(actor, ["payments.manage"], "You do not have permission to record payments.");
+  const id = parseInput(uuid, raBillId);
+  const bill = await db.raBill.findFirst({ where: { id, organizationId: actor.organizationId }, select: { id: true, status: true, projectId: true, partyId: true, soId: true } });
+  if (!bill) throw new ValidationError("Running bill not found.");
+  if (["DRAFT", "INTERNAL_REVIEW"].includes(bill.status)) throw new ValidationError("Submit the bill to the client first.");
+  if (bill.status === "CANCELLED") throw new ValidationError("This running bill is cancelled.");
+  const open = await db.clientInvoice.findFirst({ where: { source: "EXTERNAL", status: { in: ["ISSUED", "PARTIALLY_PAID"] }, raAllocations: { some: { raBillId: id, reversedAt: null } } }, orderBy: { invoiceDate: "asc" }, select: { id: true, number: true } });
+  return { invoiceId: open?.id ?? null, projectId: bill.projectId, partyId: bill.partyId, soId: bill.soId, paidFromAdvance: false, invoiceNumber: open?.number ?? null };
+}
+
+/**
+ * Legacy (internal invoicing switch on): "Record client payment" on a running bill (owner rule 2026-11-27: the client pays the running bill). The
  * receivable is the bill's tax invoice, so this makes sure one exists and is issued, then returns where the
  * payment should go:
  *   - with the client (SUBMITTED / DISPUTED): accepted as claimed → invoice → issue (same as the quick button);
- *   - certified, not invoiced: invoice → issue;
+ *   - certified, not invoiced: Invoice → issue;
  *   - invoice still a draft: issue it;
  *   - already issued / part paid: nothing to do.
  * The payment then settles that invoice; anything unpaid stays outstanding and is carried into the next
@@ -67,6 +105,7 @@ export async function prepareRaBillPayment(actor: Actor, raBillId: string) {
   if (["DRAFT", "INTERNAL_REVIEW"].includes(bill.status)) throw new ValidationError("Submit the bill to the client first.");
   if (bill.status === "CANCELLED") throw new ValidationError("This running bill is cancelled.");
   if (bill.status === "PAID") throw new ValidationError("This running bill is already fully paid.");
+  await assertInternalInvoicing(actor.organizationId);
   const today = startOfToday().toISOString().slice(0, 10);
   let invoiceId = bill.invoice && bill.invoice.status !== "CANCELLED" ? bill.invoice.id : null;
   if (!invoiceId) {

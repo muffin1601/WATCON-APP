@@ -65,7 +65,8 @@ export function navGroups(user: NavUser): Group[] {
         // Daily flow first (order → bill → invoice); optional starting points after.
         ...item(has("so.view"), { href: "/sales-orders", label: "Sales Orders", icon: FileText }),
         ...item(has("rabill.view"), { href: "/running-bills", label: "Running Bills", icon: FileSpreadsheet }),
-        ...item(has("invoice.view"), { href: "/client-invoices", label: "Client Invoices", icon: Receipt }),
+        // No internal invoice generation (2026-12-01): invoices are made in your accounting software and recorded under Accounts.
+        // Legacy WATCON invoices stay reachable from the invoice register.
         ...item(has("so.view"), { href: "/quotations", label: "Quotations", icon: FileText }),
         ...item(has("cpo.view"), { href: "/client-pos", label: "Client POs", icon: FileSignature }),
         ...item(has("parties.view"), { href: "/parties?type=client", label: "Clients", icon: Building2, match: "/parties?type=client", exact: true }),
@@ -97,6 +98,7 @@ export function navGroups(user: NavUser): Group[] {
       label: "Accounts",
       items: [
         ...item(has("accounts.view"), { href: "/accounts", label: "Project Accounts", icon: Wallet }),
+        ...item(has("invoice.view"), { href: "/invoice-records", label: "Invoice Records", icon: Receipt, match: "/invoice-records" }),
         ...item(has("payments.view"), { href: "/payments", label: "Payments & Receipts", icon: HandCoins }),
         ...item(has("bills.view"), { href: "/notes", label: "Credit / Debit Notes", icon: StickyNote }),
       ],

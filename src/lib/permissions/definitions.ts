@@ -138,9 +138,9 @@ export const PERMISSIONS = [
   { key: "rabill.manage", name: "Prepare running bills", group: "Billing", description: "Prepare running bills and submit them to the client.", defaults: [A, PM, SE] },
   { key: "rabill.approve", name: "Review & submit running bills", group: "Billing", description: "Submit running bills to the client (preparers submit directly; no internal review).", defaults: [A, PM] },
   { key: "rabill.certify", name: "Record client certification", group: "Billing", description: "Record client-certified quantities, deductions and disputes.", defaults: [A, PM, AC] },
-  { key: "invoice.view", name: "View client invoices", group: "Billing", description: "See client tax invoices.", defaults: [A, PM, AC, VW] },
-  { key: "invoice.manage", name: "Prepare client invoices", group: "Billing", description: "Draft client invoices and client credit notes.", defaults: [A, AC] },
-  { key: "invoice.approve", name: "Issue client invoices", group: "Billing", description: "Issue client invoices (whoever prepares an invoice may issue it). Also cancels an issued invoice and applies client credit / debit notes.", defaults: [A, AC] },
+  { key: "invoice.view", name: "View client invoices", group: "Billing", description: "See recorded invoice records and legacy WATCON invoices.", defaults: [A, PM, AC, VW] },
+  { key: "invoice.manage", name: "Record invoices", group: "Billing", description: "Record invoices made in your accounting software (number, amounts, original PDF) against sales orders and running bills; draft client credit notes. WATCON never generates invoices.", defaults: [A, AC] },
+  { key: "invoice.approve", name: "Reconcile client invoices", group: "Billing", description: "Record an invoice that differs from WATCON's amounts (with a reconciliation note), verify legacy invoices against the original invoice, cancel legacy invoices and apply client credit / debit notes. Cancelling a recorded invoice is Super Admin only.", defaults: [A, AC] },
 
   { key: "attachments.verify", name: "Verify evidence", group: "Documents", description: "Mark attached proofs (photos, signed challans, invoices) verified or rejected.", defaults: [A, PM, SK, AC] },
   { key: "approvals.view", name: "Approvals inbox", group: "Documents", description: "See the cross-module approvals inbox (only items the user may act on).", defaults: [A, PM, AC, PU, SK] },

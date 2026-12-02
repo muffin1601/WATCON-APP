@@ -27,14 +27,14 @@ export default async function ClientInvoicesPage({ searchParams }: PageProps<"/c
   return (
     <>
       <PageHeader
-        title="Client invoices"
-        description="Tax invoices raised to clients, from running bills, delivered sales orders or a contract."
+        title="Client invoices (legacy & all)"
+        description="All client invoice records: Invoice records recorded in WATCON and historical invoices generated in WATCON before the move to your accounting software. Record new invoices from the invoice register."
         breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Client invoices" }]}
         actions={
           can(user, "invoice.manage") && (
             <Button asChild size="sm">
-              <Link href={`/client-invoices/new${projectId ? `?projectId=${projectId}` : ""}`}>
-                <Plus /> New invoice
+              <Link href={`/invoice-records/new${projectId ? `?projectId=${projectId}` : ""}`}>
+                <Plus /> Record invoice
               </Link>
             </Button>
           )

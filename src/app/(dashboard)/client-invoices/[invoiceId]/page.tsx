@@ -17,6 +17,8 @@ import { orNotFound } from "@/lib/pages";
 import { entityActivity } from "@/modules/documents/activity";
 import { listAttachments } from "@/modules/documents/attachments";
 import { getClientInvoice } from "@/modules/sales/invoice";
+import { LinkInvoiceRecordDialog } from "@/components/sales/invoice-record-ui";
+import { redirect } from "next/navigation";
 
 export const metadata: Metadata = { title: "Client invoice" };
 
@@ -24,13 +26,15 @@ export default async function ClientInvoicePage({ params }: PageProps<"/client-i
   const user = await requirePagePermission("invoice.view");
   const { invoiceId } = await params;
   const { invoice: inv, can } = await orNotFound(getClientInvoice(user, invoiceId));
+  // Recorded invoice records have their own page; this page shows legacy WATCON-generated invoices.
+  if (inv.source === "EXTERNAL") redirect(`/invoice-records/${inv.id}`);
   const [files, activity] = await Promise.all([listAttachments(user, "client_invoice", inv.id), entityActivity(user, "client_invoice", inv.id)]);
   const intra = inv.taxMode === "INTRA";
   const share = `Invoice ${inv.number}\nDate: ${formatDate(inv.invoiceDate)}\nAmount due: ${formatINR(inv.outstanding)}\nDue: ${formatDate(inv.dueDate)}\n\nThe PDF is attached.`;
   return (
     <>
       <PageHeader
-        title={inv.number}
+        title={`${inv.number} (legacy WATCON invoice)`}
         breadcrumbs={[...projectCrumbs(inv.project, "invoices"), { label: inv.number }]}
         meta={
           <>
@@ -43,6 +47,7 @@ export default async function ClientInvoicePage({ params }: PageProps<"/client-i
         }
         actions={
           <>
+            {can.linkRecord && <LinkInvoiceRecordDialog invoiceId={inv.id} total={inv.total} current={inv.externalRef} />}
             <InvoiceActions id={inv.id} version={inv.version} partyId={inv.partyId} projectId={inv.projectId} can={can} />
             <DocShare type="client_invoice" id={inv.id} summary={share} phone={inv.party.whatsappNumber ?? inv.party.phone} email={inv.party.email} subject={`Invoice ${inv.number}`} />
           </>
@@ -50,6 +55,14 @@ export default async function ClientInvoicePage({ params }: PageProps<"/client-i
       />
       {inv.status === "DRAFT" && <NextStep title="Draft — issue the invoice">{can.issue ? "Issuing allocates the GST invoice number and locks the invoice." : (can.issueBlocked ?? "An accounts user issues the invoice.")}</NextStep>}
       {["ISSUED", "PARTIALLY_PAID"].includes(inv.status) && <NextStep tone={inv.overdue ? "warn" : "info"} title={`${formatINR(inv.outstanding)} outstanding`}>{inv.dueDate ? `Due ${formatDate(inv.dueDate)}.` : "No due date set."}</NextStep>}
+      <p className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
+        Historical invoice generated in WATCON before invoices moved to your accounting software. It is kept unchanged with its payments.{" "}
+        {inv.externalRef ? (
+          <>Verified as invoice <span className="font-semibold">{inv.externalRef}</span> (FY {inv.externalRefYear}, invoice total {formatINR(inv.externalTotal ? String(inv.externalTotal) : null)}){inv.discrepancyAmount && Number(inv.discrepancyAmount) !== 0 ? ` — differs by ${formatINR(String(inv.discrepancyAmount))}: ${inv.reconciliationNote ?? ""}` : ""}.</>
+        ) : (
+          <>No invoice reference verified yet.</>
+        )}
+      </p>
       {inv.statusNote && <p className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">{inv.statusNote}</p>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="min-w-0 space-y-4 xl:col-span-2">

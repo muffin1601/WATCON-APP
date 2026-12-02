@@ -24,7 +24,7 @@ const v = async (model: M, id: string) => (await (db[model] as unknown as { find
 
 describe("revised workflow PDFs", () => {
   it("render PO, challan, running bill, receipt and accounts statement", { timeout: 120_000 }, async () => {
-    const fx = await commercialFixture();
+    const fx = await commercialFixture({ legacyInvoicing: true });
     const so = await createSalesOrder(fx.roles.pm.actor, { projectId: fx.p1.id, partyId: fx.client.id, orderDate: day(-3), lines: [{ itemBrandId: fx.ibUltra.id, quantity: "300", rate: "1000", gstRate: "18" }] });
     await salesOrderAction(fx.roles.pm.actor, so.id, "submit", { version: await v("salesOrder", so.id) });
 

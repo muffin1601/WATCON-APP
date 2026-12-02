@@ -1,5 +1,6 @@
 import { Lock } from "lucide-react";
 import { ClientAccountCard, RecordClientPaymentButton } from "@/components/payables/client-account";
+import { RecordInvoiceButton } from "@/components/sales/invoice-record-ui";
 import { clientAccount } from "@/modules/sales/client-account";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -126,6 +127,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                 <Link href={`/running-bills/new?soId=${so.id}`}>Generate running bill</Link>
               </Button>
             )}
+            {account && can_(user, "invoice.manage") && <RecordInvoiceButton soId={so.id} />}
             {account && can_(user, "payments.manage") && <RecordClientPaymentButton projectId={so.projectId} partyId={so.partyId} soId={so.id} />}
             <PlanOrderButtons rows={planRows} suppliers={suppliers.filter((p) => p.status === "ACTIVE").map((p) => ({ id: p.id, name: p.name, code: p.code }))} canPo={can_(user, "po.create")} canRfq={can_(user, "rfq.manage")} />
             <SoActions
@@ -136,7 +138,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
               can={can}
               more={[
                 ...(can_(user, "stock.transfer") && locked ? [{ label: "Issue material to site", href: `/projects/${so.projectId}/issue` }] : []),
-                ...(canInvoice ? [{ label: "Invoice by delivery", href: `/client-invoices/new?soId=${so.id}` }] : []),
+                ...(canInvoice ? [{ label: "Record invoice", href: `/invoice-records/new?soId=${so.id}` }] : []),
                 ...(billable && can_(user, "accounts.view") ? [{ label: "View accounts", href: `/projects/${so.projectId}?tab=accounts` }] : []),
                 ...(can.requestAmendment ? [{ label: "Request amendment", href: `/sales-orders/${so.id}/amend` }] : []),
               ]}
@@ -283,7 +285,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
               ...so.challans.map((c) => ({ type: "Delivery challan", id: c.id, number: c.number, status: c.status, href: `/challans/${c.id}`, meta: formatDate(c.dispatchDate) })),
               ...raBills.map((r) => ({ type: "Running bill", id: r.id, number: `RA-${r.raNumber} · ${r.number}`, status: r.status, href: `/running-bills/${r.id}`, meta: formatINR(r.netPayable.toString()) })),
               ...receipts.map((p) => ({ type: "Client receipt", id: p.id, number: p.number, status: p.status, href: `/payments/${p.id}`, meta: `${formatINR(p.amount.toString())} · ${formatDate(p.paymentDate)}` })),
-              ...so.invoices.map((i) => ({ type: "Invoice", id: i.id, number: i.number, status: i.status, href: `/client-invoices/${i.id}`, meta: formatINR(i.total) })),
+              ...so.invoices.map((i) => ({ type: i.source === "EXTERNAL" ? "Invoice" : "Invoice (legacy)", id: i.id, number: i.number, status: i.status, href: i.source === "EXTERNAL" ? `/invoice-records/${i.id}` : `/client-invoices/${i.id}`, meta: formatINR(i.total) })),
             ]}
           />
           <AttachmentsPanel entityType="sales_order" entityId={so.id} data={files} currentUserId={user.id} defaultCategory="SIGNED_DOCUMENT" />

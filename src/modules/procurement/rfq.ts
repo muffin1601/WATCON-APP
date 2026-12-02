@@ -101,7 +101,7 @@ export async function createRfq(actor: Actor, input: unknown, existingTx?: Tx) {
     data.lines.forEach((l, i) => {
       if (!units.has(l.itemId)) throw new ValidationError("Item not found.", { [`lines.${i}.itemId`]: "Not found." });
     });
-    await assertAllocations(tx, actor.organizationId, { projectId: data.projectId, label: "This rate enquiry" }, data.lines.map((l) => ({ requirementId: l.requirementId, itemBrandId: l.itemBrandId ?? "", quantity: l.quantity, prLineId: l.prLineId })));
+    await assertAllocations(tx, actor.organizationId, { actor, projectId: data.projectId, label: "This rate enquiry" }, data.lines.map((l) => ({ requirementId: l.requirementId, itemBrandId: l.itemBrandId ?? "", quantity: l.quantity, prLineId: l.prLineId })));
     const number = await nextDocNumber(tx, actor.organizationId, "RFQ", startOfToday());
     const rfq = await tx.rfq.create({
       data: {

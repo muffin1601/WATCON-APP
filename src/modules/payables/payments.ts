@@ -7,7 +7,7 @@ import { ConflictError, NotFoundError, ValidationError, isUniqueViolation } from
 import { addMoney, cmpMoney, formatINR, subMoney } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
 import { dateString, optionalText, toDbDate, uuid } from "@/lib/validations/common";
-import { assertCanApprove, assertProjectUsable, dec2, parseInput, projectRequiredScoped, projectScoped, requirePermission } from "@/modules/commercial/core";
+import { isSuperAdmin, requireSuperAdmin, assertCanApprove, assertProjectUsable, dec2, parseInput, projectRequiredScoped, projectScoped, requirePermission } from "@/modules/commercial/core";
 import { storeEvidenceTx } from "@/modules/documents/attachments";
 import { moneyField, optMoney, optionalProjectIdField } from "@/modules/commercial/pricing";
 import type { EntityAccess } from "@/modules/documents/access";
@@ -217,7 +217,7 @@ async function reverseTx(tx: Tx, actor: Actor, allocationId: string, reason: str
 }
 
 export async function reverseAllocation(actor: Actor, allocationId: string, reason: string | null | undefined) {
-  requirePermission(actor, "payments.manage");
+  requireSuperAdmin(actor, "reverse a payment allocation");
   if (!reason?.trim()) throw new ValidationError("Give a reason for reversing.", { note: "Reason required." });
   const a = await db.paymentAllocation.findFirst({ where: { id: allocationId, organizationId: actor.organizationId }, include: { payment: { select: { id: true } } } });
   if (!a) throw new NotFoundError("Allocation");
@@ -229,7 +229,7 @@ export async function reverseAllocation(actor: Actor, allocationId: string, reas
 }
 
 export async function cancelPayment(actor: Actor, id: string, version: number, reason: string | null | undefined) {
-  requirePermission(actor, "payments.manage");
+  requireSuperAdmin(actor, "cancel a recorded payment");
   if (!reason?.trim()) throw new ValidationError("Give a reason for cancelling.", { note: "Reason required." });
   const p = await loadScoped(actor, id);
   return db.$transaction(async (tx) => {
@@ -353,9 +353,9 @@ export async function getPayment(actor: Actor, id: string) {
     can: {
       allocate: can(actor, "payments.manage") && p.status === "POSTED" && !p.refundOfId && cmpMoney(unallocated, "0") > 0,
       refund: can(actor, "payments.manage") && can(actor, "invoice.approve") && p.direction === "IN" && p.status === "POSTED" && cmpMoney(unallocated, "0") > 0,
-      reverse: can(actor, "payments.manage") && p.status === "POSTED",
-      cancel: can(actor, "payments.manage") && p.status === "POSTED",
-      requestChange: false,
+      reverse: isSuperAdmin(actor) && p.status === "POSTED",
+      cancel: isSuperAdmin(actor) && p.status === "POSTED",
+      requestChange: !isSuperAdmin(actor) && can(actor, "payments.manage") && p.status === "POSTED",
     },
   };
 }
@@ -373,9 +373,9 @@ export async function outstandingInvoices(actor: Actor, partyId: string, project
   const rows = await db.clientInvoice.findMany({
     where: { AND: [projectRequiredScoped(actor) as Prisma.ClientInvoiceWhereInput, { partyId, status: { in: ["ISSUED", "PARTIALLY_PAID"] } }, projectId ? { projectId } : {}, soId ? { soId } : {}] },
     orderBy: [{ dueDate: { sort: "asc", nulls: "last" } }, { invoiceDate: "asc" }],
-    select: { id: true, number: true, invoiceDate: true, dueDate: true, netReceivable: true, receivedAmount: true, adjustedAmount: true, project: { select: { code: true } } },
+    select: { id: true, number: true, source: true, financialYear: true, invoiceDate: true, dueDate: true, netReceivable: true, receivedAmount: true, adjustedAmount: true, project: { select: { code: true } } },
   });
-  return rows.map((r) => ({ id: r.id, number: r.number, ref: null as string | null, date: r.invoiceDate.toISOString(), dueDate: r.dueDate?.toISOString() ?? null, net: dec2(r.netReceivable), outstanding: outstandingOf(dec2(r.netReceivable), dec2(r.receivedAmount), dec2(r.adjustedAmount)), project: r.project.code })).filter((r) => cmpMoney(r.outstanding, "0") > 0);
+  return rows.map((r) => ({ id: r.id, number: r.number, ref: (r.source === "EXTERNAL" ? `Invoice · FY ${r.financialYear}` : "Legacy WATCON invoice") as string | null, date: r.invoiceDate.toISOString(), dueDate: r.dueDate?.toISOString() ?? null, net: dec2(r.netReceivable), outstanding: outstandingOf(dec2(r.netReceivable), dec2(r.receivedAmount), dec2(r.adjustedAmount)), project: r.project.code })).filter((r) => cmpMoney(r.outstanding, "0") > 0);
 }
 
 /** Party + project of the bill / invoice a payment form was opened from (null when not visible). */

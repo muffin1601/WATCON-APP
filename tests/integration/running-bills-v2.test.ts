@@ -17,7 +17,7 @@ import { commercialFixture, day, errorOf, key, receiveWithProof, type CFx } from
 
 let fx: CFx;
 beforeEach(async () => {
-  fx = await commercialFixture();
+  fx = await commercialFixture({ legacyInvoicing: true });
 });
 
 type M = "salesOrder" | "raBill" | "clientInvoice" | "purchaseOrder" | "grn";
@@ -150,9 +150,10 @@ describe("cumulative running bills on a sales order", () => {
     await raBillAction(fx.roles.pm.actor, b.id, "submit_review", { version: await v("raBill", b.id) });
     const pos = (await soBillingPosition(db, so.id)).lines;
     expect(pos.map((p) => [p.billed, p.billable])).toEqual([["60", "40"], ["1", "0"]]);
-    // A material line can never pass the order quantity even when more is delivered.
+    // Delivery can never pass the order quantity: the purchase of more than the Sales Order still needs is refused.
     await deliverDirect("100");
-    await deliverDirect("150");
+    await deliverDirect("100");
+    expect((await errorOf(deliverDirect("150"))).message).toMatch(/needs to be bought/);
     expect((await soBillingPosition(db, so.id)).lines[0]).toMatchObject({ delivered: "300", billable: "240" });
   });
 

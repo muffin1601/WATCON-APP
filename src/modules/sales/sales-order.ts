@@ -499,7 +499,7 @@ const soInclude = {
   approvedBy: { select: { id: true, fullName: true } },
   lines: { orderBy: { lineNo: "asc" as const }, include: { itemBrand: { select: { id: true, item: { select: { id: true, code: true, name: true, unit: true } }, brand: { select: { name: true } } } }, clientPoLine: { select: { lineNo: true, quantity: true } } } },
   challans: { select: { id: true, number: true, status: true, dispatchDate: true }, orderBy: { createdAt: "desc" as const } },
-  invoices: { select: { id: true, number: true, status: true, total: true, receivedAmount: true, netReceivable: true, invoiceDate: true }, orderBy: { createdAt: "desc" as const } },
+  invoices: { select: { id: true, number: true, source: true, status: true, total: true, receivedAmount: true, netReceivable: true, invoiceDate: true }, orderBy: { createdAt: "desc" as const } },
   amendmentRequests: { orderBy: { requestNo: "desc" as const }, include: { requestedBy: { select: { id: true, fullName: true } }, decidedBy: { select: { fullName: true } } } },
 } satisfies Prisma.SalesOrderInclude;
 

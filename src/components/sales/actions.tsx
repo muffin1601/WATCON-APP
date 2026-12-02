@@ -10,6 +10,7 @@ import { DocActions, type DocActionDef, type MoreLink } from "@/components/comme
 import { requestChangeDef, withRequestChange } from "@/components/commercial/request-change";
 import { Button } from "@/components/ui/button";
 import { callAction } from "@/lib/call-action";
+import { acceptRaBillAction } from "@/modules/sales/invoice-record-actions";
 import { acceptRaBillAndInvoiceAction, prepareRaBillPaymentAction, clientInvoiceActionAction, clientPoActionAction, raBillActionAction, salesOrderActionAction, setMilestoneStatusAction } from "@/modules/sales/actions";
 
 const LinkButton = ({ href, icon: Icon, children }: { href: string; icon?: typeof Pencil; children: React.ReactNode }) => (
@@ -69,7 +70,7 @@ export function SoActions({ id, version, projectId, partyId, can, more = [] }: {
           ...more,
           ...(can.planning ? [{ label: "Material planning", href: `/projects/${projectId}?tab=planning` }] : []),
           ...(can.deliver ? [{ label: "Deliver to client (challan)", href: `/challans/new?type=CLIENT_DELIVERY&soId=${id}&projectId=${projectId}&partyId=${partyId}` }] : []),
-          ...(can.invoice ? [{ label: "Invoice by delivery", href: `/client-invoices/new?soId=${id}` }] : []),
+          ...(can.invoice ? [{ label: "Record invoice", href: `/invoice-records/new?soId=${id}` }] : []),
         ]}
         run={(key, note) => callAction(salesOrderActionAction, id, key as never, { version, note })}
       />
@@ -77,14 +78,16 @@ export function SoActions({ id, version, projectId, partyId, can, more = [] }: {
   );
 }
 
-type RaCan = { edit: boolean; submitReview: boolean; approve: boolean; approveBlockedReason: string | null; returnForCorrection: boolean; dispute: boolean; resubmit: boolean; cancel: boolean; invoice: boolean; requestChange?: boolean; acceptAndInvoice?: boolean };
+type RaCan = { edit: boolean; submitReview: boolean; approve: boolean; approveBlockedReason: string | null; returnForCorrection: boolean; dispute: boolean; resubmit: boolean; cancel: boolean; invoice: boolean; requestChange?: boolean; acceptAndInvoice?: boolean; accept?: boolean; recordInvoice?: boolean };
 
 export function RaActions({ id, version, can }: { id: string; version: number; can: RaCan }) {
   const router = useRouter();
   const defs: DocActionDef[] = [];
   const quick: DocActionDef[] = can.acceptAndInvoice
     ? [{ key: "accept", label: "Client accepted — invoice now", icon: CheckCircle2, variant: "default", confirm: { title: "Client accepted the bill as submitted?", description: "Every line is certified at the claimed quantity, the invoice is created and issued in one step. If the client cut any quantity, use “Record certification” instead.", noteLabel: "Client reference (optional, e.g. email of 12 Nov)", input: true, confirmLabel: "Certify & issue invoice" }, success: "Certified and invoiced." }]
-    : [];
+    : can.accept
+      ? [{ key: "accept", label: "Client accepted", icon: CheckCircle2, variant: "default", confirm: { title: "Client accepted the bill as submitted?", description: "Every line is certified at the claimed quantity. Then make the invoice in your accounting software and use “Record invoice”. If the client cut any quantity, use “Record certification” instead.", noteLabel: "Client reference (optional, e.g. email of 12 Nov)", input: true, confirmLabel: "Certify as claimed" }, success: "Certified as claimed. Make the invoice in your accounting software, then record it." }]
+      : [];
   const submitToClient = { title: "Submit this bill to the client?", description: "Share the PDF with the client, then record their certification (or certify as claimed) to create the invoice." };
   if (can.submitReview) defs.push({ key: "submit_review", label: "Submit to client", icon: Send, variant: "default", confirm: submitToClient, success: "Bill submitted to client." });
   if (can.approve) defs.push({ key: "approve", label: "Submit to client", icon: ThumbsUp, variant: "default", confirm: submitToClient, success: "Bill submitted to client." });
@@ -96,11 +99,12 @@ export function RaActions({ id, version, can }: { id: string; version: number; c
     <>
       {can.edit && <LinkButton href={`/running-bills/${id}/edit`} icon={Pencil}>Edit</LinkButton>}
       {can.invoice && <LinkButton href={`/client-invoices/new?raBillId=${id}`} icon={ReceiptIndianRupee}>Create invoice</LinkButton>}
+      {can.recordInvoice && <LinkButton href={`/invoice-records/new?raBillId=${id}`} icon={ReceiptIndianRupee}>Record invoice</LinkButton>}
       <DocActions
         actions={[...quick, ...defs, ...(can.requestChange ? [requestChangeDef()] : [])]}
-        run={withRequestChange("ra_bill", id, (key, note) => (key === "accept" ? callAction(acceptRaBillAndInvoiceAction, id, { clientCertRef: note, issue: true }) : callAction(raBillActionAction, id, key as never, { version, note })))}
+        run={withRequestChange("ra_bill", id, (key, note) => (key === "accept" ? (can.acceptAndInvoice ? callAction(acceptRaBillAndInvoiceAction, id, { clientCertRef: note, issue: true }) : callAction(acceptRaBillAction, id, { clientCertRef: note })) : callAction(raBillActionAction, id, key as never, { version, note })))}
         onDone={(key, res) => {
-          if (key !== "accept") return;
+          if (key !== "accept" || !can.acceptAndInvoice) return;
           const d = (res as { data?: { invoiceId: string; issueError: string | null } }).data;
           if (d?.issueError) toast.warning(`Invoice created as draft, not issued: ${d.issueError}`);
           if (d?.invoiceId) router.push(`/client-invoices/${d.invoiceId}`);
@@ -175,14 +179,16 @@ export function RaBillPayButton({ id, label = "Record client payment" }: { id: s
           toast.error(r.error);
           return;
         }
-        const d = (r as { data: { invoiceId: string; projectId: string; partyId: string; soId: string | null; paidFromAdvance?: boolean; invoiceNumber?: string } }).data;
+        const d = (r as { data: { invoiceId: string | null; projectId: string; partyId: string; soId: string | null; paidFromAdvance?: boolean; invoiceNumber?: string | null } }).data;
         if (d.paidFromAdvance) {
           setBusy(false);
           toast.success(`Invoice ${d.invoiceNumber ?? ""} is fully paid from the client's advance — nothing more to record.`);
           router.refresh();
           return;
         }
-        const qs = new URLSearchParams({ direction: "IN", projectId: d.projectId, partyId: d.partyId, invoiceId: d.invoiceId });
+        // No open invoice for this bill yet: the money is received against the sales order (an advance).
+        const qs = new URLSearchParams({ direction: "IN", projectId: d.projectId, partyId: d.partyId });
+        if (d.invoiceId) qs.set("invoiceId", d.invoiceId);
         if (d.soId) qs.set("soId", d.soId);
         router.push(`/payments/new?${qs}`);
       }}

@@ -217,7 +217,7 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
                       <div className="min-w-48 flex-1">
                         <div className="font-medium">
                           {d.number}
-                          {d.ref ? <span className="ml-1 text-xs font-normal text-muted-foreground">inv {d.ref}</span> : null}
+                          {d.ref ? <span className="ml-1 text-xs font-normal text-muted-foreground">{out ? `inv ${d.ref}` : d.ref}</span> : null}
                         </div>
                         <div className={cn("text-xs text-muted-foreground", overdue && "text-rose-700")}>
                           {formatDate(d.date)} · due {formatDate(d.dueDate)}

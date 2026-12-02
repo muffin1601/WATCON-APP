@@ -12,7 +12,7 @@ Material Planning → Requisitions → Rate Enquiries → Purchase Orders → Si
 
 ## Sales and billing
 
-Clients → Client POs or Quotations → Sales Orders → Challans → Running Bills → Client Invoices → Payments & Receipts → Project Accounts.
+Clients → Client POs or Quotations → Sales Orders → Challans → Running Bills → (invoice made in your accounting software) → Invoice Records → Payments & Receipts → Project Accounts.
 
 ## Partial work and returns
 
@@ -32,7 +32,7 @@ Receive 6 filters and then 4. After both supplier GRNs are posted, stock rises b
 
 Agree a client order for 10 filters at ₹1,500 each. Taxable value is ₹15,000, GST ₹2,700 and total ₹17,700. Deliver 4 and then 6 through client-delivery challans. Stock falls first to 6, then to zero.
 
-Prepare the eligible running bills and record client certification. Issue matching Client Invoices. Receive ₹7,080 and then ₹10,620 with allocations. Final client due is zero. For this example use no retention, advance recovery, TDS or other deductions.
+Prepare the eligible running bills and record client certification. Make the matching invoices in your accounting software and record them under Invoice Records. Receive ₹7,080 and then ₹10,620 with allocations. Final client due is zero. For this example use no retention, advance recovery, TDS or other deductions.
 
 Expected material margin is ₹5,000 before labour and overheads, excluding GST. Verify project accounts, all tasks and outstanding documents before project closure. This numerical example is a training worksheet; the audit evidence states which workflows were actually executed.
 
@@ -70,10 +70,10 @@ Use an isolated training application. The trainer needs the required permissions
 
 15. Open the Sales Order and click Generate running bill. Dispatched challans fill the quantities automatically; check them and Save. Press Submit to client. A fully billed total of 10 gives ₹17,700 including GST.
 
-16. On the running bill press Record client payment (the invoice is raised automatically). Enter ₹7,080 and save. The ₹10,620 still due is shown as previous outstanding on the next bill; record it later from the same button. Client due becomes zero. Money received before the invoice is kept as an advance; it is set against the invoice automatically when the invoice is issued (oldest advance first).
+16. Make the invoice for ₹17,700 in your accounting software. On the running bill press Record invoice, copy the invoice number, date and amounts and upload the invoice PDF. Then press Record client payment on the bill, enter ₹7,080 and save. The ₹10,620 still due stays outstanding on the invoice and shows as previous outstanding on the next bill; record it later from the same button. Client due becomes zero. Money received before the invoice is recorded is kept as an advance; it is set against the invoice automatically when the invoice is recorded (oldest advance first).
 
 17. Open the supplier bill and use Record payment. Pay and allocate ₹5,000, then ₹6,800. Supplier due becomes zero.
 
-18. Open Project Accounts. Check client invoiced/received ₹17,700, supplier billed/paid ₹11,800, receivable zero and payable zero. The material margin is ₹5,000 before labour and overheads. Compare the underlying records if any number differs.
+18. Open Project Accounts. Check Invoiced / client paid ₹17,700, supplier billed/paid ₹11,800, receivable zero and payable zero. The material margin is ₹5,000 before labour and overheads. Compare the underlying records if any number differs.
 
 19. Complete the assigned tasks. Review open orders, evidence, transit stock and all balances before closing the job. Fully delivered approved Sales Orders can move project status to Completed automatically; that status alone does not prove every bill is paid.

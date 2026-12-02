@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { DocStatusBadge, ToneBadge } from "@/components/commercial/ui";
 import { MultiSelect, SingleSelect } from "@/components/forms/combobox";
 import { Field } from "@/components/forms/field";
+import { StockBreakdownButton } from "@/components/planning/stock-breakdown";
 import { ReserveStockButton, type LocationOpt, type PositionOpt, type ProjectOpt } from "@/components/inventory/location-ui";
 import { FormDialog } from "@/components/shared/dialogs";
 import { EmptyState } from "@/components/shared/states";
@@ -113,7 +114,8 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
               <th className="px-2 py-2 text-right font-medium">{general ? "Requested" : "Required"}</th>
               {!general && <th className="px-2 py-2 text-right font-medium" title="Received at / sent to site, incl. consumed and delivered">Issued</th>}
               <th className="px-2 py-2 text-right font-medium" title="Warehouse stock not reserved for any project">Available</th>
-              <th className="px-2 py-2 text-right font-medium" title={general ? "Warehouse stock reserved for projects" : "Reserved for this project"}>Reserved</th>
+              <th className="px-2 py-2 text-right font-medium" title={general ? "Warehouse stock reserved for projects" : "Reserved for this project / its Sales Orders (tap for the full breakdown)"}>Reserved</th>
+              {!general && <th className="px-2 py-2 text-right font-medium" title="Reserved for OTHER projects: cannot be used here (tap for the breakdown)">Held by others</th>}
               <th className="px-2 py-2 text-right font-medium" title="Approved purchase orders not yet received">Incoming</th>
               <th className="px-2 py-2 text-right font-medium" title="Draft / pending POs, open requisitions and open rate enquiries">On order</th>
               {general && <th className="px-2 py-2 text-right font-medium" title="Reorder suggestion: target − (available + incoming + on order) when at or below the minimum">Suggested</th>}
@@ -170,7 +172,8 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
                 </td>
                 {!general && <td className={num}>{z(r.issuedQty)}</td>}
                 <td className={num}>{z(r.availableStock)}</td>
-                <td className={num}>{z(r.reservedStock)}</td>
+                <td className={num}><StockBreakdownButton itemBrandId={r.itemBrandId} projectId={r.project?.id ?? null} value={z(r.reservedStock)} /></td>
+                {!general && <td className={num}><StockBreakdownButton itemBrandId={r.itemBrandId} projectId={r.project?.id ?? null} value={z(r.reservedForOthers)} /></td>}
                 <td className={num}>
                   {z(r.incoming)}
                   {r.expectedDate && <div className={cn("text-xs", r.status === "DELAYED" ? "text-rose-700" : "text-muted-foreground")}>exp {formatDate(r.expectedDate)}</div>}

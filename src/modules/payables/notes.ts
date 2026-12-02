@@ -7,7 +7,7 @@ import { NotFoundError, ValidationError } from "@/lib/errors";
 import { addMoney, cmpMoney, formatINR, pctOf, subMoney } from "@/lib/money";
 import { can, type Actor, type PermissionKey } from "@/lib/permissions/definitions";
 import { dateString, optionalText, text, toDbDate, uuid } from "@/lib/validations/common";
-import { dec2, parseInput, projectRequiredScoped, projectScoped, requirePermission, transition } from "@/modules/commercial/core";
+import { isSuperAdmin, requireSuperAdmin, dec2, parseInput, projectRequiredScoped, projectScoped, requirePermission, transition } from "@/modules/commercial/core";
 import { gstRateField, moneyField } from "@/modules/commercial/pricing";
 import type { EntityAccess } from "@/modules/documents/access";
 import { applyBillSettlement, applyInvoiceSettlement, lockBill, lockInvoice, outstandingOf } from "./settlement";
@@ -110,7 +110,8 @@ export async function noteAction(actor: Actor, id: string, action: "approve" | "
     });
   }
   if (!opts.note?.trim()) throw new ValidationError("Give a reason for cancelling.", { note: "Reason required." });
-  requirePermission(actor, n.status === "APPROVED" ? p.approve : p.manage);
+  if (n.status === "APPROVED") requireSuperAdmin(actor, "cancel an applied credit / debit note");
+  else requirePermission(actor, p.manage);
   return db.$transaction(async (tx) => {
     await transition(tx.adjustmentNote, w, ["DRAFT", "APPROVED"], { status: "CANCELLED" }, "note");
     if (n.status === "APPROVED") await apply(tx, "-");

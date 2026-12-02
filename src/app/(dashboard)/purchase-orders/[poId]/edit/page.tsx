@@ -34,6 +34,7 @@ export default async function EditPoPage({ params }: PageProps<"/purchase-orders
         defaultTerms={settings.poTerms}
         initial={{
           projectId: po.projectId,
+          purpose: po.purpose === "OFFICE" ? "OFFICE" : "WAREHOUSE",
           partyId: po.partyId,
           deliveryLocationId: po.deliveryLocationId,
           deliveryAddress: po.deliveryAddress ?? "",

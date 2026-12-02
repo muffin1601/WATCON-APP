@@ -118,7 +118,7 @@ export function SoRunningBillForm({ soId, lines, statement, initial, draftNumber
         </label>
         {isFinal && Number(statement.finalShortageCredit ?? 0) > 0 && (
           <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:col-span-2 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-            A GST credit note of about {formatINR(statement.finalShortageCredit!)} will be raised and applied automatically when this final bill is invoiced (material billed earlier that never fully reached the site). {statement.finalShortageNote}
+            Credit note required in your accounting software: about {formatINR(statement.finalShortageCredit!)} for material billed earlier that never fully reached the site. WATCON does not create it — record its number, date, amount and document once it is made. {statement.finalShortageNote}
           </p>
         )}
       </FormSection>

@@ -4,10 +4,10 @@ import { writeAudit } from "@/lib/audit";
 import { db, type Prisma, type Tx } from "@/lib/db";
 import { nextDocNumber } from "@/lib/doc-numbering";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/lib/errors";
-import { addQty, cmpMoney, cmpQty, pctOf, subQty, taxModeFor } from "@/lib/money";
+import { addMoney, addQty, cmpMoney, cmpQty, divRound, fmtMoney, money, pctOf, qtyUnits, subMoney, subQty, taxModeFor } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
 import { dateString, optionalText, toDbDate, uuid } from "@/lib/validations/common";
-import { assertProjectUsable, dec2, dec3, dec4, getCommercialSettings, parseInput, projectScoped, requireAnyPermission, requirePermission, transition } from "@/modules/commercial/core";
+import { isSuperAdmin, requireSuperAdmin, assertProjectUsable, dec2, dec3, dec4, getCommercialSettings, parseInput, projectScoped, requireAnyPermission, requirePermission, transition } from "@/modules/commercial/core";
 import { gstRateField, optMoney, optPct, priceDocument, optionalProjectIdField, qtyField, rateField } from "@/modules/commercial/pricing";
 import type { EntityAccess } from "@/modules/documents/access";
 import { ensureSiteLocation, ensureSystemLocations } from "@/modules/inventory/engine";
@@ -61,6 +61,8 @@ export const poSchema = z.object({
   roundToRupee: z.boolean().default(true),
   rfqId: optId,
   prId: optId,
+  /** Only for a PO without a project: general warehouse stock (default) or an office purchase. Never charged to a project. */
+  purpose: z.union([z.enum(["WAREHOUSE", "OFFICE"]), z.literal(""), z.null()]).optional().transform((v) => (v ? v : null)),
   lines: z.array(poLineSchema).min(1, "Add at least one line.").max(200),
 });
 export type PoInput = z.input<typeof poSchema>;
@@ -113,8 +115,11 @@ async function buildPo(tx: Tx, actor: Actor, data: z.output<typeof poSchema>) {
   } else {
     locationId = data.projectId ? await ensureSiteLocation(tx, actor.organizationId, data.projectId) : (await ensureSystemLocations(tx, actor.organizationId)).WAREHOUSE;
   }
+  if (!data.projectId && data.purpose === "OFFICE" && data.lines.some((l) => l.requirementId)) throw new ValidationError("An office purchase cannot carry project or stock planning lines. Order those on a project or warehouse PO.", { purpose: "Office purchases are separate." });
   const header = {
     projectId: data.projectId,
+    // Who the purchase is for (2026-12-01): only PROJECT purchases reach project accounts.
+    purpose: (data.projectId ? "PROJECT" : (data.purpose ?? "WAREHOUSE")) as "PROJECT" | "WAREHOUSE" | "OFFICE",
     partyId: party.id,
     deliveryLocationId: locationId,
     deliveryAddress: data.deliveryAddress,
@@ -186,7 +191,7 @@ export async function createPo(actor: Actor, input: unknown, existingTx?: Tx) {
   const create = async (tx: Tx) => {
     const { header, lines, party } = await buildPo(tx, actor, data);
     await assertPrLinesUsable(tx, actor, lines);
-    await assertAllocations(tx, actor.organizationId, { projectId: header.projectId, label: "This purchase order" }, lines);
+    await assertAllocations(tx, actor.organizationId, { actor, projectId: header.projectId, label: "This purchase order" }, lines);
     const number = await nextDocNumber(tx, actor.organizationId, "PO", header.orderDate);
     const po = await tx.purchaseOrder.create({ data: { organizationId: actor.organizationId, number, ...header, createdById: actor.id, lines: { create: lines.map(({ id: _id, ...l }) => l) } } });
     await applyPrOrdered(tx, new Map(lines.filter((l) => l.prLineId).map((l) => [l.prLineId!, l.quantity])));
@@ -210,7 +215,7 @@ export async function updatePo(actor: Actor, id: string, version: number, input:
     // Keep a line's planning allocation when the form does not send it back.
     for (const l of lines) if (!l.requirementId && l.id) l.requirementId = existing.get(l.id)?.requirementId ?? null;
     await assertPrLinesUsable(tx, actor, lines);
-    await assertAllocations(tx, actor.organizationId, { projectId: header.projectId, label: "This purchase order" }, lines, { poId: id });
+    await assertAllocations(tx, actor.organizationId, { actor, projectId: header.projectId, label: "This purchase order" }, lines, { poId: id });
     const kept = new Set<string>();
     const prDelta = new Map<string, string>();
     const bump = (k: string | null, d: string) => k && prDelta.set(k, addQty(prDelta.get(k) ?? "0", d));
@@ -300,7 +305,7 @@ export async function poAction(actor: Actor, id: string, action: PoAction, opts:
         await log(tx, "Recorded supplier acknowledgement for");
       });
     case "amend":
-      requirePermission(actor, "po.approve", "You do not have permission to amend a finalized purchase order.");
+      requireSuperAdmin(actor, "amend a finalized purchase order");
       need(opts.note, "Give the reason for the amendment.");
       return db.$transaction(async (tx) => {
         const full = await tx.purchaseOrder.findUniqueOrThrow({ where: { id }, include: { lines: true } });
@@ -310,7 +315,7 @@ export async function poAction(actor: Actor, id: string, action: PoAction, opts:
       });
     case "cancel": {
       if (["DRAFT", "REJECTED", "PENDING_APPROVAL"].includes(po.status)) requireAnyPermission(actor, ["po.create", "po.cancel"]);
-      else requirePermission(actor, "po.cancel", "You do not have permission to cancel a finalized purchase order.");
+      else requireSuperAdmin(actor, "cancel a finalized purchase order");
       need(opts.note, "Give a reason for cancelling.");
       if (po.lines.some((l) => cmpQty(dec3(l.receivedQty), "0") > 0)) throw new ValidationError("Material has already been received against this PO, so it cannot be cancelled. Use Short-close to stop further deliveries.");
       if (po.lines.some((l) => cmpQty(dec3(l.billedQty), "0") > 0)) throw new ValidationError("Supplier bills exist against this PO. Cancel those bills first.");
@@ -323,7 +328,7 @@ export async function poAction(actor: Actor, id: string, action: PoAction, opts:
       });
     }
     case "close": {
-      requirePermission(actor, "po.cancel", "You do not have permission to short-close a purchase order.");
+      requireSuperAdmin(actor, "short-close a purchase order");
       need(opts.note, "Give a reason for closing.");
       return db.$transaction(async (tx) => {
         await transition(tx.purchaseOrder, w, ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED", "FULLY_RECEIVED"], { status: "CLOSED", statusNote: opts.note, closedAt: new Date() }, "purchase order");
@@ -352,6 +357,47 @@ export function isOpenForReceipt(status: string, allowUnapproved: boolean) {
 
 // ─────────────────────────── Queries ───────────────────────────
 
+type FinPo = { status: string; total: Prisma.Decimal; lines: { quantity: Prisma.Decimal; acceptedQty: Prisma.Decimal; total: Prisma.Decimal }[]; bills: { status: string; total: Prisma.Decimal; netPayable: Prisma.Decimal; paidAmount: Prisma.Decimal; adjustedAmount: Prisma.Decimal }[]; payments: { amount: Prisma.Decimal; allocatedAmount: Prisma.Decimal }[] };
+
+/**
+ * Supplier-side position of one purchase order (decimal-safe). The PO is a commitment, not a payable; only
+ * finalized supplier bills are liabilities (bills never add stock). Each rupee once: bill payments + the
+ * unallocated advance paid against the PO. `payments` = POSTED supplier payments made against this PO.
+ */
+export function poFinancial(po: FinPo) {
+  if (po.status === "CANCELLED" || ["DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(po.status)) return null;
+  const max0 = (v: string) => (cmpMoney(v, "0") > 0 ? v : "0.00");
+  // Value of `q` units of a line at its total incl. GST (q capped at the ordered quantity).
+  const share = (l: FinPo["lines"][number], q: string) => {
+    const qty = qtyUnits(dec3(l.quantity));
+    if (qty <= BigInt(0)) return "0.00";
+    let u = qtyUnits(q);
+    if (u > qty) u = qty;
+    if (u < BigInt(0)) u = BigInt(0);
+    return fmtMoney(divRound(money(dec2(l.total)) * u, qty));
+  };
+  const receivedValue = addMoney("0", ...po.lines.map((l) => share(l, dec3(l.acceptedQty))));
+  const pendingValue = addMoney("0", ...po.lines.map((l) => share(l, subQty(dec3(l.quantity), dec3(l.acceptedQty)))));
+  const finalBills = po.bills.filter((b) => ["APPROVED", "PARTIALLY_PAID", "PAID"].includes(b.status));
+  const billed = addMoney("0", ...finalBills.map((b) => dec2(b.total)));
+  const billPaid = addMoney("0", ...finalBills.map((b) => dec2(b.paidAmount)));
+  const billAdjusted = addMoney("0", ...finalBills.map((b) => dec2(b.adjustedAmount)));
+  const outstanding = addMoney("0", ...finalBills.map((b) => max0(subMoney(subMoney(dec2(b.netPayable), dec2(b.paidAmount)), dec2(b.adjustedAmount)))));
+  const advance = addMoney("0", ...po.payments.map((p) => max0(subMoney(dec2(p.amount), dec2(p.allocatedAmount)))));
+  return {
+    poValue: dec2(po.total),
+    receivedValue,
+    pendingValue,
+    billed,
+    paid: addMoney(billPaid, advance),
+    advance,
+    outstanding,
+    unbilledCommitment: max0(subMoney(dec2(po.total), billed)),
+    remainingPayment: max0(subMoney(subMoney(subMoney(dec2(po.total), billPaid), billAdjusted), advance)),
+    heldBills: po.bills.filter((b) => b.status === "PENDING_APPROVAL").length,
+  };
+}
+
 export async function getPo(actor: Actor, id: string) {
   requirePermission(actor, "po.view");
   const po = await db.purchaseOrder.findFirst({ where: { AND: [{ id }, projectScoped(actor) as Prisma.PurchaseOrderWhereInput] }, include: poInclude });
@@ -359,32 +405,7 @@ export async function getPo(actor: Actor, id: string) {
   const settings = await getCommercialSettings(actor.organizationId);
   const anyReceived = po.lines.some((l) => cmpQty(dec3(l.receivedQty), "0") > 0);
   const paid = po.bills.filter((b) => b.status !== "CANCELLED").reduce((a, b) => a + Number(b.paidAmount), 0);
-  // Financial position (workflow: PO drives the supplier side). The PO is a commitment, not a payable;
-  // only finalized supplier bills are liabilities. Each rupee once: bill payments + unallocated PO advance.
-  const r2 = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
-  const lineShare = (l: (typeof po.lines)[number], q: number) => (Number(l.quantity) > 0 ? (Number(l.total) * Math.min(q, Number(l.quantity))) / Number(l.quantity) : 0);
-  const receivedValue = po.lines.reduce((a, l) => a + lineShare(l, Number(l.acceptedQty)), 0);
-  const pendingValue = po.lines.reduce((a, l) => a + lineShare(l, Math.max(0, Number(l.quantity) - Number(l.acceptedQty))), 0);
-  const finalBills = po.bills.filter((b) => ["APPROVED", "PARTIALLY_PAID", "PAID"].includes(b.status));
-  const billed = finalBills.reduce((a, b) => a + Number(b.total), 0);
-  const billPaid = finalBills.reduce((a, b) => a + Number(b.paidAmount), 0);
-  const billAdjusted = finalBills.reduce((a, b) => a + Number(b.adjustedAmount), 0);
-  const outstanding = finalBills.reduce((a, b) => a + Math.max(0, Number(b.netPayable) - Number(b.paidAmount) - Number(b.adjustedAmount)), 0);
-  const advance = po.payments.reduce((a, p) => a + Number(p.amount) - Number(p.allocatedAmount), 0);
-  const financial = po.status === "CANCELLED" || ["DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(po.status)
-    ? null
-    : {
-        poValue: dec2(po.total),
-        receivedValue: r2(receivedValue),
-        pendingValue: r2(pendingValue),
-        billed: r2(billed),
-        paid: r2(billPaid + advance),
-        advance: r2(advance),
-        outstanding: r2(outstanding),
-        unbilledCommitment: r2(Math.max(0, Number(po.total) - billed)),
-        remainingPayment: r2(Math.max(0, Number(po.total) - billPaid - billAdjusted - advance)),
-        heldBills: po.bills.filter((b) => b.status === "PENDING_APPROVAL").length,
-      };
+  const financial = poFinancial(po);
   return {
     financial,
     po: {
@@ -400,7 +421,7 @@ export async function getPo(actor: Actor, id: string) {
       advanceAmount: dec2(po.advanceAmount),
       lines: po.lines.map((l) => ({ ...l, quantity: dec3(l.quantity), rate: dec4(l.rate), discountPct: dec2(l.discountPct), gstRate: dec2(l.gstRate), taxable: dec2(l.taxable), taxAmount: dec2(l.taxAmount), total: dec2(l.total), receivedQty: dec3(l.receivedQty), acceptedQty: dec3(l.acceptedQty), rejectedQty: dec3(l.rejectedQty), returnedQty: dec3(l.returnedQty), billedQty: dec3(l.billedQty), pendingQty: cmpQty(dec3(l.quantity), dec3(l.acceptedQty)) > 0 ? subQty(dec3(l.quantity), dec3(l.acceptedQty)) : "0" })),
       bills: po.bills.map((b) => ({ ...b, total: dec2(b.total), paidAmount: dec2(b.paidAmount) })),
-      payments: po.payments.map((p) => ({ ...p, amount: dec2(p.amount), unallocated: (Number(p.amount) - Number(p.allocatedAmount)).toFixed(2) })),
+      payments: po.payments.map((p) => ({ ...p, amount: dec2(p.amount), unallocated: subMoney(dec2(p.amount), dec2(p.allocatedAmount)) })),
     },
     paidToDate: paid.toFixed(2),
     /** Paid against this PO but not yet set against its bills (supplier advance). */
@@ -415,11 +436,11 @@ export async function getPo(actor: Actor, id: string) {
       approveBlockedReason: null as string | null,
       send: can(actor, "po.create") && po.status === "APPROVED",
       acknowledge: can(actor, "po.create") && ["SENT", "APPROVED"].includes(po.status),
-      amend: can(actor, "po.approve") && (AMENDABLE as readonly string[]).includes(po.status),
-      cancel: !anyReceived && (["DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(po.status) ? can(actor, "po.create") || can(actor, "po.cancel") : can(actor, "po.cancel") && ["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status)),
-      close: can(actor, "po.cancel") && ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED", "FULLY_RECEIVED"].includes(po.status),
+      amend: isSuperAdmin(actor) && (AMENDABLE as readonly string[]).includes(po.status),
+      cancel: !anyReceived && (["DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(po.status) ? can(actor, "po.create") || can(actor, "po.cancel") : isSuperAdmin(actor) && ["APPROVED", "SENT", "ACKNOWLEDGED"].includes(po.status)),
+      close: isSuperAdmin(actor) && ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED", "FULLY_RECEIVED"].includes(po.status),
       /** Finalized: users who cannot amend / cancel it themselves ask the Super Admin. */
-      requestChange: !can(actor, "po.approve") && can(actor, "po.create") && !["DRAFT", "REJECTED", "CANCELLED", "CLOSED"].includes(po.status),
+      requestChange: !isSuperAdmin(actor) && can(actor, "po.create") && !["DRAFT", "REJECTED", "CANCELLED", "CLOSED"].includes(po.status),
       receive: can(actor, "grn.create") && isOpenForReceipt(po.status, settings.allowReceiptOnUnapprovedPo),
       bill: can(actor, "bills.manage") && ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED", "FULLY_RECEIVED", "CLOSED"].includes(po.status),
       pay: can(actor, "payments.manage") && !["DRAFT", "PENDING_APPROVAL", "REJECTED", "CANCELLED"].includes(po.status),

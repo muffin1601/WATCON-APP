@@ -1,4 +1,5 @@
 import "server-only";
+import { assertIssueWithinSalesOrder } from "./so-authority";
 import { z } from "zod";
 import { writeAudit } from "@/lib/audit";
 import { db, type Prisma, type Tx } from "@/lib/db";
@@ -153,6 +154,8 @@ export async function createChallanTx(tx: Tx, actor: Actor, d: z.output<typeof c
   {
     const v = await validate(tx, actor, d);
     if (v.projectId && v.projectId !== d.projectId) await assertProjectUsable(actor, v.projectId, tx);
+    // Project material follows the confirmed Sales Order: only its items, never above its quantities.
+    if (d.type === "ISSUE_TO_SITE" && v.projectId) await assertIssueWithinSalesOrder(tx, actor.organizationId, v.projectId, d.lines.map((l) => ({ itemBrandId: l.itemBrandId, quantity: l.quantity })));
     const number = await nextDocNumber(tx, actor.organizationId, "DC", toDbDate(d.dispatchDate)!);
     const c = await tx.challan.create({
       data: {

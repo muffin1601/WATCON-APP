@@ -65,7 +65,7 @@ export async function projectActionRequired(actor: Actor, projectId: string): Pr
   }
   if (account) {
     const due = cmpMoney(account.outstandingBilled, "0") > 0;
-    cards.push({ key: "client", label: "Client outstanding", count: due ? 1 : 0, amount: account.outstandingBilled, detail: cmpMoney(account.overdue, "0") > 0 ? `₹${account.overdue} overdue` : due ? "Issued invoices not yet paid" : "Nothing outstanding", href: `/client-invoices?projectId=${projectId}&outstanding=1`, tone: cmpMoney(account.overdue, "0") > 0 ? "bad" : due ? "warn" : "done" });
+    cards.push({ key: "client", label: "Client outstanding", count: due ? 1 : 0, amount: account.outstandingBilled, detail: cmpMoney(account.overdue, "0") > 0 ? `₹${account.overdue} overdue` : due ? "Issued invoices not yet paid" : "Nothing outstanding", href: `/invoice-records?projectId=${projectId}&outstanding=1`, tone: cmpMoney(account.overdue, "0") > 0 ? "bad" : due ? "warn" : "done" });
   }
   if (bills) {
     const today = new Date();

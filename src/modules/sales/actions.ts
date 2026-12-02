@@ -6,7 +6,7 @@ import { clientPoAction, createClientPo, setMilestoneStatus, updateClientPo, typ
 import { clientInvoiceAction, createClientInvoice, updateClientInvoice, type InvoiceAction } from "./invoice";
 import { certifyRaBill, createRaBill, raBillAction, updateRaBill, type RaAction } from "./ra-bill";
 import { generateSoRunningBill } from "./so-running-bill";
-import { acceptRaBillAndInvoice, prepareRaBillPayment } from "./quick-bill";
+import { acceptRaBillAndInvoice, prepareRaBillPayment, raBillPaymentTarget } from "./quick-bill";
 import { createSalesOrder, decideSoAmendment, requestSoAmendment, salesOrderAction, updateSalesOrder, withdrawSoAmendment, type SoAction } from "./sales-order";
 
 const P = ["/client-pos", "/sales-orders", "/running-bills", "/client-invoices", "/projects", "/material-planning", "/approvals", "/dashboard"];
@@ -103,7 +103,10 @@ export async function acceptRaBillAndInvoiceAction(id: string, input: unknown) {
 }
 /** "Record client payment" on a running bill: makes sure its invoice exists and is issued, returns where to pay. */
 export async function prepareRaBillPaymentAction(id: string) {
-  return runAction(async (a) => prepareRaBillPayment(a, String(id)), [...P, "/payments", "/accounts"]);
+  return runAction(async (a) => {
+    const internal = (await db.orgSettings.findUnique({ where: { organizationId: a.organizationId }, select: { internalInvoicing: true } }))?.internalInvoicing ?? false;
+    return internal ? prepareRaBillPayment(a, String(id)) : raBillPaymentTarget(a, String(id));
+  }, [...P, "/payments", "/accounts"]);
 }
 
 // Client invoices
