@@ -1,1 +1,1 @@
-[{"origin":["https://watcon-erp-preview.vercel.app","http://localhost:3000"],"method":["PUT","GET","HEAD"],"responseHeader":["Content-Type","x-goog-content-length-range","x-goog-if-generation-match","x-goog-resumable"],"maxAgeSeconds":3600}]
+[{"origin":["https://watcon-erp-preview.vercel.app","https://watcon-app.vercel.app","http://localhost:3000"],"method":["PUT","GET","HEAD"],"responseHeader":["Content-Type","x-goog-content-length-range","x-goog-if-generation-match","x-goog-resumable"],"maxAgeSeconds":3600}]
