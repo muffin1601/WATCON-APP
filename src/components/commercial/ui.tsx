@@ -11,13 +11,13 @@ import { cn } from "@/lib/utils";
 type Tone = "neutral" | "info" | "warn" | "good" | "bad" | "muted" | "violet";
 
 const TONES: Record<Tone, string> = {
-  neutral: "border-slate-200 bg-slate-50 text-slate-700",
-  info: "border-blue-200 bg-blue-50 text-blue-700",
-  warn: "border-amber-200 bg-amber-50 text-amber-800",
-  good: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  bad: "border-rose-200 bg-rose-50 text-rose-700",
-  muted: "border-zinc-200 bg-zinc-100 text-zinc-500",
-  violet: "border-violet-200 bg-violet-50 text-violet-700",
+  neutral: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-500/30 dark:bg-slate-500/10 dark:text-slate-400",
+  info: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300",
+  warn: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
+  good: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300",
+  bad: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300",
+  muted: "border-zinc-200 bg-zinc-100 text-zinc-500 dark:border-zinc-500/30 dark:bg-zinc-500/10 dark:text-zinc-400",
+  violet: "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300",
 };
 
 export const DOC_STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -78,7 +78,7 @@ export const DOC_STATUS: Record<string, { label: string; tone: Tone }> = {
   CONVERTED: { label: "Converted to SO", tone: "good" },
   // Payment milestones
   NOT_DUE: { label: "Not due yet", tone: "muted" },
-  DUE: { label: "Due to invoice", tone: "warn" },
+  DUE: { label: "Due", tone: "warn" },
   PART_INVOICED: { label: "Part invoiced", tone: "info" },
   PART_PAID: { label: "Part paid", tone: "warn" },
   MATCHED: { label: "Matched", tone: "good" },

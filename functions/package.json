@@ -1,0 +1,19 @@
+{
+  "name": "watcon-functions",
+  "private": true,
+  "description": "WATCON Cloud Functions (2nd gen, asia-south1). Not deployed yet.",
+  "main": "lib/index.js",
+  "engines": { "node": "22" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "serve": "npm run build && firebase emulators:start --only functions --project demo-watcon"
+  },
+  "dependencies": {
+    "firebase-admin": "^14.5.1",
+    "firebase-functions": "^7.4.0"
+  },
+  "devDependencies": {
+    "typescript": "^5"
+  }
+}

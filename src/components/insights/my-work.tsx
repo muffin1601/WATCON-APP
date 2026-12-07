@@ -1,19 +1,26 @@
 import { ArrowRight, Inbox, PackageCheck, Truck } from "lucide-react";
 import Link from "next/link";
-import { db } from "@/lib/db";
+import { COL } from "@/lib/firebase/paths";
+import { col } from "@/lib/firebase/store";
 import { can, type Actor } from "@/lib/permissions/definitions";
-import { projectAccessWhere } from "@/lib/permissions/scopes";
+import { scopeFilter } from "@/modules/commercial/core.fs";
 import { listApprovals, listSoAmendmentRequests } from "@/modules/insights/approvals";
 import { startOfToday } from "@/modules/tasks/rules";
+
+/** Open purchase orders past their expected date (project-scoped). */
+async function overdueDeliveries(user: Actor): Promise<number> {
+  const today = startOfToday().toISOString().slice(0, 10);
+  const [snap, visible] = await Promise.all([col(user.organizationId, COL.purchaseOrders).where("status", "in", ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED"]).get(), scopeFilter(user)]);
+  return snap.docs.filter((d) => visible(d.get("projectId") ?? null) && typeof d.get("expectedDate") === "string" && d.get("expectedDate") < today).length;
+}
 
 /** Dashboard card: what is waiting on this user across modules (approvals, receipts, late deliveries). */
 export async function MyWork({ user }: { user: Actor }) {
   const showApprovals = can(user, "approvals.view") || user.role === "SUPER_ADMIN";
-  const projectScope = can(user, "projects.view_all") ? {} : { project: { is: projectAccessWhere(user) } };
   const [approvals, amendments, overdue] = await Promise.all([
     showApprovals ? listApprovals(user) : Promise.resolve([]),
     showApprovals ? listSoAmendmentRequests(user) : Promise.resolve([]),
-    can(user, "po.view") ? db.purchaseOrder.count({ where: { organizationId: user.organizationId, ...projectScope, status: { in: ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED"] }, expectedDate: { lt: startOfToday() } } }) : Promise.resolve(0),
+    !can(user, "po.view") ? Promise.resolve(0) : overdueDeliveries(user),
   ]);
   const toApprove = approvals.filter((a) => a.mine && a.kind !== "grn").length + amendments.filter((a) => a.mine).length;
   const toVerify = approvals.filter((a) => a.mine && a.kind === "grn").length;

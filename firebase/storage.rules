@@ -1,0 +1,15 @@
+rules_version = '2';
+
+// WATCON — Cloud Storage security rules (deny by default; the bucket is private).
+//
+// Attachments (receipt photos, supplier challans / invoices, POD, signed challans) are
+// uploaded and read only by the server with the Admin SDK, after the app's permission and
+// project checks. Browsers get the bytes streamed by the server or via a short-lived signed
+// URL — never through a public URL or a client SDK read.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

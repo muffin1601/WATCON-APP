@@ -30,7 +30,7 @@ export default async function PaymentsPage({ searchParams }: PageProps<"/payment
     <>
       <PageHeader
         title="Payments & receipts"
-        description="Money paid to suppliers and received from clients. Anything not yet set against a bill or invoice is shown as an advance."
+        description="Money paid to suppliers and received from clients. Client receipts settle running bills automatically; anything not yet needed (or not set against a supplier bill) is shown as an advance."
         breadcrumbs={payablesCrumbs(project, out ? "payments" : "receipts")}
         actions={
           can(user, "payments.manage") && (

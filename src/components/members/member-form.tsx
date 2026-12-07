@@ -25,7 +25,7 @@ const ROLE_HELP: Record<string, string> = {
   SITE_ENGINEER: "Site receipts, consumption, requisitions and measurements for their projects.",
   PURCHASE: "Suppliers, rate enquiries, quotations and purchase orders.",
   STOREKEEPER: "Stock, reservations, transfers, challans and GRN posting.",
-  ACCOUNTS: "Supplier bills, payments, client invoices and receipts.",
+  ACCOUNTS: "Supplier bills, payments and client receipts.",
   VIEWER: "Read-only view of all projects, commercial records and reports.",
 };
 

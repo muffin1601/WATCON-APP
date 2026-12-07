@@ -7,7 +7,6 @@ import type { Actor } from "@/lib/permissions/definitions";
 import { docState, isZero, loadPdfOrg, partyPanel, pct, projectLabel, qty, rate, rs, signDate, taxByRate, termsSection } from "@/modules/documents/pdf-kit";
 import { loadParty } from "@/modules/documents/pdf-models";
 import { getClientPo } from "./client-po";
-import { getClientInvoice } from "./invoice";
 import { getRaBill } from "./ra-bill";
 import { getSalesOrder } from "./sales-order";
 
@@ -100,7 +99,7 @@ export async function salesOrderPdf(actor: Actor, id: string): Promise<PdfDoc> {
 
 // ───────────── Running account bill ─────────────
 export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
-  const { bill, advance } = await getRaBill(actor, id);
+  const { bill, payments } = await getRaBill(actor, id);
   const [org, party] = await Promise.all([loadPdfOrg(actor.organizationId), loadParty(actor.organizationId, bill.partyId)]);
   const so = bill.basis === "SO";
   const st = bill.statement;
@@ -143,13 +142,7 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
           { label: "Previously billed", value: rs(st.previousBilled) },
           { label: "Received to date", value: rs(st.receivedToDate) },
           { label: "Previous outstanding", value: rs(st.previousOutstanding) },
-          ...(advance && (!isZero(advance.advanceReceived) || !isZero(advance.advanceAdjusted))
-            ? [
-                { label: "Client advance received", value: rs(advance.advanceReceived) },
-                { label: "Advance already adjusted", value: rs(advance.advanceAdjusted) },
-                { label: "Remaining unapplied advance", value: rs(advance.remainingAdvance), strong: true },
-              ]
-            : []),
+          ...(payments && !isZero(payments.advanceHeld) ? [{ label: "Client advance held", value: rs(payments.advanceHeld), strong: true }] : []),
         ]
       : undefined,
     tableTitle: so ? "Material, services & installation (previous / this bill / cumulative)" : "Measurement & billing (quantities)",
@@ -195,7 +188,7 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
     amountInWords: amountInWords(so ? st.totalPayable : bill.netPayable),
     sections: sections(
       so && bill.previousBills.length > 0
-        ? { title: "Previous running bills (status today)", items: bill.previousBills.map((p) => `RA-${p.raNumber} ${p.number} (${formatDate(p.billDate)}): billed ${rs(p.netPayable)}${p.invoice ? `, invoice ${p.invoice}` : ", not yet invoiced"}, received ${rs(p.received)}, outstanding ${rs(p.outstanding)}`) }
+        ? { title: "Previous running bills (status today)", items: bill.previousBills.map((p) => `RA-${p.raNumber} ${p.number} (${formatDate(p.billDate)}): billed ${rs(p.netPayable)}, received ${rs(p.received)}, outstanding ${rs(p.outstanding)}`) }
         : null,
       so ? { title: "How this bill is calculated", body: "Material dispatched to site on delivery challans (and delivered directly to site), plus services, not billed before, at sales-order rates. Shortages or damage recorded later are deducted on the next bill. Previous outstanding is shown for information only and is not billed again; payments received settle it." } : null,
       bill.deductionNotes ? { title: "Deductions", body: bill.deductionNotes } : null,
@@ -205,64 +198,6 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
       { label: "Prepared by", name: bill.createdBy.fullName, date: signDate(bill.createdAt) },
       { label: "Reviewed", name: bill.engineerCertifiedBy?.fullName ?? null, date: signDate(bill.engineerCertifiedAt), company: true },
       { label: "Client certification", name: bill.certifiedBy?.fullName ?? null, date: signDate(bill.clientCertDate), note: bill.clientCertRef ? `Certificate ${bill.clientCertRef}` : "Name, sign & stamp" },
-    ],
-  };
-}
-
-// ───────────── Tax invoice ─────────────
-export async function clientInvoicePdf(actor: Actor, id: string): Promise<PdfDoc> {
-  const { invoice: inv } = await getClientInvoice(actor, id);
-  const [org, party] = await Promise.all([loadPdfOrg(actor.organizationId), loadParty(actor.organizationId, inv.partyId)]);
-  const intra = inv.taxMode === "INTRA";
-  const deductions = [
-    { label: "Less retention", v: inv.retentionAmount },
-    { label: "Less advance recovery", v: inv.advanceRecovery },
-    { label: "Less other deductions", v: inv.otherDeductions },
-  ].filter((d) => !isZero(d.v));
-  return {
-    docType: inv.kind === "PROFORMA" ? "PI" : "INV",
-    title: inv.kind === "PROFORMA" ? "Proforma Invoice" : "Tax Invoice",
-    number: inv.number,
-    date: formatDate(inv.invoiceDate),
-    dateLabel: "Invoice date",
-    ...docState(inv.status, { label: inv.kind === "PROFORMA" ? "Advance request – not a tax invoice" : inv.status === "DRAFT" ? "Draft – not a valid tax invoice" : undefined }),
-    org,
-    showBank: inv.status !== "DRAFT" && inv.status !== "CANCELLED",
-    panels: [
-      partyPanel("Bill to", party ?? inv.party),
-      {
-        title: "Supply details",
-        heading: projectLabel(inv.project),
-        fields: [
-          { label: "Place of supply", value: inv.placeOfSupply ? `${stateName(inv.placeOfSupply)} (${inv.placeOfSupply})` : null, strong: true },
-          { label: "Client PO", value: inv.clientPo ? `${inv.clientPo.clientPoNumber} dt ${formatDate(inv.clientPo.poDate)}` : null },
-          { label: "Running bill", value: inv.raBill ? `RA-${inv.raBill.raNumber} (${formatDate(inv.raBill.periodFrom)} – ${formatDate(inv.raBill.periodTo)})${inv.raBill.clientCertRef ? `, cert ${inv.raBill.clientCertRef}` : ""}` : null },
-          { label: "Sales order", value: inv.so?.number },
-        ],
-      },
-    ],
-    facts: [
-      { label: "Due date", value: formatDate(inv.dueDate), strong: true },
-      { label: "Tax type", value: intra ? "CGST + SGST" : "IGST" },
-      { label: deductions.length ? "Net receivable" : "Invoice total", value: rs(deductions.length ? inv.netReceivable : inv.total), strong: true },
-    ],
-    tableTitle: "Particulars",
-    columns: priced,
-    rows: inv.lines.map((l) => ({ n: String(l.lineNo), item: l.description, hsn: l.hsnSac ?? "", qty: qty(l.quantity), unit: l.unit ?? "", rate: rate(l.rate), gst: pct(l.gstRate), amt: rate(l.taxable) })),
-    totals: [
-      { label: "Taxable value", value: rs(inv.taxable) },
-      ...(intra ? [{ label: "CGST", value: rs(inv.cgst) }, { label: "SGST", value: rs(inv.sgst) }] : [{ label: "IGST", value: rs(inv.igst) }]),
-      ...(isZero(inv.roundOff) ? [] : [{ label: "Round off", value: rs(inv.roundOff) }]),
-      { label: "Invoice total", value: rs(inv.total), kind: "grand" as const },
-      ...deductions.map((d) => ({ label: d.label, value: `- ${rs(d.v)}`, kind: "deduction" as const })),
-      ...(deductions.length ? [{ label: "Net receivable", value: rs(inv.netReceivable), kind: "net" as const }] : []),
-    ],
-    amountInWords: amountInWords(inv.total),
-    taxSummary: taxByRate(inv.lines),
-    sections: sections(termsSection("Notes", inv.notes)),
-    signatures: [
-      { label: "Prepared by", name: inv.createdBy.fullName, date: signDate(inv.createdAt) },
-      { label: "Authorised signatory", name: inv.issuedBy?.fullName ?? null, date: signDate(inv.issuedAt), company: true },
     ],
   };
 }

@@ -1,0 +1,22 @@
+# Upload only what the web app build needs (Vercel uses this file instead of .gitignore).
+node_modules
+.next
+.git
+.vercel
+.env
+.env.*
+.audit-tools
+.test-data
+/FirebaseSecrets
+/functions
+/firebase
+/tests
+/test-results
+/playwright-report*
+/coverage
+*.log
+*.tsbuildinfo
+.tools
+.claude
+.playwright-mcp
+/*.png

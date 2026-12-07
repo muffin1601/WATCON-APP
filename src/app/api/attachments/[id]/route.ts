@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionUser } from "@/lib/auth/session";
 import { AppError } from "@/lib/errors";
-import { readAttachment } from "@/modules/documents/attachments";
+import { downloadPlan, readAttachment } from "@/modules/documents/attachments";
 
 const INLINE_TYPES = new Set(["application/pdf", "image/jpeg", "image/png", "image/webp"]);
 
@@ -16,6 +16,9 @@ export async function GET(request: NextRequest, ctx: RouteContext<"/api/attachme
   const { id } = await ctx.params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Not found" }, { status: 404 });
   try {
+    // Files too big for a serverless response are served by a 60-second signed URL (issued after the access check).
+    const plan = await downloadPlan(user, id, request.nextUrl.searchParams.get("inline") === "1");
+    if (plan.kind === "redirect") return NextResponse.redirect(plan.url, { status: 307, headers: { "Cache-Control": "private, no-store" } });
     const file = await readAttachment(user, id);
     const inline = request.nextUrl.searchParams.get("inline") === "1" && INLINE_TYPES.has(file.mimeType);
     const name = file.fileName.replace(/["\\\r\n]/g, "_");

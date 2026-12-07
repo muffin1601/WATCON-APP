@@ -6,7 +6,6 @@ import { z } from "zod";
  */
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   APP_URL: z.string().url().default("http://localhost:3000"),
   SESSION_IDLE_HOURS: z.coerce.number().int().min(1).max(24 * 30).default(12),
   SESSION_MAX_DAYS: z.coerce.number().int().min(1).max(90).default(7),

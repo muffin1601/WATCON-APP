@@ -41,8 +41,6 @@ yarn-error.log*
 next-env.d.ts
 
 !.env.example
-/.pgdata
-/.audit-pgdata
 /.audit-tools
 /src/generated
 /test-results
@@ -52,3 +50,30 @@ next-env.d.ts
 
 # local browser-test artifacts
 /.playwright-mcp
+
+
+# Firebase private credentials
+/FirebaseSecrets/
+*firebase-adminsdk*.json
+*service-account*.json
+watcon-admin.json
+.env.local
+# Firebase (local tooling / emulators / functions build)
+/functions/node_modules
+/functions/lib
+/.firebase
+firebase-debug*.log
+firestore-debug.log
+storage-debug.log
+ui-debug.log
+database-debug.log
+pubsub-debug.log
+/.emulator-data
+/.tools
+
+.vercel
+.env*
+
+# temporary test-data baseline (pre-production cleanup)
+/.test-data/
+/playwright-report-cloud/

@@ -16,9 +16,7 @@ import { BASIS_LABELS, listInvoiceRecords, type InvoiceBasis } from "@/modules/s
 export const metadata: Metadata = { title: "Invoice records" };
 
 const STATUS = [
-  ["ISSUED", "Unpaid"],
-  ["PARTIALLY_PAID", "Part paid"],
-  ["PAID", "Paid"],
+  ["ISSUED", "Recorded"],
   ["CANCELLED", "Cancelled"],
 ] as const;
 
@@ -31,8 +29,8 @@ export default async function InvoiceRecordsPage({ searchParams }: PageProps<"/i
   return (
     <>
       <PageHeader
-        title="Invoice records"
-        description="External invoice register. Official invoices are made in your accounting software; WATCON records them, links them to sales orders and running bills, and tracks payments."
+        title="Tally invoice records"
+        description="Tally invoice register. Official invoices are made in Tally; WATCON records them as references and links them to sales orders and running bills. Money received is recorded as client payments."
         breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Invoice records" }]}
         actions={
           <>
@@ -43,27 +41,15 @@ export default async function InvoiceRecordsPage({ searchParams }: PageProps<"/i
       />
       <SummaryCards
         items={[
-          { label: "Invoiced", value: formatINRCompact(s.invoiced), hint: `${s.count} live record${s.count === 1 ? "" : "s"}` },
-          { label: "Received", value: formatINRCompact(s.received), tone: "good" },
-          { label: "Outstanding", value: formatINRCompact(s.outstanding), tone: cmpMoney(s.outstanding, "0") > 0 ? "warn" : "default", href: `/invoice-records?outstanding=1${projectId ? `&projectId=${projectId}` : ""}` },
-          { label: "Overdue", value: formatINRCompact(s.overdue), tone: cmpMoney(s.overdue, "0") > 0 ? "bad" : "default" },
-          { label: "With differences", value: "View", href: "/invoice-records?discrepancy=1", hint: "reconciliation notes" },
+          { label: "Tally invoice value", value: formatINRCompact(s.invoiced), hint: `${s.count} live record${s.count === 1 ? "" : "s"}` },
+          { label: "Advance invoiced, payment not received", value: formatINRCompact(s.advanceNotReceived), tone: cmpMoney(s.advanceNotReceived, "0") > 0 ? "warn" : "default", hint: "not counted as money received" },
+          { label: "With differences", value: String(s.withDifferences), href: "/invoice-records?discrepancy=1", hint: "reconciliation notes" },
         ]}
       />
-      {s.legacyUnverified > 0 && (
-        <p className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
-          {s.legacyUnverified} legacy invoice{s.legacyUnverified === 1 ? "" : "s"} generated earlier in WATCON {s.legacyUnverified === 1 ? "has" : "have"} no verified invoice reference.{" "}
-          <Link className="font-medium text-primary hover:underline" href={`/client-invoices${projectId ? `?projectId=${projectId}` : ""}`}>
-            Open legacy invoices
-          </Link>{" "}
-          and use “Link invoice” after checking each one. They are kept as they are.
-        </p>
-      )}
-      <FilterBar params={["projectId", "q", "status", "fy", "outstanding", "discrepancy"]}>
+      <FilterBar params={["projectId", "q", "status", "fy", "discrepancy"]}>
         <FilterSelect param="projectId" label="Project" allLabel="All my projects" options={projects.map((p) => ({ value: p.id, label: `${p.code} – ${p.name}` }))} />
         <SearchInput placeholder="Search invoice number, client or order…" />
         <FilterSelect param="status" label="Status" options={STATUS.map(([value, label]) => ({ value, label }))} />
-        <FilterSelect param="outstanding" label="Payment" allLabel="All" options={[{ value: "1", label: "Outstanding" }]} />
       </FilterBar>
       <div className="overflow-x-auto rounded-xl border bg-card">
         <table className="w-full min-w-[960px] text-sm">
@@ -74,16 +60,14 @@ export default async function InvoiceRecordsPage({ searchParams }: PageProps<"/i
               <th className="px-3 py-2 text-left font-medium">Client · project</th>
               <th className="px-3 py-2 text-left font-medium">Sales order · for</th>
               <th className="px-3 py-2 text-right font-medium">Total</th>
-              <th className="px-3 py-2 text-right font-medium">Received</th>
-              <th className="px-3 py-2 text-right font-medium">Outstanding</th>
               <th className="px-3 py-2 text-left font-medium">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {r.rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-3 py-10 text-center text-muted-foreground">
-                  No invoice records recorded yet. Make the invoice in your accounting software, then use “Record invoice”.
+                <td colSpan={6} className="px-3 py-10 text-center text-muted-foreground">
+                  No invoice records recorded yet. Make the invoice in Tally, then use “Record invoice”.
                 </td>
               </tr>
             )}
@@ -104,15 +88,13 @@ export default async function InvoiceRecordsPage({ searchParams }: PageProps<"/i
                 <td className="px-3 py-2">
                   {x.so ? <Link className="hover:underline" href={`/sales-orders/${x.so.id}`}>{x.so.number}</Link> : "—"}
                   <div className="text-xs text-muted-foreground">
-                    {x.runningBills.length ? x.runningBills.map((b, i) => (<span key={b.id}>{i ? ", " : ""}<Link className="hover:underline" href={`/running-bills/${b.id}`}>RA-{b.raNumber}</Link></span>)) : x.basis ? BASIS_LABELS[x.basis as InvoiceBasis] : ""}
+                    {x.runningBills.length ? `${x.runningBills.length} running bill${x.runningBills.length === 1 ? "" : "s"}` : x.basis ? BASIS_LABELS[x.basis as InvoiceBasis] : ""}
                   </div>
                 </td>
                 <td className="px-3 py-2 text-right tabular-nums">{formatINR(x.total)}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{formatINR(x.received)}</td>
-                <td className="px-3 py-2 text-right font-medium tabular-nums">{formatINR(x.outstanding)}</td>
                 <td className="space-x-1 px-3 py-2">
                   <DocStatusBadge status={x.status} />
-                  {x.overdue && <ToneBadge tone="bad">Overdue</ToneBadge>}
+                  {x.advanceNote && <ToneBadge tone="warn">{x.advanceNote}</ToneBadge>}
                   {cmpMoney(x.discrepancy, "0") !== 0 && x.status !== "CANCELLED" && <ToneBadge tone="warn">Difference</ToneBadge>}
                 </td>
               </tr>

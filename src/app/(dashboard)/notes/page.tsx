@@ -18,7 +18,7 @@ export const metadata: Metadata = { title: "Credit & debit notes" };
 
 export default async function NotesPage({ searchParams }: PageProps<"/notes">) {
   const user = await requireUser();
-  if (!can(user, "bills.view") && !can(user, "invoice.view")) redirect("/dashboard?denied=1");
+  if (!can(user, "bills.view")) redirect("/dashboard?denied=1");
   const sp = await searchParams;
   const [r, projects] = await Promise.all([listNotes(user, sp), listProjectOptions(user)]);
   const project = projects.find((p) => p.id === r.query.projectId) ?? null;
@@ -26,10 +26,10 @@ export default async function NotesPage({ searchParams }: PageProps<"/notes">) {
     <>
       <PageHeader
         title="Credit & debit notes"
-        description="Adjustments that reduce what is owed on a supplier bill or a client invoice."
+        description="Supplier credit / debit notes: adjustments that reduce what is owed on a supplier bill."
         breadcrumbs={payablesCrumbs(project, "notes")}
         actions={
-          (can(user, "bills.manage") || can(user, "invoice.manage")) && (
+          can(user, "bills.manage") && (
             <Button asChild size="sm">
               <Link href={`/notes/new${r.query.projectId ? `?projectId=${r.query.projectId}` : ""}`}>
                 <Plus /> New note
@@ -41,7 +41,6 @@ export default async function NotesPage({ searchParams }: PageProps<"/notes">) {
       <SummaryCards items={[{ label: "Drafts to apply", value: r.drafts, tone: r.drafts ? "warn" : "default", href: "/notes?status=DRAFT" }]} />
       <FilterBar params={project ? ["q", "partyRole", "status"] : ["q", "partyRole", "status", "projectId"]}>
         <SearchInput placeholder="Search number, party or reason…" />
-        <FilterSelect param="partyRole" label="Side" options={[{ value: "SUPPLIER", label: "Supplier" }, { value: "CLIENT", label: "Client" }]} />
         <FilterSelect param="status" label="Status" options={[{ value: "DRAFT", label: "draft" }, { value: "APPROVED", label: "approved" }, { value: "CANCELLED", label: "cancelled" }]} />
         {!project && <FilterSelect param="projectId" label="Project" options={projects.map((p) => ({ value: p.id, label: `${p.code} – ${p.name}` }))} />}
       </FilterBar>

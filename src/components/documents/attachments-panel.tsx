@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { callAction } from "@/lib/call-action";
+import { checkFileLocally, uploadAttachmentFile } from "@/lib/upload-client";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { deleteAttachmentAction, verifyAttachmentAction } from "@/modules/documents/actions";
@@ -54,15 +55,20 @@ function UploadForm({ entityType, entityId, defaultCategory, categories, replace
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<Record<string, number>>({});
+  const [failed, setFailed] = useState<Record<string, string>>({});
   const fileRef = useRef<HTMLInputElement>(null);
   const camRef = useRef<HTMLInputElement>(null);
+  const fileKey = (f: File) => `${f.name}:${f.size}:${f.lastModified}`;
 
   function pick(list: FileList | null) {
     if (!list?.length) return;
     const chosen = replaces ? [list[0]!] : Array.from(list);
-    const tooBig = chosen.find((f) => f.size > maxUploadMb * 1048576);
-    setError(tooBig ? `${tooBig.name} is larger than ${maxUploadMb} MB.` : null);
-    setFiles(chosen.filter((f) => f.size <= maxUploadMb * 1048576));
+    const problem = chosen.map((f) => checkFileLocally(f, maxUploadMb * 1048576)).find(Boolean);
+    setError(problem ?? null);
+    setFailed({});
+    setProgress({});
+    setFiles(chosen.filter((f) => !checkFileLocally(f, maxUploadMb * 1048576)));
   }
 
   async function submit() {
@@ -74,35 +80,31 @@ function UploadForm({ entityType, entityId, defaultCategory, categories, replace
     const pos = withLocation ? await getPosition() : null;
     if (withLocation && !pos) toast.warning("Location unavailable — uploading without it.");
     let ok = 0;
+    const stillFailed: File[] = [];
+    const errors: Record<string, string> = {};
     for (const f of files) {
-      const fd = new FormData();
-      fd.set("file", f);
-      fd.set("entityType", entityType);
-      fd.set("entityId", entityId);
-      fd.set("category", category);
-      if (description) fd.set("description", description);
-      if (replaces) fd.set("replacesId", replaces.id);
-      if (pos) {
-        fd.set("latitude", String(pos.coords.latitude));
-        fd.set("longitude", String(pos.coords.longitude));
-        fd.set("accuracyM", String(Math.round(pos.coords.accuracy)));
-      }
-      fd.set("capturedAt", new Date(f.lastModified || Date.now()).toISOString());
-      try {
-        const res = await fetch("/api/attachments", { method: "POST", body: fd });
-        const json = (await res.json().catch(() => ({ ok: false, error: "Upload failed." }))) as { ok: boolean; error?: string };
-        if (!json.ok) toast.error(`${f.name}: ${json.error ?? "Upload failed."}`);
-        else ok++;
-      } catch {
-        toast.error(`${f.name}: network error — check your connection and retry. The record itself is saved.`);
+      const key = fileKey(f);
+      const res = await uploadAttachmentFile(
+        f,
+        { entityType, entityId, category, description: description || null, replacesId: replaces?.id ?? null, latitude: pos?.coords.latitude ?? null, longitude: pos?.coords.longitude ?? null, accuracyM: pos ? Math.round(pos.coords.accuracy) : null, capturedAt: new Date(f.lastModified || Date.now()).toISOString() },
+        { onProgress: (p) => setProgress((s) => ({ ...s, [key]: p })) },
+      );
+      if (res.ok) ok++;
+      else {
+        stillFailed.push(f);
+        errors[key] = res.error;
+        toast.error(`${f.name}: ${res.error}`);
       }
     }
     setBusy(false);
     if (ok) {
       toast.success(`${ok} file${ok > 1 ? "s" : ""} uploaded.`);
       router.refresh();
-      onDone();
     }
+    // Keep only the files that failed, so "Upload" retries exactly those.
+    setFailed(errors);
+    setFiles(stillFailed);
+    if (!stillFailed.length) onDone();
   }
 
   return (
@@ -137,10 +139,18 @@ function UploadForm({ entityType, entityId, defaultCategory, categories, replace
       {files.length > 0 && (
         <ul className="space-y-1 text-sm">
           {files.map((f) => (
-            <li key={f.name + f.size} className="flex items-center gap-2">
-              {f.type.startsWith("image/") ? <ImageIcon className="size-4 text-muted-foreground" /> : <FileText className="size-4 text-muted-foreground" />}
-              <span className="truncate">{f.name}</span>
-              <span className="ml-auto text-xs text-muted-foreground">{sizeLabel(f.size)}</span>
+            <li key={fileKey(f)} className="space-y-1">
+              <div className="flex items-center gap-2">
+                {f.type.startsWith("image/") ? <ImageIcon className="size-4 text-muted-foreground" /> : <FileText className="size-4 text-muted-foreground" />}
+                <span className="truncate">{f.name}</span>
+                <span className="ml-auto text-xs text-muted-foreground">{progress[fileKey(f)] !== undefined && busy ? `${progress[fileKey(f)]}%` : sizeLabel(f.size)}</span>
+              </div>
+              {busy && progress[fileKey(f)] !== undefined && (
+                <div className="h-1.5 overflow-hidden rounded bg-muted" role="progressbar" aria-valuenow={progress[fileKey(f)]} aria-valuemin={0} aria-valuemax={100} aria-label={`Uploading ${f.name}`}>
+                  <div className="h-full bg-primary transition-[width]" style={{ width: `${progress[fileKey(f)]}%` }} />
+                </div>
+              )}
+              {failed[fileKey(f)] && <p role="alert" className="text-xs text-destructive">{failed[fileKey(f)]}</p>}
             </li>
           ))}
         </ul>
@@ -316,7 +326,7 @@ export function AttachmentsPanel({ entityType, entityId, data, currentUserId, ti
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   {isImage ? (
                     // eslint-disable-next-line @next/next/no-img-element -- private, authorised file URL (not optimisable)
-                    <img src={`/api/attachments/${a.id}?inline=1`} alt="" className="size-10 shrink-0 rounded-md border object-cover" loading="lazy" />
+                    <img src={`/api/attachments/${a.id}/thumb`} alt="" className="size-10 shrink-0 rounded-md border object-cover" loading="lazy" decoding="async" />
                   ) : (
                     <span className="flex size-10 shrink-0 items-center justify-center rounded-md border bg-muted/50">
                       <FileText className="size-4 text-muted-foreground" />

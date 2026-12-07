@@ -2,7 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { NextResponse, type NextRequest } from "next/server";
 import { createElement } from "react";
 import { CommercialPdf } from "@/components/documents/commercial-pdf";
-import { db } from "@/lib/db";
+import { quotationByToken } from "@/modules/sales/quotation";
 import { pdfFileName } from "@/modules/documents/pdf-kit";
 import { quotationPdf } from "@/modules/sales/pdf";
 
@@ -14,7 +14,7 @@ import { quotationPdf } from "@/modules/sales/pdf";
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
   if (!/^[a-f0-9]{64}$/.test(token)) return NextResponse.json({ error: "Not found" }, { status: 404 });
-  const q = await db.clientQuotation.findUnique({ where: { accessToken: token }, select: { id: true, organizationId: true, status: true, createdById: true } });
+  const q = await quotationByToken(token);
   if (!q || ["DRAFT", "PENDING_APPROVAL", "CANCELLED"].includes(q.status)) return NextResponse.json({ error: "Not found" }, { status: 404 });
   // Read-only actor limited to viewing sales documents of this organisation, used only to build this one PDF.
   const viewer = { id: q.createdById, organizationId: q.organizationId, role: "VIEWER" as const, permissions: ["so.view", "projects.view_all"] };

@@ -77,11 +77,12 @@ export async function supplierBillPdf(actor: Actor, id: string): Promise<PdfDoc>
 
 // ───────────── Payment / receipt voucher ─────────────
 export async function paymentPdf(actor: Actor, id: string): Promise<PdfDoc> {
-  const { payment: p, unallocated } = await getPayment(actor, id);
+  const { payment: p, unallocated, raApplications } = await getPayment(actor, id);
   const [org, party] = await Promise.all([loadPdfOrg(actor.organizationId), loadParty(actor.organizationId, p.partyId)]);
   const out = p.direction === "OUT";
   const refund = !!p.refundOf;
-  const active = p.allocations.filter((a) => !a.reversedAt);
+  // Supplier payments: bill allocations. Client receipts: the running bills they pay (calculated, oldest first).
+  const active = out ? p.allocations.filter((a) => !a.reversedAt && a.supplierBill).map((a) => ({ doc: { text: a.supplierBill!.number, sub: `Supplier invoice ${a.supplierBill!.supplierInvoiceNo}` } as { text: string; sub?: string } | string, amount: a.amount })) : raApplications.map((a) => ({ doc: a.number as { text: string; sub?: string } | string, amount: a.amount }));
   // Client receipts carry the client's account position for the project (after this receipt).
   const acct = !out && p.status === "POSTED" && p.projectId ? await clientAccount(actor, { projectId: p.projectId }).catch(() => null) : null;
   return {
@@ -109,21 +110,21 @@ export async function paymentPdf(actor: Actor, id: string): Promise<PdfDoc> {
     facts: acct
       ? [
           { label: "Contract value", value: rs(acct.contractValue) },
-          { label: "Total invoiced", value: rs(acct.invoiced) },
+          { label: "Running bills", value: rs(acct.runningBillTotal) },
           { label: "Received to date", value: rs(acct.paymentReceived) },
           { label: "Outstanding billed", value: rs(acct.outstandingBilled), strong: true },
           { label: "Client advances", value: rs(acct.clientAdvances) },
           { label: "Remaining contract payment", value: rs(acct.remainingContract) },
         ]
       : undefined,
-    tableTitle: out ? "Allocated against supplier bills" : "Allocated against invoices",
+    tableTitle: out ? "Allocated against supplier bills" : "Running bills paid",
     emptyText: refund ? "Refund of an unallocated client advance." : "Not yet allocated — held as an advance.",
     columns: [
       { key: "n", label: "S.No", width: 6, align: "center" },
-      { key: "doc", label: out ? "Bill" : "Invoice", width: 64 },
+      { key: "doc", label: out ? "Bill" : "Running bill", width: 64 },
       { key: "amt", label: "Amount (₹)", width: 30, align: "right" },
     ],
-    rows: active.map((a, i) => ({ n: String(i + 1), doc: a.supplierBill ? { text: a.supplierBill.number, sub: `Supplier invoice ${a.supplierBill.supplierInvoiceNo}` } : (a.clientInvoice?.number ?? ""), amt: rate(a.amount) })),
+    rows: active.map((a, i) => ({ n: String(i + 1), doc: a.doc, amt: rate(a.amount) })),
     totals: [
       { label: out ? "Amount paid" : "Amount received", value: rs(p.amount) },
       ...(isZero(p.tdsAmount) ? [] : [{ label: "TDS deducted by client", value: rs(p.tdsAmount) }]),
@@ -134,7 +135,7 @@ export async function paymentPdf(actor: Actor, id: string): Promise<PdfDoc> {
     sections: [
       ...(p.remarks ? [{ title: refund ? "Reason" : "Remarks", body: p.remarks }] : []),
       ...(p.refunds.length ? [{ title: "Refunds from this receipt", items: p.refunds.map((r) => `${r.number}: ${rs(r.amount)}${r.status === "CANCELLED" ? " (cancelled)" : ""}`) }] : []),
-      ...(!out && !isZero(unallocated) ? [{ title: "Advance", body: `${rs(unallocated)} of this receipt is held as an advance and will be set against future invoices or running bills.` }] : []),
+      ...(!out && !isZero(unallocated) ? [{ title: "Advance", body: `${rs(unallocated)} of this receipt is held as an advance and will be applied automatically to the next certified running bill.` }] : []),
     ],
     signatures: out
       ? [
@@ -165,7 +166,7 @@ export async function notePdf(actor: Actor, id: string): Promise<PdfDoc> {
       party ? partyPanel(n.partyRole === "SUPPLIER" ? "Supplier" : "Client", party) : { title: humanize(n.partyRole), heading: n.party.name },
       {
         title: "Reference",
-        heading: n.supplierBill ? `Bill ${n.supplierBill.number}` : n.clientInvoice ? `Invoice ${n.clientInvoice.number}` : "—",
+        heading: n.supplierBill ? `Bill ${n.supplierBill.number}` : "—",
         fields: [
           { label: "Supplier invoice", value: n.supplierBill?.supplierInvoiceNo },
           { label: "Project", value: projectLabel(n.project) },

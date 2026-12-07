@@ -5,7 +5,6 @@ import {
   Boxes,
   Building2,
   ClipboardCheck,
-  ClipboardList,
   FileCheck2,
   FileSignature,
   FileSpreadsheet,
@@ -19,7 +18,6 @@ import {
   MessageSquareQuote,
   PackageCheck,
   PackageSearch,
-  Receipt,
   ScrollText,
   Settings,
   ShoppingCart,
@@ -38,7 +36,7 @@ import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 
 /** `perms` = permission keys the user holds that affect navigation (computed on the server with can()). */
-export type NavUser = { id: string; canViewMembers: boolean; perms: string[] };
+export type NavUser = { id: string; canViewMembers: boolean; perms: string[]; /** Tally invoice records exist (Firestore backend). */ tallyRecords?: boolean };
 
 type Item = { href: string; label: string; icon: typeof LayoutDashboard; disabled?: boolean; match?: string; exact?: boolean };
 type Group = { label: string | null; items: Item[] };
@@ -62,11 +60,10 @@ export function navGroups(user: NavUser): Group[] {
     {
       label: "Sales",
       items: [
-        // Daily flow first (order → bill → invoice); optional starting points after.
+        // Daily flow first (order → delivery → running bill → client payment); optional starting points after.
         ...item(has("so.view"), { href: "/sales-orders", label: "Sales Orders", icon: FileText }),
         ...item(has("rabill.view"), { href: "/running-bills", label: "Running Bills", icon: FileSpreadsheet }),
-        // No internal invoice generation (2026-12-01): invoices are made in your accounting software and recorded under Accounts.
-        // Legacy WATCON invoices stay reachable from the invoice register.
+        // There is no invoice system: client payments settle running bills.
         ...item(has("so.view"), { href: "/quotations", label: "Quotations", icon: FileText }),
         ...item(has("cpo.view"), { href: "/client-pos", label: "Client POs", icon: FileSignature }),
         ...item(has("parties.view"), { href: "/parties?type=client", label: "Clients", icon: Building2, match: "/parties?type=client", exact: true }),
@@ -80,8 +77,6 @@ export function navGroups(user: NavUser): Group[] {
         ...item(has("rfq.view"), { href: "/rate-enquiries", label: "Rate Enquiries", icon: MessageSquareQuote }),
         ...item(has("bills.view"), { href: "/supplier-bills", label: "Supplier Bills", icon: FileCheck2 }),
         ...item(has("parties.view"), { href: "/parties?type=supplier", label: "Suppliers", icon: Truck, match: "/parties?type=supplier", exact: true }),
-        // Optional — planning orders directly; kept for teams that still use them.
-        ...item(has("pr.view"), { href: "/purchase-requisitions", label: "Requisitions (optional)", icon: ClipboardList }),
       ],
     },
     {
@@ -98,7 +93,7 @@ export function navGroups(user: NavUser): Group[] {
       label: "Accounts",
       items: [
         ...item(has("accounts.view"), { href: "/accounts", label: "Project Accounts", icon: Wallet }),
-        ...item(has("invoice.view"), { href: "/invoice-records", label: "Invoice Records", icon: Receipt, match: "/invoice-records" }),
+        ...(user.tallyRecords ? item(has("invoice.view"), { href: "/invoice-records", label: "Tally Invoice Records", icon: FileText }) : []),
         ...item(has("payments.view"), { href: "/payments", label: "Payments & Receipts", icon: HandCoins }),
         ...item(has("bills.view"), { href: "/notes", label: "Credit / Debit Notes", icon: StickyNote }),
       ],

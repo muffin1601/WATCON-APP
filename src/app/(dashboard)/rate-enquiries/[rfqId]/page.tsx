@@ -1,5 +1,4 @@
 ﻿import type { Metadata } from "next";
-import Link from "next/link";
 import { RelatedDocs } from "@/components/commercial/related-docs";
 import { DetailGrid, DocStatusBadge, Section } from "@/components/commercial/ui";
 import { ActivityTimeline } from "@/components/documents/activity-timeline";
@@ -79,7 +78,6 @@ export default async function RfqPage({ params }: PageProps<"/rate-enquiries/[rf
           <Section title="Enquiry">
             <DetailGrid
               items={[
-                { label: "Requisition", value: rfq.pr ? <Link href={`/purchase-requisitions/${rfq.pr.id}`} className="text-primary hover:underline">{rfq.pr.number}</Link> : "—" },
                 { label: "Deliver to", value: rfq.deliveryLocation?.name },
                 { label: "Needed at site by", value: formatDate(rfq.requiredBy) },
                 { label: "Quotes due", value: formatDate(rfq.responseDue) },
@@ -154,7 +152,6 @@ export default async function RfqPage({ params }: PageProps<"/rate-enquiries/[rf
         <div className="space-y-4">
           <RelatedDocs
             docs={[
-              ...(rfq.pr ? [{ type: "Requisition", id: rfq.pr.id, number: rfq.pr.number, href: `/purchase-requisitions/${rfq.pr.id}` }] : []),
               ...rfq.purchaseOrders.map((p) => ({ type: "Purchase order", id: p.id, number: p.number, status: p.status, href: `/purchase-orders/${p.id}`, meta: `${p.party.name} · ${formatINR(p.total)}` })),
             ]}
           />

@@ -1,15 +1,14 @@
 "use server";
 
 import { runAction } from "@/lib/actions";
-import { db } from "@/lib/db";
 import { ValidationError } from "@/lib/errors";
-import { milestonesSchema } from "@/modules/commercial/payment-terms";
+import { milestonesSchema, type MilestoneInput } from "@/modules/commercial/payment-terms";
 import { parseInput } from "@/modules/commercial/core";
 import { z } from "zod";
-import { createMilestoneInvoice, markMilestoneAchieved, setSoMilestones } from "./milestone-billing";
-import { convertToSalesOrder, createQuotation, duplicateQuotation, emailQuotation, quotationAction, recordAcceptance, updateQuotation, type QuotationAction } from "./quotation";
+import { markMilestoneAchieved, setSoMilestones } from "./milestone-billing";
+import { convertToSalesOrder, createQuotation, duplicateQuotation, emailQuotation, quotationAction, recordAcceptance, savePaymentTemplate, updateQuotation, type QuotationAction } from "./quotation";
 
-const P = ["/quotations", "/sales-orders", "/client-invoices", "/projects", "/approvals", "/dashboard"];
+const P = ["/quotations", "/sales-orders", "/projects", "/approvals", "/dashboard"];
 
 export async function createQuotationAction(input: unknown) {
   return runAction(async (a) => ({ id: (await createQuotation(a, input)).id }), P);
@@ -51,9 +50,6 @@ export async function markMilestoneAchievedAction(milestoneId: string, note: str
     await markMilestoneAchieved(a, String(milestoneId), note ? String(note) : null);
   }, P);
 }
-export async function createMilestoneInvoiceAction(input: unknown) {
-  return runAction(async (a) => createMilestoneInvoice(a, input), P);
-}
 
 // Reusable payment templates (organisation-wide)
 const templateSchema = z.object({ name: z.string().trim().min(2, "Name the template.").max(80), milestones: milestonesSchema.min(1) });
@@ -61,7 +57,6 @@ export async function savePaymentTemplateAction(input: unknown) {
   return runAction(async (a) => {
     if (!a.permissions.includes("so.manage") && a.role !== "SUPER_ADMIN") throw new ValidationError("You cannot save templates.");
     const data = parseInput(templateSchema, input);
-    const t = await db.paymentTermTemplate.upsert({ where: { organizationId_name: { organizationId: a.organizationId, name: data.name } }, create: { organizationId: a.organizationId, name: data.name, milestones: data.milestones }, update: { milestones: data.milestones } });
-    return { id: t.id, name: t.name };
+    return savePaymentTemplate(a, { name: data.name, milestones: data.milestones as MilestoneInput[] });
   }, P);
 }

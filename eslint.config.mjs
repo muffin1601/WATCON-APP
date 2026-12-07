@@ -12,6 +12,15 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Firebase Cloud Functions: separate codebase with its own tsconfig; compiled output.
+    "functions/lib/**",
+    // Local tooling / scratch folders (some are not readable by ESLint on Windows).
+    ".audit-tools/**",
+    ".tools/**",
+    ".playwright-mcp/**",
+    "functions/node_modules/**",
+    "playwright-report/**",
+    "test-results/**",
   ]),
 ]);
 

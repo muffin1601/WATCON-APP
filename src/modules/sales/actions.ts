@@ -1,15 +1,13 @@
 "use server";
 
 import { runAction } from "@/lib/actions";
-import { db } from "@/lib/db";
 import { clientPoAction, createClientPo, setMilestoneStatus, updateClientPo, type CpoAction } from "./client-po";
-import { clientInvoiceAction, createClientInvoice, updateClientInvoice, type InvoiceAction } from "./invoice";
 import { certifyRaBill, createRaBill, raBillAction, updateRaBill, type RaAction } from "./ra-bill";
 import { generateSoRunningBill } from "./so-running-bill";
-import { acceptRaBillAndInvoice, prepareRaBillPayment, raBillPaymentTarget } from "./quick-bill";
-import { createSalesOrder, decideSoAmendment, requestSoAmendment, salesOrderAction, updateSalesOrder, withdrawSoAmendment, type SoAction } from "./sales-order";
+import { acceptRaBill, raBillPaymentTarget } from "./quick-bill";
+import { createSalesOrder, decideSoAmendment, requestSoAmendment, salesOrderAction, salesOrderVersion, updateSalesOrder, withdrawSoAmendment, type SoAction } from "./sales-order";
 
-const P = ["/client-pos", "/sales-orders", "/running-bills", "/client-invoices", "/projects", "/material-planning", "/approvals", "/dashboard"];
+const P = ["/client-pos", "/sales-orders", "/running-bills", "/projects", "/material-planning", "/approvals", "/dashboard"];
 type Opts = { version: number; note?: string | null };
 
 // Client POs
@@ -36,7 +34,7 @@ export async function setMilestoneStatusAction(id: string, status: "PENDING" | "
 // Sales orders
 /** `confirm: true` = "Save & confirm order" in one click (the draft is kept if confirming fails). */
 async function confirmAfterSave(a: Parameters<typeof salesOrderAction>[0], id: string) {
-  const { version } = await db.salesOrder.findUniqueOrThrow({ where: { id }, select: { version: true } });
+  const version = await salesOrderVersion(a, id);
   try {
     await salesOrderAction(a, id, "submit", { version });
     return { confirmed: true, confirmError: null as string | null };
@@ -97,27 +95,12 @@ export async function certifyRaBillAction(id: string, version: number, input: un
     await certifyRaBill(a, String(id), Number(version), input);
   }, P);
 }
-/** "Client accepted — invoice now": certify as claimed + create + issue the invoice. */
-export async function acceptRaBillAndInvoiceAction(id: string, input: unknown) {
-  return runAction(async (a) => acceptRaBillAndInvoice(a, String(id), input), [...P, "/payments", "/accounts"]);
+/** "Client accepted": certify every line as claimed — the bill becomes receivable. */
+export async function acceptRaBillAction(id: string, input: unknown) {
+  return runAction(async (a) => acceptRaBill(a, String(id), input), [...P, "/payments", "/accounts"]);
 }
-/** "Record client payment" on a running bill: makes sure its invoice exists and is issued, returns where to pay. */
+/** "Record client payment" on a running bill: where to record the receipt (client payments settle running bills, never invoices). */
 export async function prepareRaBillPaymentAction(id: string) {
-  return runAction(async (a) => {
-    const internal = (await db.orgSettings.findUnique({ where: { organizationId: a.organizationId }, select: { internalInvoicing: true } }))?.internalInvoicing ?? false;
-    return internal ? prepareRaBillPayment(a, String(id)) : raBillPaymentTarget(a, String(id));
-  }, [...P, "/payments", "/accounts"]);
+  return runAction(async (a) => raBillPaymentTarget(a, String(id)), [...P, "/payments", "/accounts"]);
 }
 
-// Client invoices
-export async function createClientInvoiceAction(input: unknown) {
-  return runAction(async (a) => ({ id: (await createClientInvoice(a, input)).id }), P);
-}
-export async function updateClientInvoiceAction(id: string, version: number, input: unknown) {
-  return runAction(async (a) => {
-    await updateClientInvoice(a, String(id), Number(version), input);
-  }, P);
-}
-export async function clientInvoiceActionAction(id: string, action: InvoiceAction, opts: Opts) {
-  return runAction(async (a) => clientInvoiceAction(a, String(id), action === "issue" ? "issue" : "cancel", { version: Number(opts.version), note: opts.note ?? null }), P);
-}

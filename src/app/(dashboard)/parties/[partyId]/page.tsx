@@ -77,7 +77,7 @@ export default async function PartyPage({ params }: PageProps<"/parties/[partyId
           <ActivityTimeline items={activity} />
         </div>
         <div className="space-y-4">
-          <AttachmentsPanel entityType="party" entityId={p.id} data={files} currentUserId={user.id} title="Documents" defaultCategory="CORRESPONDENCE" />
+          {files && <AttachmentsPanel entityType="party" entityId={p.id} data={files} currentUserId={user.id} title="Documents" defaultCategory="CORRESPONDENCE" />}
           <p className="px-1 text-xs text-muted-foreground">
             Created {formatDateTime(p.createdAt)}
             {p.createdBy ? ` by ${p.createdBy.fullName}` : ""} · updated {formatDateTime(p.updatedAt)}

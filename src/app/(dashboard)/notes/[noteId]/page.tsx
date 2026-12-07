@@ -21,7 +21,7 @@ export const metadata: Metadata = { title: "Credit / debit note" };
 
 export default async function NotePage({ params }: PageProps<"/notes/[noteId]">) {
   const user = await requireUser();
-  if (!canDo(user, "bills.view") && !canDo(user, "invoice.view")) notFound();
+  if (!canDo(user, "bills.view")) notFound();
   const { noteId } = await params;
   const { note: n, can } = await orNotFound(getNote(user, noteId));
   const [files, activity] = await Promise.all([listAttachments(user, "adjustment_note", n.id), entityActivity(user, "adjustment_note", n.id)]);
@@ -52,7 +52,7 @@ export default async function NotePage({ params }: PageProps<"/notes/[noteId]">)
             <DetailGrid
               items={[
                 { label: n.partyRole === "SUPPLIER" ? "Supplier" : "Client", value: <Link className="hover:underline" href={`/parties/${n.party.id}`}>{n.party.name}</Link> },
-                { label: "Against", value: n.supplierBill ? <Link className="hover:underline" href={`/supplier-bills/${n.supplierBill.id}`}>{n.supplierBill.number} (invoice {n.supplierBill.supplierInvoiceNo})</Link> : n.clientInvoice ? <Link className="hover:underline" href={`/client-invoices/${n.clientInvoice.id}`}>{n.clientInvoice.number}</Link> : "—" },
+                { label: "Against", value: n.supplierBill ? <Link className="hover:underline" href={`/supplier-bills/${n.supplierBill.id}`}>{n.supplierBill.number} (invoice {n.supplierBill.supplierInvoiceNo})</Link> : "—" },
                 { label: "Project", value: n.project ? <Link className="hover:underline" href={`/projects/${n.project.id}?tab=notes`}>{n.project.code} – {n.project.name}</Link> : "—" },
                 { label: "Date", value: formatDate(n.noteDate) },
                 { label: n.partyRole === "CLIENT" ? "Note reference" : "Party reference", value: n.partyNoteRef },

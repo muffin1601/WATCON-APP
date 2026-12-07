@@ -1,6 +1,7 @@
 import { History } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { AttachmentsPanel } from "@/components/documents/attachments-panel";
 import { EditItemButton } from "@/components/inventory/item-form";
 import { LinkBrandButton, UnlinkBrandButton } from "@/components/inventory/link-brand-form";
 import { PostMovementButton } from "@/components/inventory/movement-form";
@@ -17,6 +18,7 @@ import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, Table
 import { requirePagePermission } from "@/lib/auth/session";
 import { formatDateTime, formatQty } from "@/lib/format";
 import { orNotFound } from "@/lib/pages";
+import { listAttachments } from "@/modules/documents/attachments";
 import { fromMilli, toMilli } from "@/modules/inventory/rules";
 import { toLedgerRow, todayString } from "@/modules/inventory/serialize";
 import { getItem, listBrandOptions, listItemCategories } from "@/modules/inventory/service";
@@ -31,6 +33,8 @@ export default async function ItemDetailPage({ params, searchParams }: PageProps
   const user = await requirePagePermission("items.view");
   const { item, positions, ledger, capabilities: caps } = await orNotFound(getItem(user, itemId, sp));
   const [brands, categories] = caps.canManage ? await Promise.all([listBrandOptions(user), listItemCategories(user)]) : [[], []];
+  // Firebase: product pictures are private Storage files shown as small cached thumbnails.
+  const pictures = await listAttachments(user, "item", item.id);
   const today = todayString();
   const linked = new Set(positions.map((p) => p.brand.id));
   const total = (key: "opening" | "inward" | "outward" | "closing") => fromMilli(positions.reduce((s, p) => s + toMilli(p[key]), BigInt(0)));
@@ -60,7 +64,25 @@ export default async function ItemDetailPage({ params, searchParams }: PageProps
         }
       />
 
-      {item.images.length > 0 && (
+      {pictures && (
+        <div className="mb-6 space-y-3">
+          {pictures.items.some((f) => f.category === "PRODUCT_IMAGE" && f.mimeType.startsWith("image/")) && (
+            <div className="flex gap-3 overflow-x-auto" aria-label="Product images">
+              {pictures.items
+                .filter((f) => f.category === "PRODUCT_IMAGE" && f.mimeType.startsWith("image/"))
+                .map((f) => (
+                  <a key={f.id} href={`/api/attachments/${f.id}?inline=1`} target="_blank" rel="noreferrer" className="shrink-0">
+                    {/* eslint-disable-next-line @next/next/no-img-element -- private, authorised thumbnail (not optimisable) */}
+                    <img src={`/api/attachments/${f.id}/thumb`} alt={item.name} loading="lazy" decoding="async" className="size-36 rounded-lg border bg-white object-contain" />
+                  </a>
+                ))}
+            </div>
+          )}
+          <AttachmentsPanel entityType="item" entityId={item.id} data={pictures} currentUserId={user.id} title="Product images" defaultCategory="PRODUCT_IMAGE" categories={["PRODUCT_IMAGE", "OTHER"]} />
+        </div>
+      )}
+
+      {!pictures && item.images.length > 0 && (
         <div className="mb-6 flex gap-3 overflow-x-auto" aria-label="Product images">
           {item.images.map((img) => (
             <a key={img.id} href={img.path} target="_blank" rel="noreferrer" className="shrink-0">

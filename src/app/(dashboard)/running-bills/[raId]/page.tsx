@@ -9,19 +9,18 @@ import { DocShare } from "@/components/documents/doc-share";
 import { NextStep } from "@/components/procurement/next-step";
 import { projectCrumbs } from "@/components/projects/project-breadcrumbs";
 import { RaActions, RaBillPayButton } from "@/components/sales/actions";
-import { RecordCreditNoteDialog } from "@/components/sales/invoice-record-ui";
-import { creditNoteContext } from "@/modules/sales/credit-note-record";
-import { todayString } from "@/modules/inventory/serialize";
 import { CertifyForm, RaStepper } from "@/components/sales/ra-ui";
 import { PageHeader } from "@/components/shared/page-header";
 import { requirePagePermission } from "@/lib/auth/session";
 import { formatDate, formatDateTime, formatQty } from "@/lib/format";
-import { cmpMoney, formatINR } from "@/lib/money";
+import { formatINR } from "@/lib/money";
 import { orNotFound } from "@/lib/pages";
 import { entityActivity } from "@/modules/documents/activity";
 import { listAttachments } from "@/modules/documents/attachments";
 import { getRaBill } from "@/modules/sales/ra-bill";
 import { soRunningBillPreview } from "@/modules/sales/so-running-bill";
+import { RecordCreditNoteDialog, RecordInvoiceButton } from "@/components/sales/invoice-record-ui";
+import { creditNoteContext } from "@/modules/sales/credit-note-record";
 import { SoRunningBillForm } from "@/components/sales/so-ra-ui";
 
 export const metadata: Metadata = { title: "Running bill" };
@@ -29,11 +28,11 @@ export const metadata: Metadata = { title: "Running bill" };
 export default async function RunningBillPage({ params }: PageProps<"/running-bills/[raId]">) {
   const user = await requirePagePermission("rabill.view");
   const { raId } = await params;
-  const { bill, can, recorded, advance } = await orNotFound(getRaBill(user, raId));
-  const legacy = can.internalInvoicing;
-  const creditCtx = bill.isFinal && bill.soId && !legacy && can_(user, "invoice.view") ? await creditNoteContext(user, { soId: bill.soId }) : null;
-  const credit = creditCtx?.finalBill && creditCtx.finalBill.billId === bill.id ? creditCtx.finalBill : null;
+  const { bill, can, payments } = await orNotFound(getRaBill(user, raId));
   const [files, activity] = await Promise.all([listAttachments(user, "ra_bill", bill.id), entityActivity(user, "ra_bill", bill.id)]);
+  // Tally records (Firestore): the actual invoice / credit note are made in Tally and only recorded here.
+  const tallyOn = !!bill.soId && can_(user, "invoice.view");
+  const creditCtx = tallyOn && bill.isFinal && can_(user, "invoice.manage") ? await creditNoteContext(user, { soId: bill.soId }) : null;
   const so = bill.basis === "SO";
   const st = bill.statement;
   const contract = bill.clientPo ? { type: "Client PO", id: bill.clientPo.id, number: bill.clientPo.number, label: `${bill.clientPo.clientPoNumber} (${bill.clientPo.number})`, href: `/client-pos/${bill.clientPo.id}` } : bill.salesOrder ? { type: "Sales order", id: bill.salesOrder.id, number: bill.salesOrder.number, label: bill.salesOrder.number, href: `/sales-orders/${bill.salesOrder.id}` } : null;
@@ -55,6 +54,8 @@ export default async function RunningBillPage({ params }: PageProps<"/running-bi
         actions={
           <>
             <RaActions id={bill.id} version={bill.version} can={can} />
+            {tallyOn && can_(user, "invoice.manage") && !["DRAFT", "INTERNAL_REVIEW", "CANCELLED"].includes(bill.status) && <RecordInvoiceButton soId={bill.soId} raBillId={bill.id} projectId={bill.projectId} basis="RUNNING_BILL" />}
+            {creditCtx && <RecordCreditNoteDialog ctx={creditCtx} today={new Date().toISOString().slice(0, 10)} />}
             {["SUBMITTED", "DISPUTED", "CLIENT_CERTIFIED", "INVOICED", "PARTIALLY_PAID"].includes(bill.status) && can_(user, "payments.manage") && <RaBillPayButton id={bill.id} />}
             {can.certify && <CertifyForm id={bill.id} version={bill.version} lines={bill.lines.map((l) => ({ id: l.id, lineNo: l.ref.lineNo, description: l.ref.description, unit: l.ref.unit, claimedQty: l.claimedQty, rate: l.rate }))} otherDeductions={bill.otherDeductions} deductionNotes={bill.deductionNotes} />}
             <DocShare type="ra_bill" id={bill.id} summary={share} phone={bill.party.whatsappNumber ?? bill.party.phone} email={bill.party.email} subject={`Running bill ${bill.number}`} />
@@ -64,37 +65,9 @@ export default async function RunningBillPage({ params }: PageProps<"/running-bi
       <RaStepper status={bill.status} />
       {bill.status === "DRAFT" && <NextStep title="Draft — check and submit to the client">{so ? "Check the quantities, then press “Submit to client”. To bill anything dispatched since, open “Change quantities or deductions” below." : "Check quantities against the measurement sheet, then press “Submit to client”."}</NextStep>}
       {bill.status === "INTERNAL_REVIEW" && <NextStep title="Submit to the client">It was waiting under the old review step — press “Submit to client”.</NextStep>}
-      {bill.status === "SUBMITTED" && (legacy ? <NextStep tone="info" title="With the client">Share the PDF with the client. When the client pays, press “Record client payment” — the tax invoice is raised automatically and anything unpaid is carried into the next running bill. To invoice before payment use “Client accepted — invoice now”; if the client changes quantities, record their certification or a dispute.</NextStep> : <NextStep tone="info" title="With the client">Share the PDF with the client. Make the official invoice in your accounting software, then press “Record invoice”. Money received before the invoice is recorded is kept as the order&apos;s advance and set against it automatically. If the client changes quantities, record their certification or a dispute.</NextStep>)}
+      {bill.status === "SUBMITTED" && <NextStep tone="info" title="With the client">Share the PDF with the client. When the client accepts it, press “Client accepted” (or record their certification if they changed quantities) — the certified amount becomes receivable. Client payments settle running bills automatically, oldest first.</NextStep>}
       {bill.status === "DISPUTED" && <NextStep tone="warn" title="Disputed by the client">{bill.disputeNote ?? "Resolve the objection, then resubmit or record the certification."}</NextStep>}
-      {bill.status === "CLIENT_CERTIFIED" && (legacy ? <NextStep title="Certified — raise the invoice" links={can.invoice ? [{ href: `/client-invoices/new?raBillId=${bill.id}`, label: "Create invoice" }] : []}>The tax invoice is raised for the certified quantities.</NextStep> : recorded.invoiced === "0.00" && !recorded.legacyInvoice ? <NextStep title="Certified — make the invoice in your accounting software" links={can.recordInvoice ? [{ href: `/invoice-records/new?raBillId=${bill.id}`, label: "Record invoice" }] : []}>WATCON does not generate invoices. Make it in your accounting software for {formatINR(recorded.value)} (incl. GST), then record it here.</NextStep> : null)}
-      {credit && (cmpMoney(credit.required, "0") > 0) && (
-        <div className={`mb-4 rounded-lg border px-4 py-3 text-sm ${cmpMoney(credit.remaining, "0") > 0 ? "border-amber-300 bg-amber-50 text-amber-900 dark:bg-amber-950/30 dark:text-amber-200" : "bg-card"}`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-medium">{cmpMoney(credit.remaining, "0") > 0 ? "Credit note required in your accounting software" : "Credit note recorded"}</p>
-            {can_(user, "invoice.manage") && creditCtx && <RecordCreditNoteDialog ctx={creditCtx} today={todayString()} variant={cmpMoney(credit.remaining, "0") > 0 ? "default" : "outline"} />}
-          </div>
-          <p className="mt-1">
-            Shortage / return on this final bill: required {formatINR(credit.required)} incl. GST · recorded {formatINR(credit.recorded)} · <span className="font-semibold">still required {formatINR(credit.remaining)}</span>. WATCON does not create the credit note — make it in your accounting software, then record its number, date, amount and document here.
-          </p>
-          {credit.notes.length > 0 && (
-            <ul className="mt-2 space-y-0.5 text-xs">
-              {credit.notes.map((n) => (
-                <li key={n.id}>
-                  <Link className="font-medium hover:underline" href={`/notes/${n.id}`}>{n.reference ?? n.number}</Link> · {formatINR(n.total)} · against {n.invoice?.number ?? "—"}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-      {so && !legacy && !recorded.legacyInvoice && !["DRAFT", "INTERNAL_REVIEW", "CANCELLED"].includes(bill.status) && (
-        <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-lg border bg-card px-4 py-3 text-sm">
-          <span className="font-medium">invoicing</span>
-          <span>Bill value <span className="tabular-nums">{formatINR(recorded.value)}</span> <span className="text-xs text-muted-foreground">incl. GST</span></span>
-          <span>On invoice records <span className="tabular-nums">{formatINR(recorded.invoiced)}</span>{recorded.invoices.length > 0 && <> ({recorded.invoices.map((i, n) => (<span key={i.id}>{n ? ", " : ""}<Link className="text-primary hover:underline" href={`/invoice-records/${i.id}`}>{i.number}</Link></span>))})</>}</span>
-          <span className="font-medium">Not yet invoiced <span className="tabular-nums">{formatINR(recorded.remaining)}</span></span>
-        </div>
-      )}
+      {bill.status === "CLIENT_CERTIFIED" && <NextStep title="Certified — receivable">The client accepted this bill: {formatINR(bill.netPayable)} is now receivable. Press “Record client payment” when the money arrives — it settles the bill automatically.</NextStep>}
       {bill.statusNote && <p className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">{bill.statusNote}</p>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="min-w-0 space-y-4 xl:col-span-2">
@@ -123,11 +96,11 @@ export default async function RunningBillPage({ params }: PageProps<"/running-bi
                   </div>
                 ))}
               </dl>
-              {advance && (
+              {payments && (
                 <div className="mt-4 border-t pt-3">
-                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Client advance &amp; payments</h4>
+                  <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Client payments</h4>
                   <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-                    {([["Total client advance received", advance.advanceReceived, "money actually received as advance"], ["Advance already adjusted", advance.advanceAdjusted, "taken off earlier invoices"], ["Remaining unapplied advance", advance.remainingAdvance, "still available to set against invoices"], ["Other client payments", advance.otherPayments, "received on non-advance invoices"], ["Advance invoiced, not yet paid", advance.advanceInvoicedUnpaid, "not counted as money received"], ["Previous outstanding", st.previousOutstanding, ""], ["Claims still outstanding", advance.claimsOutstanding, "this and earlier bills, after payments received"], ["Remaining claim balance", advance.remainingClaim, "claims outstanding − remaining advance"]] as [string, string, string][]).map(([l, v, h]) => (
+                    {([["Paid on this bill", payments.paid, payments.certified ? "client payments applied, oldest bill first" : "applied once the client certifies it"], ["Outstanding on this bill", payments.outstanding, ""], ["Client advance held", payments.advanceHeld, "used automatically on the next certified bill"], ["Claims still outstanding", payments.claimsOutstanding, "this and earlier bills, after payments"], ["Remaining claim balance", payments.remainingClaim, "claims outstanding − advance held"]] as [string, string, string][]).map(([l, v, h]) => (
                       <div key={l}>
                         <dt className="text-xs text-muted-foreground">{l}</dt>
                         <dd className={l === "Remaining claim balance" ? "text-base font-semibold tabular-nums" : "font-medium tabular-nums"}>{formatINR(v)}</dd>
@@ -137,7 +110,7 @@ export default async function RunningBillPage({ params }: PageProps<"/running-bi
                   </dl>
                 </div>
               )}
-              <p className="mt-2 text-xs text-muted-foreground">Only this bill&apos;s net amount becomes a receivable when invoiced; previous outstanding is shown, never billed again.</p>
+              <p className="mt-2 text-xs text-muted-foreground">Only this bill&apos;s net amount becomes a receivable once the client certifies it; previous outstanding is shown, never billed again.</p>
             </Section>
           )}
           <Section title={so ? "Items (previous / this bill / cumulative)" : "Measurements & amounts"} bodyClassName="p-0">
@@ -196,7 +169,7 @@ export default async function RunningBillPage({ params }: PageProps<"/running-bi
                 {bill.previousBills.map((p) => (
                   <li key={p.id} className="flex flex-wrap items-center gap-x-3 px-4 py-2">
                     <Link href={`/running-bills/${p.id}`} className="font-medium hover:underline">RA-{p.raNumber} · {p.number}</Link>
-                    <span className="text-muted-foreground">{formatDate(p.billDate)} · billed {formatINR(p.netPayable)}{p.invoice ? ` · invoice ${p.invoice}` : " · not invoiced yet"}</span>
+                    <span className="text-muted-foreground">{formatDate(p.billDate)} · billed {formatINR(p.netPayable)}</span>
                     <span className="ml-auto tabular-nums">received {formatINR(p.received)} · <span className="font-medium">outstanding {formatINR(p.outstanding)}</span></span>
                   </li>
                 ))}
@@ -220,8 +193,6 @@ export default async function RunningBillPage({ params }: PageProps<"/running-bi
           <RelatedDocs
             docs={[
               ...(contract ? [{ type: contract.type, id: contract.id, number: contract.number, href: contract.href }] : []),
-              ...(bill.invoice ? [{ type: "Invoice (legacy)", id: bill.invoice.id, number: bill.invoice.number, status: bill.invoice.status, href: `/client-invoices/${bill.invoice.id}`, meta: formatINR(bill.invoice.total) }] : []),
-              ...recorded.invoices.map((i) => ({ type: "Invoice", id: i.id, number: i.number, href: `/invoice-records/${i.id}`, meta: formatINR(i.amount) })),
             ]}
           />
           <AttachmentsPanel entityType="ra_bill" entityId={bill.id} data={files} currentUserId={user.id} defaultCategory="MEASUREMENT_SHEET" />

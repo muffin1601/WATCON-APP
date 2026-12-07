@@ -13,7 +13,7 @@ import { listProjectOptions } from "@/modules/projects/service";
 import { formatDate, formatQty } from "@/lib/format";
 import { formatINRCompact } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import { MrpTable, RequirementDialog } from "./mrp-table";
+import { AddFromSalesOrderButton, MrpTable, RequirementDialog } from "./mrp-table";
 
 const STATUS_OPTIONS = [
   ["TO_ORDER", "Needs ordering"],
@@ -71,7 +71,7 @@ export async function MrpSection({ user, sp, projectId, basePath }: { user: Sess
           <SearchInput placeholder="Search item…" />
         </FilterBar>
         {!rows.length ? (
-          <EmptyState title="Nothing ordered from planning yet" description="Requisitions, rate enquiries and purchase orders raised for planned requirements appear here, line by line." />
+          <EmptyState title="Nothing ordered from planning yet" description="Rate enquiries and purchase orders raised for planned requirements appear here, line by line." />
         ) : (
           <div className="overflow-x-auto rounded-xl border bg-card">
             <table className="w-full min-w-[900px] text-sm">
@@ -91,7 +91,7 @@ export async function MrpSection({ user, sp, projectId, basePath }: { user: Sess
                   <tr key={r.key}>
                     <td className="px-2 py-2">
                       <Link href={r.href} className="font-medium hover:text-primary hover:underline">{r.number}</Link>
-                      <div className="text-xs text-muted-foreground">{r.docType === "PO" ? "Purchase order" : r.docType === "RFQ" ? "Rate enquiry" : "Requisition"} · {formatDate(r.date)}</div>
+                      <div className="text-xs text-muted-foreground">{r.docType === "PO" ? "Purchase order" : r.docType === "RFQ" ? "Rate enquiry" : "Planning order"} · {formatDate(r.date)}</div>
                     </td>
                     <td className="px-2 py-2 font-mono text-xs">{r.project ? <Link href={`/projects/${r.project.id}?tab=planning`} className="hover:underline">{r.project.code}</Link> : <span className="font-sans text-muted-foreground">General stock</span>}</td>
                     <td className="px-2 py-2">{r.item.name}<div className="text-xs text-muted-foreground">{r.brand ?? "Any brand"} · {r.item.code}</div></td>
@@ -147,7 +147,12 @@ export async function MrpSection({ user, sp, projectId, basePath }: { user: Sess
         {!projectId && tab === "requirements" && <FilterSelect param="projectId" label="Project" options={projects.map((p) => ({ value: p.id, label: `${p.code} – ${p.name}` }))} />}
         <FilterSelect param="status" label="Status" options={STATUS_OPTIONS.map(([value, label]) => ({ value, label }))} />
         {!generalTab && <FilterSelect param="view" label="Requirements" allLabel="Open" options={[{ value: "all", label: "Include closed" }]} />}
-        {caps.canManage && (
+        {caps.canManage && !generalTab && projectId && (
+          <div className="ml-auto">
+            <AddFromSalesOrderButton projectId={projectId} />
+          </div>
+        )}
+        {caps.canManage && generalTab && (
           <div className="ml-auto">
             <RequirementDialog
               projects={projects}

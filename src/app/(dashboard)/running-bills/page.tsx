@@ -29,7 +29,7 @@ export default async function RunningBillsPage({ searchParams }: PageProps<"/run
     <>
       <PageHeader
         title="Running bills"
-        description="Progress bills (RA bills) raised against client POs: claim, client certification, then invoice."
+        description="Progress bills (RA bills) raised against client POs: claim, client certification, then client payment."
         breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Running bills" }]}
         actions={
           can(user, "rabill.manage") && (
@@ -46,7 +46,7 @@ export default async function RunningBillsPage({ searchParams }: PageProps<"/run
           { label: "Drafts / in review", value: n("DRAFT", "INTERNAL_REVIEW"), href: "/running-bills?status=DRAFT" },
           { label: "With client", value: n("SUBMITTED"), href: "/running-bills?status=SUBMITTED" },
           { label: "Disputed", value: n("DISPUTED"), tone: n("DISPUTED") ? "bad" : "default", href: "/running-bills?status=DISPUTED" },
-          { label: "Certified, to invoice", value: n("CLIENT_CERTIFIED"), tone: n("CLIENT_CERTIFIED") ? "warn" : "default", href: "/running-bills?status=CLIENT_CERTIFIED" },
+          { label: "Certified, awaiting payment", value: n("CLIENT_CERTIFIED"), tone: n("CLIENT_CERTIFIED") ? "warn" : "default", href: "/running-bills?status=CLIENT_CERTIFIED" },
           { label: "Certified value", value: formatINRCompact(certified.toFixed(2)) },
         ]}
       />

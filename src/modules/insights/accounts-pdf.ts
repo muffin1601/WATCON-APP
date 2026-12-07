@@ -1,11 +1,21 @@
 import "server-only";
 import type { PdfDoc, PdfPanel } from "@/components/documents/pdf/types";
-import { db } from "@/lib/db";
+import { projectsById, usersById } from "@/lib/firebase/masters";
 import { NotFoundError } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import type { Actor } from "@/lib/permissions/definitions";
 import { humanize, loadPdfOrg, projectLabel, rs } from "@/modules/documents/pdf-kit";
 import { projectAccountsDashboard, projectTransactions } from "./project-accounts";
+
+async function pdfProject(organizationId: string, projectId: string) {
+  const p = (await projectsById(organizationId)).get(projectId);
+  return p ? { code: p.code, name: p.name, siteAddress: p.siteAddress, status: p.status } : null;
+}
+
+async function pdfPreparer(actor: Actor): Promise<{ fullName: string } | null> {
+  const u = (await usersById(actor.organizationId)).get(actor.id);
+  return u ? { fullName: u.fullName } : null;
+}
 
 const FLOW: Record<string, string> = { IN: "In", OUT: "Out", NONE: "—" };
 
@@ -14,13 +24,13 @@ const FLOW: Record<string, string> = { IN: "In", OUT: "Out", NONE: "—" };
  * operational, not a ledger. Needs `accounts.view` and project visibility (checked by the getters).
  */
 export async function projectAccountsPdf(actor: Actor, projectId: string): Promise<PdfDoc> {
-  const [{ client: c, supplier: s, summary: f }, txns, project, org] = await Promise.all([
+  const [{ client: c, supplier: s, summary: f, ...extra }, txns, project, org] = await Promise.all([
     projectAccountsDashboard(actor, projectId),
     projectTransactions(actor, projectId, 150),
-    db.project.findFirst({ where: { id: projectId, organizationId: actor.organizationId }, select: { code: true, name: true, siteAddress: true, status: true } }),
+    pdfProject(actor.organizationId, projectId),
     loadPdfOrg(actor.organizationId),
   ]);
-  const preparer = await db.user.findUnique({ where: { id: actor.id }, select: { fullName: true } });
+  const preparer = await pdfPreparer(actor);
   if (!project) throw new NotFoundError("Project");
   const today = new Date();
   const panels: PdfPanel[] = [
@@ -51,10 +61,17 @@ export async function projectAccountsPdf(actor: Actor, projectId: string): Promi
     facts: [
       ...(c
         ? [
-            { label: "Client billed", value: rs(c.invoiced) },
+            { label: "Running bills to client", value: rs(c.runningBillTotal) },
             { label: "Client received", value: rs(c.paymentReceived) },
             { label: "Client outstanding", value: rs(c.outstandingBilled), strong: true },
             { label: "Unbilled", value: rs(c.unbilled) },
+          ]
+        : []),
+      ...("figures" in extra && extra.figures
+        ? [
+            { label: "Tally invoice value (reference)", value: rs(extra.figures.tallyInvoiceValue) },
+            { label: "Outstanding invoice amount", value: rs(extra.figures.outstandingInvoice) },
+            ...(extra.figures.advanceInvoicedNotReceived !== "0.00" ? [{ label: "Advance invoiced — payment not received", value: rs(extra.figures.advanceInvoicedNotReceived) }] : []),
           ]
         : []),
       { label: "PO commitments", value: rs(s.poValue) },
@@ -77,7 +94,7 @@ export async function projectAccountsPdf(actor: Actor, projectId: string): Promi
     totals: c
       ? [
           { label: "Contract value (incl. GST)", value: rs(c.contractValue), kind: "line" },
-          { label: "Billed to client", value: rs(c.invoiced), kind: "line" },
+          { label: "Running bills to client", value: rs(c.runningBillTotal), kind: "line" },
           { label: "Received from client", value: rs(c.paymentReceived), kind: "deduction" },
           { label: "Client outstanding", value: rs(c.outstandingBilled), kind: "grand" },
           { label: "Advances held", value: rs(c.clientAdvances), kind: "info" },

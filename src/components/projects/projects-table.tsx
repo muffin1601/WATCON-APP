@@ -99,9 +99,9 @@ export function ProjectsTable({ rows, canEdit, canArchive, canCreate }: { rows: 
       header: "Progress",
       className: "min-w-32",
       cell: ({ row }) => (
-        <div title={row.original.progressBasis === "delivery" ? "Sales order value delivered to the client" : "Completed tasks"}>
+        <div title={row.original.progressBasis === "delivery" ? "Sales order value done: material delivered to site plus service work by completed tasks" : "Completed tasks"}>
           <ProgressBar value={row.original.progress} />
-          <span className="text-[10px] text-muted-foreground">{row.original.progressBasis === "delivery" ? "delivered" : "tasks"}</span>
+          <span className="text-[10px] text-muted-foreground">{row.original.progressBasis === "delivery" ? "of order" : "tasks"}</span>
         </div>
       ),
     },

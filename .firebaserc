@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "watcon-app-8779f",
+    "prod": "watcon-app-8779f",
+    "emulator": "demo-watcon"
+  }
+}

@@ -1,0 +1,352 @@
+import "server-only";
+import type { DocumentData, DocumentReference, Query, Transaction } from "firebase-admin/firestore";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
+import { adminDb } from "@/lib/firebase/admin";
+import { dec, enc } from "@/lib/firebase/numbers";
+import { COL } from "@/lib/firebase/paths";
+import { allocateDocNumber, auditTx, claimUnique, col, newId, nowTs, ref } from "@/lib/firebase/store";
+import { addMoney, addQty, cmpMoney, cmpQty, divRound, fmtMoney, money, pctOf, qtyTimesRate, subMoney, subQty } from "@/lib/money";
+import { parseInput, requirePermission } from "@/modules/commercial/core";
+import { bump, pmRef, readPm, pmReceivedAtSite, pmReturned, requiredScopeFilter, DRIVING_SO } from "@/modules/commercial/core.fs";
+import { startOfToday } from "@/modules/tasks/rules";
+import { computeRaSettlement, readSettlementDocs } from "./ra-settlement.fs";
+import { RA_CERTIFIED, netRate } from "./shared";
+import type { Api } from "./so-running-bill.types";
+import { shortageCredit, soRunningBillSchema, totalPayable } from "./so-running-bill.shared";
+import type { SoLinePosition } from "./so-running-bill.types";
+
+/**
+ * Cumulative sales-order running bills on Firestore (same rules as so-running-bill.pg.ts).
+ *
+ * Delivered material per SO line is `salesOrders/{so}.lines[].deliveredQty`, maintained by Batch 3's delivery refresh
+ * (dispatched challan lines − returned / written off / damaged + direct-to-site receipts + client deliveries, traced
+ * challan lines first, then oldest order) — the exact basis the PostgreSQL ledger query implements. Already-billed
+ * quantity comes from the live running bills (certified qty once certified, else claimed). Bill numbering per order is
+ * serialised by the order document (`raSeq`, read + written in the same transaction) and guarded by a unique key.
+ */
+
+export type Rd = Transaction | null;
+type D = DocumentData & { id: string };
+const Z = "0";
+const max0q = (v: string) => (cmpQty(v, Z) > 0 ? v : Z);
+const max0m = (v: string) => (cmpMoney(v, Z) > 0 ? v : "0.00");
+const minq = (a: string, b: string) => (cmpQty(a, b) < 0 ? a : b);
+const q3 = (v: unknown) => dec.qty(v ?? 0);
+const m2 = (v: unknown) => dec.money(v ?? 0);
+const p2 = (v: unknown) => Number(dec.pct(v ?? 0)).toFixed(2);
+const certified = (s: unknown) => (RA_CERTIFIED as readonly string[]).includes(String(s));
+
+export const getQ = (tx: Rd, q: Query) => (tx ? tx.get(q) : q.get());
+export const getD = (tx: Rd, r: DocumentReference) => (tx ? tx.get(r) : r.get());
+export const docs = (s: FirebaseFirestore.QuerySnapshot): D[] => s.docs.map((d) => ({ ...d.data(), id: d.id }));
+
+/** Every running bill of an order (all statuses). */
+export async function readSoBills(tx: Rd, orgId: string, soId: string): Promise<D[]> {
+  return docs(await getQ(tx, col(orgId, COL.raBills).where("soId", "==", soId)));
+}
+
+/** Quantity of each client-PO line committed to billing (running bills of the PO and of its sales orders). */
+export async function cpoLineBilledFs(tx: Rd, orgId: string, clientPoId: string, excludeBillId?: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const bump_ = (k: string, q: string) => out.set(k, addQty(out.get(k) ?? Z, q));
+  const qty = (b: D, l: DocumentData) => (certified(b.status) ? q3(l.certifiedQty) : q3(l.claimedQty));
+  const [own, sos] = await Promise.all([docs(await getQ(tx, col(orgId, COL.raBills).where("clientPoId", "==", clientPoId))), docs(await getQ(tx, col(orgId, COL.salesOrders).where("clientPoId", "==", clientPoId)))]);
+  for (const b of own) if (b.status !== "CANCELLED" && b.id !== excludeBillId) for (const l of (b.lines ?? []) as DocumentData[]) if (l.clientPoLineId) bump_(l.clientPoLineId, qty(b, l));
+  for (const so of sos) {
+    const cpoLineOf = new Map(((so.lines ?? []) as DocumentData[]).map((l) => [l.id as string, (l.clientPoLineId ?? null) as string | null]));
+    for (const b of await readSoBills(tx, orgId, so.id)) {
+      if (b.status === "CANCELLED" || b.id === excludeBillId) continue;
+      for (const l of (b.lines ?? []) as DocumentData[]) {
+        const c = l.soLineId ? cpoLineOf.get(l.soLineId) : null;
+        if (c) bump_(c, qty(b, l));
+      }
+    }
+  }
+  return out;
+}
+
+/** SoLinePosition[] for an order (pure over the order doc + its bills). */
+async function positions(tx: Rd, orgId: string, so: D, bills: D[], excludeBillId?: string) {
+  const billed = new Map<string, string>();
+  for (const b of bills) {
+    if (b.status === "CANCELLED" || b.id === excludeBillId) continue;
+    for (const l of (b.lines ?? []) as DocumentData[]) if (l.soLineId) billed.set(l.soLineId, addQty(billed.get(l.soLineId) ?? Z, certified(b.status) ? q3(l.certifiedQty) : q3(l.claimedQty)));
+  }
+  const cpoLeft = new Map<string, string>();
+  if (so.clientPoId) {
+    const cpo = await getD(tx, ref(orgId, COL.clientPos, so.clientPoId));
+    const used = await cpoLineBilledFs(tx, orgId, so.clientPoId, excludeBillId);
+    for (const c of ((cpo.get("lines") ?? []) as DocumentData[])) cpoLeft.set(c.id, max0q(subQty(q3(c.quantity), used.get(c.id) ?? Z)));
+  }
+  const lines: SoLinePosition[] = ([...((so.lines ?? []) as DocumentData[])] as DocumentData[])
+    .sort((a, b) => a.lineNo - b.lineNo)
+    .map((l) => {
+      const contract = q3(l.quantity);
+      const b = billed.get(l.id) ?? Z;
+      const d = l.kind === "MATERIAL" ? q3(l.deliveredQty) : contract;
+      let billable = max0q(subQty(minq(d, contract), b));
+      if (l.clientPoLineId && cpoLeft.has(l.clientPoLineId)) billable = minq(billable, cpoLeft.get(l.clientPoLineId)!);
+      return { soLineId: l.id, lineNo: l.lineNo, kind: l.kind, description: l.description, unit: l.unit, hsnSac: l.hsnSac ?? null, contractQty: contract, delivered: d, billed: b, billable, rate: netRate(dec.rate(l.rate ?? 0), p2(l.discountPct)), gstRate: p2(l.gstRate) };
+    });
+  return lines;
+}
+
+async function readSo(tx: Rd, orgId: string, soId: string): Promise<D> {
+  const s = await getD(tx, ref(orgId, COL.salesOrders, soId));
+  if (!s.exists) throw new NotFoundError("Sales order");
+  return { ...s.data()!, id: s.id };
+}
+
+/** Billing position of every SO line (Firestore). `tx` null = plain read. */
+export async function soBillingPositionFs(tx: Rd, orgId: string, soId: string, opts: { excludeRaBillId?: string } = {}) {
+  const so = await readSo(tx, orgId, soId);
+  const bills = await readSoBills(tx, orgId, soId);
+  return { so, lines: await positions(tx, orgId, so, bills, opts.excludeRaBillId) };
+}
+
+/**
+ * Material physically received at the project site per SO line (information only): site receipts (+ challan receipts)
+ * net of returns, plus client deliveries, shared traced-first then oldest order first, capped at each line's quantity.
+ */
+export async function soSiteReceivedByLineFs(tx: Rd, orgId: string, soId: string): Promise<Map<string, string>> {
+  const so = await readSo(tx, orgId, soId);
+  const out = new Map<string, string>();
+  const sos = docs(await getQ(tx, col(orgId, COL.salesOrders).where("projectId", "==", so.projectId).where("status", "in", [...DRIVING_SO]))).sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0) || String(a.number).localeCompare(String(b.number)));
+  const ibs = [...new Set(((so.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId).map((l) => l.itemBrandId as string))];
+  if (!ibs.length) return out;
+  const pms = await Promise.all(ibs.map((ib) => getD(tx, pmRef(orgId, so.projectId, ib))));
+  ibs.forEach((ib, i) => {
+    const pm = readPm(pms[i]!.data());
+    let left = Math.max(0, pmReceivedAtSite(pm) + pm.offsiteClientDelivery - pmReturned(pm));
+    const lines = sos.flatMap((s) => ((s.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId === ib).map((l) => ({ id: l.id as string, qty: (l.quantity ?? 0) as number })));
+    const got = new Map<string, number>();
+    for (const l of lines) {
+      const t = Math.min(left, Math.max(0, pm.traced[l.id] ?? 0), l.qty);
+      got.set(l.id, t);
+      left -= t;
+    }
+    for (const l of lines) {
+      const t = Math.min(left, Math.max(0, l.qty - (got.get(l.id) ?? 0)));
+      got.set(l.id, (got.get(l.id) ?? 0) + t);
+      left -= t;
+    }
+    for (const l of lines) out.set(l.id, dec.qty(got.get(l.id) ?? 0));
+  });
+  return out;
+}
+
+export type SoStatementFs = Awaited<ReturnType<typeof soStatementFs>>;
+
+/** Previous bills, outstanding receivables and (always 0) recoverable advance for an order, excluding one bill. */
+export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], excludeBillId?: string) {
+  const prev = bills.filter((b) => b.status !== "CANCELLED" && b.id !== excludeBillId).sort((a, b) => a.raNumber - b.raNumber);
+  const previousValue = addMoney(Z, ...prev.map((p) => (certified(p.status) ? m2(p.certifiedAmount) : m2(p.claimedAmount))));
+  const previousBilled = addMoney(Z, ...prev.map((p) => m2(p.netPayable)));
+  const settlement = computeRaSettlement(await readSettlementDocs(tx, orgId, so.projectId));
+  const previousOutstanding = addMoney(Z, ...prev.map((p) => {
+    const b = settlement.bills.get(p.id);
+    return b ? max0m(subMoney(b.due, b.paid)) : m2(p.netPayable);
+  }));
+  const receivedToDate = addMoney(Z, ...[...settlement.bills.values()].filter((b) => b.soId === so.id).map((b) => b.paid), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
+  // Client money settles running bills automatically (oldest first, advance included): no advance recovery on bills.
+  return { prev, previousValue, previousBilled, previousOutstanding, receivedToDate, advanceReceived: "0.00", advanceAvailable: "0.00", hasFinal: prev.some((p) => p.isFinal), settlement };
+}
+
+function deductions(o: { gross: string; gst: string; retentionPct: string; otherDeductions: string; advanceRecovery: string | null; advanceAvailable: string; advanceReceived: string; soTaxable: string; isFinal: boolean }) {
+  const retention = pctOf(o.gross, o.retentionPct);
+  let advance: string;
+  if (o.advanceRecovery !== null) {
+    if (cmpMoney(o.advanceRecovery, o.advanceAvailable) > 0) throw new ValidationError(`Advance recovery cannot exceed the advance still to recover (${o.advanceAvailable}).`, { advanceRecovery: `Max ${o.advanceAvailable}.` });
+    advance = fmtMoney(money(o.advanceRecovery));
+  } else if (o.isFinal || cmpMoney(o.soTaxable, Z) <= 0) {
+    advance = o.advanceAvailable;
+  } else {
+    const share = fmtMoney(divRound(money(o.advanceReceived) * money(o.gross), money(o.soTaxable)));
+    advance = cmpMoney(share, o.advanceAvailable) > 0 ? o.advanceAvailable : share;
+  }
+  const net = subMoney(subMoney(subMoney(addMoney(o.gross, o.gst), retention), advance), o.otherDeductions);
+  if (cmpMoney(net, Z) < 0) throw new ValidationError("Deductions exceed the bill value. Reduce the deductions.", { otherDeductions: "Too high." });
+  return { retention, advance, net };
+}
+
+type Data = ReturnType<typeof soRunningBillSchema.parse>;
+
+async function build(tx: Transaction, so: D, bills: D[], data: Data, excludeBillId?: string) {
+  const orgId = so.organizationId as string;
+  const pos = await positions(tx, orgId, so, bills, excludeBillId);
+  const st = await soStatementFs(tx, orgId, so, bills, excludeBillId);
+  if (st.hasFinal) throw new ValidationError("The final running bill for this sales order has already been raised.");
+  const overrides = new Map((data.lines ?? []).map((l) => [l.soLineId, l.claimedQty]));
+  for (const id of overrides.keys()) if (!pos.some((p) => p.soLineId === id)) throw new ValidationError("A line does not belong to this sales order.");
+  const lines = pos.map((p, i) => {
+    const def = p.kind === "MATERIAL" || data.isFinal ? p.billable : Z;
+    const qty = overrides.get(p.soLineId) ?? def;
+    if (cmpQty(qty, p.billable) > 0) {
+      const why = p.kind === "MATERIAL" ? `delivered ${p.delivered}, contract ${p.contractQty}, already billed ${p.billed}` : `contract ${p.contractQty}, already billed ${p.billed}`;
+      throw new ValidationError(`Line ${p.lineNo} (${p.description}): only ${p.billable} ${p.unit} can be billed now (${why}).`, { [`lines.${i}.claimedQty`]: `Max ${p.billable}.` });
+    }
+    return { soLineId: p.soLineId, contractQty: p.contractQty, prevCertifiedQty: p.billed, deliveredQty: p.delivered, rate: p.rate, gstRate: p.gstRate, claimedQty: qty, claimedAmount: qtyTimesRate(qty, p.rate) };
+  });
+  const current = lines.filter((l) => cmpQty(l.claimedQty, Z) > 0);
+  const credit = data.isFinal ? shortageCredit(pos) : { amount: "0.00", note: null as string | null };
+  if (!current.length && cmpMoney(credit.amount, Z) > 0) throw new ValidationError(`Nothing is left to bill, so there is no final bill to carry the shortage credit (${credit.amount}). ${credit.note} Raise a credit note for it from Credit / debit notes.`, { lines: "Nothing to bill." });
+  if (!current.length) throw new ValidationError("Nothing new to bill: no delivered material or service quantity is left unbilled on this sales order.", { lines: "Nothing to bill." });
+  const kept = lines.filter((l) => cmpQty(l.claimedQty, Z) > 0 || cmpQty(l.prevCertifiedQty, Z) > 0);
+  const gross = addMoney(Z, ...current.map((l) => l.claimedAmount));
+  const gst = addMoney(Z, ...current.map((l) => pctOf(l.claimedAmount, l.gstRate)));
+  const amounts = deductions({ gross, gst, retentionPct: data.retentionPct, otherDeductions: data.otherDeductions, advanceRecovery: data.advanceRecovery, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable: m2(so.taxable), isFinal: data.isFinal });
+  return { lines: kept, gross, gst, amounts, st, credit };
+}
+
+export const lineDoc = (l: { soLineId: string | null; clientPoLineId?: string | null; deliveredQty: string; contractQty: string; prevCertifiedQty: string; rate: string; gstRate: string; claimedQty: string; claimedAmount: string; measurementRef?: string | null; remarks?: string | null }, id?: string) => ({
+  id: id ?? newId(),
+  soLineId: l.soLineId,
+  clientPoLineId: l.clientPoLineId ?? null,
+  deliveredQty: enc.qty(l.deliveredQty),
+  contractQty: enc.qty(l.contractQty),
+  prevCertifiedQty: enc.qty(l.prevCertifiedQty),
+  rate: enc.rate(l.rate),
+  gstRate: enc.pct(l.gstRate),
+  claimedQty: enc.qty(l.claimedQty),
+  claimedAmount: enc.money(l.claimedAmount),
+  certifiedQty: null as number | null,
+  certifiedAmount: null as number | null,
+  measurementRef: l.measurementRef ?? null,
+  remarks: l.remarks ?? null,
+});
+
+const DAY = 86_400_000;
+const plusDay = (s: string) => new Date(new Date(`${s}T00:00:00Z`).getTime() + DAY).toISOString().slice(0, 10);
+
+export const generateSoRunningBill: Api["generateSoRunningBill"] = async (actor, input) => {
+  requirePermission(actor, "rabill.manage");
+  const data = parseInput(soRunningBillSchema, input);
+  const orgId = actor.organizationId;
+  const visible = await requiredScopeFilter(actor);
+  const result = await adminDb().runTransaction(async (tx) => {
+    const soRef = ref(orgId, COL.salesOrders, data.soId);
+    const soSnap = await tx.get(soRef);
+    if (!soSnap.exists || !visible(soSnap.get("projectId"))) throw new NotFoundError("Sales order");
+    const so: D = { ...soSnap.data()!, id: soSnap.id };
+    if (!(DRIVING_SO as readonly string[]).includes(so.status)) throw new ValidationError("Running bills can only be raised on an approved sales order.");
+    if (so.clientPoId) {
+      const legacy = docs(await tx.get(col(orgId, COL.raBills).where("clientPoId", "==", so.clientPoId))).find((b) => b.status !== "CANCELLED");
+      if (legacy) throw new ValidationError(`${so.number}'s client PO is already billed on its own running bills (RA-${legacy.raNumber}, ${legacy.number}). Continue billing there so the contract keeps one cumulative statement.`);
+    }
+    const bills = docs(await tx.get(col(orgId, COL.raBills).where("soId", "==", so.id)));
+    const draft = bills.find((b) => b.status === "DRAFT") ?? null;
+    const { lines, gross, gst, amounts, st, credit } = await build(tx, so, bills, data, draft?.id);
+    const userNotes = data.deductionNotes?.replace(/\s*Shortage \/ damage credit[\s\S]*$/, "").trim() || null;
+    const today = startOfToday().toISOString().slice(0, 10);
+    const others = bills.filter((b) => b.status !== "CANCELLED" && b.id !== draft?.id).sort((a, b) => b.raNumber - a.raNumber);
+    const billDate = data.billDate ?? draft?.billDate ?? today;
+    const periodTo = data.periodTo ?? billDate;
+    const nextFrom = others.length ? plusDay(others[0]!.periodTo) : (so.orderDate as string);
+    const periodFrom = data.periodFrom ?? draft?.periodFrom ?? (nextFrom > periodTo ? periodTo : nextFrom);
+    if (periodTo < periodFrom) throw new ValidationError("The period ends before it starts.", { periodTo: "Before period start." });
+    const header = {
+      billDate,
+      periodFrom,
+      periodTo,
+      taxMode: so.taxMode ?? "INTRA",
+      claimedAmount: enc.money(gross),
+      retentionPct: enc.pct(data.retentionPct),
+      retentionAmount: enc.money(amounts.retention),
+      advanceRecovery: enc.money(amounts.advance),
+      otherDeductions: enc.money(data.otherDeductions),
+      shortageCredit: enc.money(credit.amount),
+      deductionNotes: [userNotes, credit.note].filter(Boolean).join(" ") || null,
+      gstAmount: enc.money(gst),
+      netPayable: enc.money(amounts.net),
+      remarks: data.remarks,
+      isFinal: data.isFinal,
+      previousValue: enc.money(st.previousValue),
+      previousBilled: enc.money(st.previousBilled),
+      previousOutstanding: enc.money(st.previousOutstanding),
+      receivedToDate: enc.money(st.receivedToDate),
+    };
+    const lineDocs = lines.map((l) => lineDoc(l));
+    if (draft) {
+      tx.update(ref(orgId, COL.raBills, draft.id), { ...header, lines: lineDocs, ...bump() });
+      auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "rabill.updated", entityType: "ra_bill", entityId: draft.id, projectId: so.projectId, summary: `Refreshed draft ${draft.number} (RA-${draft.raNumber}) on ${so.number}: this bill ₹${gross}, cumulative ₹${addMoney(st.previousValue, gross)}` });
+      return { id: draft.id, number: draft.number as string, consolidated: true };
+    }
+    const raNumber = Math.max((so.raSeq ?? 0) as number, ...bills.map((b) => b.raNumber as number), 0) + 1;
+    const guard = await claimUnique(tx, orgId, "ra_so", `${so.id}:${raNumber}`, so.id, () => new ConflictError("Another running bill was created for this order at the same time. Try again."));
+    const number = await allocateDocNumber(tx, orgId, "RAB", new Date(`${billDate}T00:00:00Z`));
+    const id = newId();
+    guard();
+    tx.update(soRef, { raSeq: raNumber });
+    tx.create(ref(orgId, COL.raBills, id), {
+      organizationId: orgId,
+      number,
+      raNumber,
+      projectId: so.projectId,
+      clientPoId: null,
+      soId: so.id,
+      partyId: so.partyId,
+      ...header,
+      status: "DRAFT",
+      certifiedAmount: 0,
+      engineerCertifiedById: null,
+      engineerCertifiedAt: null,
+      clientCertRef: null,
+      clientCertDate: null,
+      certifiedById: null,
+      disputeNote: null,
+      statusNote: null,
+      version: 1,
+      createdById: actor.id,
+      submittedById: null,
+      submittedAt: null,
+      lines: lineDocs,
+      createdAt: nowTs(),
+      updatedAt: nowTs(),
+    });
+    auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "rabill.created", entityType: "ra_bill", entityId: id, projectId: so.projectId, summary: `Prepared RA-${raNumber} (${number}) on ${so.number}: this bill ₹${gross}, cumulative ₹${addMoney(st.previousValue, gross)}, previous outstanding ₹${st.previousOutstanding}` });
+    return { id, number, consolidated: false };
+  });
+  return result;
+};
+
+/** Certification amounts of a sales-order bill (READ phase done by the caller; pure). */
+export function certifySoAmounts(bill: { retentionPct: string; otherDeductions: string; advanceRecovery: string; isFinal: boolean }, st: SoStatementFs, soTaxable: string, certifiedLines: { amount: string; gstRate: string }[], otherDeductions: string) {
+  const gross = addMoney(Z, ...certifiedLines.map((c) => c.amount));
+  const gst = addMoney(Z, ...certifiedLines.map((c) => pctOf(c.amount, c.gstRate)));
+  const keepAdvance = cmpMoney(bill.advanceRecovery, st.advanceAvailable) <= 0 ? bill.advanceRecovery : st.advanceAvailable;
+  const amounts = deductions({ gross, gst, retentionPct: bill.retentionPct, otherDeductions, advanceRecovery: keepAdvance, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable, isFinal: bill.isFinal });
+  return { gross, gst, amounts, statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate } };
+}
+
+export const soRunningBillPreview: Api["soRunningBillPreview"] = async (actor, soId) => {
+  requirePermission(actor, "rabill.view");
+  const orgId = actor.organizationId;
+  const visible = await requiredScopeFilter(actor);
+  const so = await readSo(null, orgId, soId);
+  if (!visible(so.projectId)) throw new NotFoundError("Sales order");
+  const bills = await readSoBills(null, orgId, soId);
+  const draft = bills.find((b) => b.status === "DRAFT") ?? null;
+  const lines = await positions(null, orgId, so, bills, draft?.id);
+  const st = await soStatementFs(null, orgId, so, bills, draft?.id);
+  const credit = shortageCredit(lines);
+  return {
+    draft: draft ? { id: draft.id, number: draft.number as string } : null,
+    lines,
+    statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate, advanceAvailable: st.advanceAvailable, hasFinal: st.hasFinal, finalShortageCredit: credit.amount, finalShortageNote: credit.note },
+    previousBills: st.prev.map((p) => ({ id: p.id, number: p.number as string, raNumber: p.raNumber as number, status: p.status as string, billDate: new Date(`${p.billDate}T00:00:00Z`).toISOString(), netPayable: m2(p.netPayable) })),
+  } as unknown as Awaited<ReturnType<Api["soRunningBillPreview"]>>;
+};
+
+/** Previous bills of the same order with what is still outstanding on each (bill page / PDF). */
+export async function previousBillsWithOutstandingFs(orgId: string, soId: string, beforeRaNumber: number) {
+  const so = await readSo(null, orgId, soId);
+  const bills = (await readSoBills(null, orgId, soId)).filter((b) => b.status !== "CANCELLED" && b.raNumber < beforeRaNumber).sort((a, b) => a.raNumber - b.raNumber);
+  if (!bills.length) return [];
+  const settlement = computeRaSettlement(await readSettlementDocs(null, orgId, so.projectId));
+  return bills.map((b) => {
+    const st = settlement.bills.get(b.id);
+    return { id: b.id, number: b.number as string, raNumber: b.raNumber as number, billDate: new Date(`${b.billDate}T00:00:00Z`).toISOString(), netPayable: m2(b.netPayable), received: st?.paid ?? "0.00", outstanding: st ? max0m(subMoney(st.due, st.paid)) : m2(b.netPayable) };
+  });
+}
+
+

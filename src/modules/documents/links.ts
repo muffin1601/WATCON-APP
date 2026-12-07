@@ -19,7 +19,7 @@ export const ENTITY_ROUTES = {
   client_po: { label: "Client PO", path: "/client-pos" },
   sales_order: { label: "Sales order", path: "/sales-orders" },
   ra_bill: { label: "Running bill", path: "/running-bills" },
-  client_invoice: { label: "Client invoice", path: "/client-invoices" },
+  client_invoice: { label: "Tally invoice record", path: "/invoice-records" },
   stock_count: { label: "Stock count", path: "/stock/counts" },
   reservation: { label: "Reservation", path: null },
   stock: { label: "Stock entry", path: null },

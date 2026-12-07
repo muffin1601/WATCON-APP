@@ -15,17 +15,16 @@ const id = (v: string | string[] | undefined) => (typeof v === "string" && /^[0-
 
 export default async function NewNotePage({ searchParams }: PageProps<"/notes/new">) {
   const user = await requireUser();
-  if (!can(user, "bills.manage") && !can(user, "invoice.manage")) redirect("/dashboard?denied=1");
+  if (!can(user, "bills.manage")) redirect("/dashboard?denied=1");
   const sp = await searchParams;
   const lockedProjectId = id(sp.projectId);
-  const [{ bills, invoices }, projects] = await Promise.all([noteTargets(user, lockedProjectId), lockedProjectId ? listProjectOptions(user, { forTaskCreation: true }) : Promise.resolve([])]);
+  const [{ bills }, projects] = await Promise.all([noteTargets(user, lockedProjectId), lockedProjectId ? listProjectOptions(user, { forTaskCreation: true }) : Promise.resolve([])]);
   const project = projects.find((p) => p.id === lockedProjectId) ?? null;
   const billId = id(sp.billId);
-  const invoiceId = id(sp.invoiceId);
   return (
     <>
       <PageHeader title="New credit / debit note" description={`${project ? `For project ${project.code} – ${project.name}. ` : ""}The note is saved as a draft; it reduces the balance only after an approver approves it.`} breadcrumbs={project ? payablesCrumbs(project, "notes", "New note") : [{ label: "Credit & debit notes", href: "/notes" }, { label: "New" }]} />
-      <NoteForm bills={bills} invoices={invoices} initialBillId={billId && bills.some((b) => b.id === billId) ? billId : null} initialInvoiceId={invoiceId && invoices.some((i) => i.id === invoiceId) ? invoiceId : null} today={startOfToday().toISOString().slice(0, 10)} />
+      <NoteForm bills={bills} initialBillId={billId && bills.some((b) => b.id === billId) ? billId : null} today={startOfToday().toISOString().slice(0, 10)} />
     </>
   );
 }

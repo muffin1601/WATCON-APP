@@ -23,7 +23,7 @@ type Values = { projectId: string | null; prId: string | null; title: string; de
 
 export const emptyRfqLine = (): RfqLineValue => ({ key: newId(), itemBrandId: null, quantity: "", acceptableBrands: "", specifications: "", prLineId: null });
 
-export function RfqForm({ initial, lockProject, prNumber, suppliers, projects, locations, options }: { initial: Values; lockProject: boolean; prNumber?: string | null; suppliers: PartyOpt[]; projects: ProjectOpt[]; locations: LocOpt[]; options: ItemBrandOpt[] }) {
+export function RfqForm({ initial, lockProject, suppliers, projects, locations, options }: { initial: Values; lockProject: boolean; prNumber?: string | null; suppliers: PartyOpt[]; projects: ProjectOpt[]; locations: LocOpt[]; options: ItemBrandOpt[] }) {
   const router = useRouter();
   const siteOf = (pid: string | null) => locations.find((l) => l.type === "SITE" && l.status === "ACTIVE" && l.projectId === pid)?.id ?? null;
   const [v, setV] = useState({ ...initial, deliveryLocationId: initial.deliveryLocationId ?? siteOf(initial.projectId), lines: initial.lines.length ? initial.lines : [emptyRfqLine()], deliveryAddress: "", paymentTerms: "", freightTerms: "", taxTerms: "", validityDays: "30", specifications: "" });
@@ -70,7 +70,6 @@ export function RfqForm({ initial, lockProject, prNumber, suppliers, projects, l
           ) : (
             <SingleSelect id="rfq-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => set({ projectId: x, deliveryLocationId: siteOf(x) })} placeholder="Select project" allowClear={false} invalid={!!errors.projectId} />
           )}
-          {prNumber && <p className="mt-1 text-xs text-muted-foreground">From requisition {prNumber}</p>}
         </Field>
         <Field id="rfq-location" label="Deliver to" error={errors.deliveryLocationId} help="Defaults to the project's site store.">
           <SingleSelect id="rfq-location" options={locs.map((l) => ({ value: l.id, label: l.name, hint: l.type === "SITE" ? "Site store" : "Warehouse" }))} value={v.deliveryLocationId} onChange={(x) => set({ deliveryLocationId: x })} placeholder={v.projectId ? "Project site store" : "Select the project first"} disabled={!v.projectId} />

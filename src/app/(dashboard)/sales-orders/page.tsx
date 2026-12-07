@@ -43,7 +43,7 @@ export default async function SalesOrdersPage({ searchParams }: PageProps<"/sale
         }
       />
       {result.pendingAmendments > 0 && (
-        <p className="mb-4 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+        <p className="mb-4 flex items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
           <GitPullRequestArrow className="size-4" /> {result.pendingAmendments} amendment request{result.pendingAmendments === 1 ? "" : "s"} waiting for a Super Admin. Orders with a pending request are flagged in the list.
         </p>
       )}

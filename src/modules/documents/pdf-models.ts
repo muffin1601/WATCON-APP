@@ -1,6 +1,5 @@
 import "server-only";
 import type { PdfColumn, PdfDoc } from "@/components/documents/pdf/types";
-import { db } from "@/lib/db";
 import { NotFoundError } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import { amountInWords, cmpQty, subQty } from "@/lib/money";
@@ -17,7 +16,12 @@ type Builder = (actor: Actor, id: string) => Promise<PdfDoc>;
 /** Full party card for the letter (legal name, contact person, PIN) — getters select only a few fields. */
 export async function loadParty(organizationId: string, partyId: string | null | undefined) {
   if (!partyId) return null;
-  return db.party.findFirst({ where: { id: partyId, organizationId }, select: { name: true, legalName: true, address: true, city: true, pincode: true, gstin: true, stateCode: true, phone: true, email: true, contactPerson: true, pan: true } });
+  const { ref } = await import("@/lib/firebase/store");
+  const { COL } = await import("@/lib/firebase/paths");
+  const d = (await ref(organizationId, COL.parties, partyId).get()).data();
+  if (!d) return null;
+  const s = (v: unknown) => (typeof v === "string" && v !== "" ? v : null);
+  return { name: d.name as string, legalName: s(d.legalName), address: s(d.address), city: s(d.city), pincode: s(d.pincode), gstin: s(d.gstin), stateCode: s(d.stateCode), phone: s(d.phone), email: s(d.email), contactPerson: s(d.contactPerson), pan: s(d.pan) };
 }
 
 const sub = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ") || null;
@@ -26,7 +30,6 @@ const BUILDERS: Record<string, () => Promise<Builder>> = {
   client_po: async () => (await import("@/modules/sales/pdf")).clientPoPdf,
   sales_order: async () => (await import("@/modules/sales/pdf")).salesOrderPdf,
   ra_bill: async () => (await import("@/modules/sales/pdf")).raBillPdf,
-  client_invoice: async () => (await import("@/modules/sales/pdf")).clientInvoicePdf,
   client_quotation: async () => (await import("@/modules/sales/pdf")).quotationPdf,
   supplier_bill: async () => (await import("@/modules/payables/pdf")).supplierBillPdf,
   payment: async () => (await import("@/modules/payables/pdf")).paymentPdf,
@@ -113,43 +116,6 @@ const BUILDERS: Record<string, () => Promise<Builder>> = {
           { label: "Prepared by", name: po.createdBy.fullName, date: signDate(po.createdAt) },
           { label: "Approved by", name: po.approvedBy?.fullName ?? null, date: signDate(po.approvedAt), note: po.approvedBy ? "Approved in ERP" : null, company: true },
           { label: "Supplier acceptance", note: "Sign, stamp & return a copy" },
-        ],
-      };
-    };
-  },
-
-  // ───────────── Purchase requisition ─────────────
-  purchase_requisition: async () => {
-    const { getPr } = await import("@/modules/procurement/pr");
-    return async (actor, id) => {
-      const { pr } = await getPr(actor, id);
-      return {
-        docType: "PR",
-        title: "Purchase Requisition",
-        number: pr.number,
-        date: formatDate(pr.createdAt),
-        ...docState(pr.status, { pending: ["SUBMITTED"] }),
-        org: await loadPdfOrg(actor.organizationId),
-        panels: [
-          { title: "Project", heading: projectLabel(pr.project) ?? "General stock (no project)", fields: [{ label: "Deliver to", value: pr.deliveryLocation?.name }] },
-          { title: "Requested", heading: pr.createdBy.fullName, fields: [{ label: "Required by", value: formatDate(pr.requiredBy), strong: true }, { label: "Raised on", value: formatDate(pr.createdAt) }] },
-        ],
-        tableTitle: "Materials required",
-        columns: [
-          { key: "n", label: "S.No", width: 5, align: "center" },
-          { key: "code", label: "Item code", width: 11 },
-          { key: "item", label: "Item", width: 32 },
-          { key: "brand", label: "Brand", width: 14 },
-          { key: "qty", label: "Qty", width: 10, align: "right" },
-          { key: "unit", label: "Unit", width: 7 },
-          { key: "ordered", label: "Ordered", width: 9, align: "right" },
-          { key: "by", label: "Needed by", width: 12 },
-        ],
-        rows: pr.lines.map((l) => ({ n: String(l.lineNo), code: l.itemBrand.item.code, item: { text: l.itemBrand.item.name, sub: l.notes }, brand: l.itemBrand.brand.name, qty: qty(l.quantity), unit: l.itemBrand.item.unit, ordered: qty(l.orderedQty), by: formatDate(l.requiredBy) })),
-        sections: pr.purpose ? [{ title: "Purpose", body: pr.purpose }] : [],
-        signatures: [
-          { label: "Requested by", name: pr.createdBy.fullName, date: signDate(pr.createdAt) },
-          { label: "Approved by", name: pr.approvedBy?.fullName ?? null, date: signDate(pr.approvedAt), note: pr.approvedBy ? "Approved in ERP" : null },
         ],
       };
     };
@@ -287,7 +253,7 @@ const BUILDERS: Record<string, () => Promise<Builder>> = {
       const st = docState(c.status);
       const received = c.lines.some((l) => !isZero(l.receivedQty));
       // Receiver of record: the challan's own entry, else the posted site receipt against it.
-      const siteGrn = received && !c.receiverName ? await db.grn.findFirst({ where: { organizationId: actor.organizationId, challanId: c.id, status: "POSTED" }, select: { receivedByName: true, receiptDate: true, createdBy: { select: { fullName: true } } }, orderBy: { receiptDate: "desc" } }) : null;
+      const siteGrn = received && !c.receiverName ? await postedSiteReceipt(actor.organizationId, c.id) : null;
       return {
         docType: "DC",
         title: titles[c.type] ?? "Delivery Challan",
@@ -338,6 +304,26 @@ const BUILDERS: Record<string, () => Promise<Builder>> = {
   },
 };
 
+/** Latest posted site receipt of a challan (who received it at site). */
+async function postedSiteReceipt(organizationId: string, challanId: string): Promise<{ receivedByName: string | null; receiptDate: Date; createdBy: { fullName: string } } | null> {
+  const { col, toDateReq } = await import("@/lib/firebase/store");
+  const { COL } = await import("@/lib/firebase/paths");
+  const { usersById } = await import("@/lib/firebase/masters");
+  const snap = await col(organizationId, COL.grns).where("challanId", "==", challanId).where("status", "==", "POSTED").get();
+  const g = snap.docs.map((d) => d.data()).sort((a, b) => String(b.receiptDate).localeCompare(String(a.receiptDate)))[0];
+  if (!g) return null;
+  const users = await usersById(organizationId);
+  return { receivedByName: g.receivedByName ?? null, receiptDate: toDateReq(g.receiptDate), createdBy: { fullName: users.get(g.createdById)?.fullName ?? "—" } };
+}
+
+/** Attachment names for the PDF footer (live files, oldest first). */
+async function firestoreFileNames(organizationId: string, type: string, id: string): Promise<{ fileName: string; category: string }[]> {
+  const { col } = await import("@/lib/firebase/store");
+  const { COL } = await import("@/lib/firebase/paths");
+  const snap = await col(organizationId, COL.attachments).where("entityType", "==", type).where("entityId", "==", id).where("deleted", "==", false).orderBy("createdAt", "desc").limit(30).get();
+  return snap.docs.map((d) => ({ fileName: d.get("fileName") as string, category: d.get("category") as string })).reverse();
+}
+
 export function registerPdfBuilder(type: string, loader: () => Promise<Builder>) {
   BUILDERS[type] = loader;
 }
@@ -347,7 +333,7 @@ export async function buildPdfModel(actor: Actor, type: string, id: string): Pro
   const loader = BUILDERS[type];
   if (!loader || !/^[0-9a-f-]{36}$/i.test(id)) throw new NotFoundError("Document");
   const doc = await (await loader())(actor, id);
-  const files = await db.attachment.findMany({ where: { organizationId: actor.organizationId, entityType: type, entityId: id, deletedAt: null }, select: { fileName: true, category: true }, orderBy: { createdAt: "asc" }, take: 30 });
+  const files = await firestoreFileNames(actor.organizationId, type, id);
   if (files.length) doc.attachments = [...(doc.attachments ?? []), ...files.map((f) => `${humanize(f.category)}: ${f.fileName}`)];
   return doc;
 }

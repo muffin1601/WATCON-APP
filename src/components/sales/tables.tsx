@@ -1,6 +1,6 @@
 "use client";
 
-import { FileSignature, FileText, ReceiptIndianRupee, ScrollText } from "lucide-react";
+import { FileSignature, FileText, ScrollText } from "lucide-react";
 import Link from "next/link";
 import { DocStatusBadge, Money, ToneBadge } from "@/components/commercial/ui";
 import { EmptyState } from "@/components/shared/states";
@@ -14,7 +14,7 @@ const projectCell = (p: Proj) => (
   </Link>
 );
 
-export type CpoRow = { id: string; number: string; clientPoNumber: string; revision: number; status: string; poDate: string; total: string; invoiced: string; party: { id: string; name: string }; project: Proj };
+export type CpoRow = { id: string; number: string; clientPoNumber: string; revision: number; status: string; poDate: string; total: string; party: { id: string; name: string }; project: Proj };
 
 export function CpoTable({ rows }: { rows: CpoRow[] }) {
   const columns: DataTableColumn<CpoRow>[] = [
@@ -23,7 +23,6 @@ export function CpoTable({ rows }: { rows: CpoRow[] }) {
     { id: "client", header: "Client", cell: ({ row }) => row.original.party.name },
     { id: "project", header: "Project", cell: ({ row }) => projectCell(row.original.project) },
     { id: "value", header: "Contract value", className: "text-right", cell: ({ row }) => <Money value={row.original.total} /> },
-    { id: "inv", header: "Invoiced", className: "text-right", cell: ({ row }) => <Money value={row.original.invoiced} muted /> },
     { id: "status", header: "Status", cell: ({ row }) => <DocStatusBadge status={row.original.status} /> },
   ];
   return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} empty={<EmptyState icon={FileSignature} title="No client POs yet" description="Record the client's purchase order / work order to set the contract value and quantities you can bill." />} />;
@@ -68,20 +67,4 @@ export function RaTable({ rows }: { rows: RaRow[] }) {
     { id: "status", header: "Status", cell: ({ row }) => <DocStatusBadge status={row.original.status} /> },
   ];
   return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} empty={<EmptyState icon={ScrollText} title="No running bills" description="Raise a running (RA) bill from an active client PO to claim work done this period." />} />;
-}
-
-export type InvRow = { id: string; number: string; status: string; invoiceDate: string; dueDate: string | null; total: string; net: string; received: string; outstanding: string; party: { id: string; name: string }; project: Proj; overdue: boolean };
-
-export function InvoiceTable({ rows }: { rows: InvRow[] }) {
-  const columns: DataTableColumn<InvRow>[] = [
-    { id: "number", header: "Invoice", cell: ({ row }) => <Link href={`/client-invoices/${row.original.id}`} className="font-medium hover:text-primary hover:underline">{row.original.number}</Link> },
-    { id: "date", header: "Date", cell: ({ row }) => formatDate(row.original.invoiceDate) },
-    { id: "client", header: "Client", cell: ({ row }) => row.original.party.name },
-    { id: "project", header: "Project", cell: ({ row }) => projectCell(row.original.project) },
-    { id: "due", header: "Due", cell: ({ row }) => <span className={row.original.overdue ? "font-medium text-rose-700" : ""}>{formatDate(row.original.dueDate)}{row.original.overdue ? " · overdue" : ""}</span> },
-    { id: "total", header: "Invoice total", className: "text-right", cell: ({ row }) => <Money value={row.original.total} /> },
-    { id: "out", header: "Outstanding", className: "text-right", cell: ({ row }) => (["ISSUED", "PARTIALLY_PAID"].includes(row.original.status) ? <Money value={row.original.outstanding} /> : <span className="text-xs text-muted-foreground">—</span>) },
-    { id: "status", header: "Status", cell: ({ row }) => <DocStatusBadge status={row.original.status} /> },
-  ];
-  return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} empty={<EmptyState icon={ReceiptIndianRupee} title="No client invoices" description="Invoice a certified running bill, delivered sales-order quantities, or contract lines directly." />} />;
 }

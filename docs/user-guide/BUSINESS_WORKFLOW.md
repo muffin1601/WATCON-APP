@@ -8,7 +8,7 @@ Projects → Team Members and Departments → Tasks → progress updates → pro
 
 ## Procurement
 
-Material Planning → Requisitions → Rate Enquiries → Purchase Orders → Site receipts → Supplier Bills → Payments & Receipts.
+Material Planning → Purchase Orders (a Rate Enquiry first is optional) → Site receipts → Supplier Bills → Payments & Receipts.
 
 ## Sales and billing
 
@@ -77,3 +77,15 @@ Use an isolated training application. The trainer needs the required permissions
 18. Open Project Accounts. Check Invoiced / client paid ₹17,700, supplier billed/paid ₹11,800, receivable zero and payable zero. The material margin is ₹5,000 before labour and overheads. Compare the underlying records if any number differs.
 
 19. Complete the assigned tasks. Review open orders, evidence, transit stock and all balances before closing the job. Fully delivered approved Sales Orders can move project status to Completed automatically; that status alone does not prove every bill is paid.
+
+## What you will notice after the move to Firebase
+
+The screens and rules are the same. Only these things are different for people:
+
+1. **First sign-in:** a new employee signs in with the temporary password the Super Admin gave and is asked to choose their own password before anything else opens.
+2. **Photos and files go straight to secure storage.** You will see a progress bar while a receipt photo or a signed challan uploads; on a weak signal it retries by itself. The *Confirm receipt* button only unlocks after every required file has really arrived.
+3. **Projects you are not part of are invisible.** If you open a link to a project, order or receipt you have no access to, you see "Page not found" — ask the Super Admin or the project manager to add you.
+4. **Requisitions no longer exist.** Material Planning goes straight to a Purchase Order. A Rate Enquiry is optional and only compares prices; it never creates extra quantity.
+5. **WATCON does not issue tax invoices.** Make the invoice in Tally, then press *Record invoice* and attach the Tally PDF. Running bills are claims, not invoices.
+6. **Buying is limited to the real shortage.** If a Purchase Order asks for more than the Sales Order still needs (after stock at site, reserved stock, material on order and usable warehouse stock), WATCON refuses it and tells you the number. The same applies to site challans against the Sales Order.
+7. **Support:** if "Something went wrong" appears on a page you should be able to see, tell the Super Admin the time and the page address.

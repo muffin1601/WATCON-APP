@@ -52,7 +52,6 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
   });
   const [milestoneId, setMilestoneId] = useState<string | null>(null);
   const [v, setV] = useState({ invoiceNumber: "", invoiceDate: today, dueDate: "", taxable: "", cgst: "", sgst: "", igst: "", otherAdjustments: "", total: "", remarks: "", reconciliationNote: "" });
-  const [applyAdvance, setApplyAdvance] = useState(true);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -122,7 +121,6 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
         ...v,
         financialYear: fy,
         dueDate: v.dueDate || null,
-        applyAdvance,
         idempotencyKey: key,
       },
       fd,
@@ -134,13 +132,13 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
       return;
     }
     setDirty(false);
-    toast.success(cmpMoney(res.data.advanceApplied, "0") > 0 ? `Invoice ${res.data.number} recorded. ${formatINR(res.data.advanceApplied)} of the client's advance was set against it.` : `Invoice ${res.data.number} recorded.`);
+    toast.success(`Invoice ${res.data.number} recorded.`);
     router.push(`/invoice-records/${res.data.id}`);
   }
 
   return (
     <div className="space-y-4">
-      <FormSection title="1. Sales order" description="Invoice records are recorded against a confirmed sales order. The project and client come from it.">
+      <FormSection title="1. Sales order" description="Tally invoices are recorded against a confirmed sales order. The project and client come from it.">
         <Field id="ti-so" label="Confirmed sales order" required error={errors.soId}>
           <SingleSelect id="ti-so" options={orders.map((o) => ({ value: o.id, label: `${o.number} · ${o.project.code} · ${o.client}` }))} value={order?.id ?? null} onChange={pickOrder} placeholder="Select sales order" />
         </Field>
@@ -206,7 +204,7 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
                             <div className="min-w-0 flex-1">
                               <Link href={`/running-bills/${r.id}`} className="font-medium hover:underline" target="_blank">RA-{r.raNumber} · {r.number}</Link>
                               {r.isFinal && <span className="ml-1 text-xs text-muted-foreground">(final)</span>}
-                              <div className="text-xs text-muted-foreground">Value {formatINR(r.value)} · invoiced {formatINR(r.invoiced)} · {r.legacyInvoice ? `legacy invoice ${r.legacyInvoice}` : `open ${formatINR(r.remaining)}`}</div>
+                              <div className="text-xs text-muted-foreground">Value {formatINR(r.value)} · invoiced {formatINR(r.invoiced)} · open {formatINR(r.remaining)}</div>
                             </div>
                             {checked && (
                               <Input aria-label={`Amount for ${r.number}`} inputMode="decimal" className="w-36 text-right" value={ra[r.id]} onChange={(e) => { setDirty(true); setRa((s) => ({ ...s, [r.id]: e.target.value })); }} aria-invalid={!!errors[`raAllocations`]} />
@@ -225,7 +223,7 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
                 <SingleSelect id="ti-ms" options={advanceMilestones.map((x) => ({ value: x.id, label: `${x.label} · ${formatINR(x.amount)} · open ${formatINR(x.remaining)}` }))} value={milestoneId} onChange={(x) => { setDirty(true); setMilestoneId(x); }} placeholder="Select milestone" />
               </Field>
             )}
-            {basis === "OTHER" && <p className="text-sm text-muted-foreground">Not linked to a running bill or milestone (e.g. an extra item billed in your accounting software). It needs a reconciliation note.</p>}
+            {basis === "OTHER" && <p className="text-sm text-muted-foreground">Not linked to a running bill or milestone (e.g. an extra item billed in Tally). It needs a reconciliation note.</p>}
           </FormSection>
 
           <FormSection title="3. Invoice details" description="Copy every figure exactly as printed on the invoice. WATCON never changes them.">
@@ -279,7 +277,7 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
             </section>
           )}
 
-          <FormSection title="4. Original document" description="Upload the invoice PDF exported from your accounting software, or a clear photo of the signed copy. Required.">
+          <FormSection title="4. Original document" description="Upload the invoice PDF exported from Tally, or a clear photo of the signed copy. Required.">
             <Field id="ti-file" label="Invoice (PDF or image)" required error={errors.document}>
               <Input id="ti-file" type="file" accept="application/pdf,image/*" onChange={(e) => { setDirty(true); setFile(e.target.files?.[0] ?? null); }} />
             </Field>
@@ -287,14 +285,6 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
             <Field id="ti-remarks" label="Remarks" error={errors.remarks}>
               <Textarea id="ti-remarks" rows={2} value={v.remarks} onChange={(e) => set({ remarks: e.target.value })} />
             </Field>
-            {cmpMoney(order.advanceHeld, "0") > 0 && (
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={applyAdvance} onChange={(e) => setApplyAdvance(e.target.checked)} />
-                <span>
-                  Set the client&apos;s advance against this invoice now ({formatINR(order.advanceHeld)} held). <span className="text-muted-foreground">This is not new money — it only moves the advance onto the invoice.</span>
-                </span>
-              </label>
-            )}
           </FormSection>
 
           <div className="flex flex-wrap items-center justify-end gap-3">

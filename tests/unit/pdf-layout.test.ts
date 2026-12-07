@@ -40,6 +40,9 @@ const CASES: [string, () => PdfDoc, { pages: number | [number, number]; landscap
   ["invoice-igst-bank", () => invoiceFixture(), { pages: 1 }],
   ["invoice-draft-no-signature", () => invoiceFixture("DRAFT"), { pages: 1 }],
   ["ra-bill-landscape", raBillFixture, { pages: [1, 2], landscape: true }],
+  // Batch 6 audit: content that ended within 4 pt of the bottom margin used to spill an empty spacer onto a blank second page
+  // (found on a real one-item running bill; with the spacer this 4-row bill rendered 2 pages, without it 1).
+  ["ra-bill-4-items-fits-one-page", () => raBillFixture(4), { pages: 1, landscape: true }],
   ["grn-discrepancies", grnFixture, { pages: 1 }],
   ["challan-issue", challanFixture, { pages: 1 }],
   ["payment-voucher", paymentFixture, { pages: 1 }],

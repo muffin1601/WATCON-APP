@@ -3,7 +3,6 @@ import { formatCode } from "@/lib/codes";
 import { buildTaskSummary, normalizeWhatsAppNumber, whatsappLink } from "@/lib/whatsapp";
 import { projectInputSchema } from "@/modules/projects/validation";
 import { memberCreateSchema } from "@/modules/members/validation";
-import { buildTaskOrderBy, buildTaskWhere } from "@/modules/tasks/filters";
 import { taskInputSchema, taskListQuerySchema } from "@/modules/tasks/validation";
 import { passwordPolicy } from "@/lib/auth/password-policy";
 
@@ -69,22 +68,6 @@ describe("member & password validation", () => {
     expect(r.email).toBe("neha@x.com");
     expect(r.username).toBe("neha.v");
     expect(memberCreateSchema.safeParse({ fullName: "Neha", email: "a@b.co", username: "neha", role: "SUPER_ADMIN", password: "Good-password-1" }).success).toBe(false);
-  });
-});
-
-describe("task filters", () => {
-  const actor = { id: U1, organizationId: "o1", role: "USER" as const, permissions: [] };
-  it("always starts with the visibility scope and AND-s every filter", () => {
-    const today = new Date("2026-11-17T00:00:00Z");
-    const w = buildTaskWhere(actor, { projectId: P, departmentId: U2, status: ["IN_PROGRESS"], overdue: "1", assigned: "unassigned", q: "panel" }, today) as { AND: Record<string, unknown>[] };
-    expect(w.AND[0]).toMatchObject({ organizationId: "o1" });
-    expect(w.AND).toHaveLength(7);
-    expect(w.AND).toContainEqual({ dueDate: { lt: today }, status: { in: ["TODO", "IN_PROGRESS", "BLOCKED"] } });
-    expect(w.AND).toContainEqual({ assignees: { none: {} } });
-  });
-  it("sorts multi-value columns by maintained keys with nulls last and a stable tie-breaker", () => {
-    expect(buildTaskOrderBy("department", "asc")).toEqual([{ departmentSortKey: { sort: "asc", nulls: "last" } }, { code: "asc" }]);
-    expect(buildTaskOrderBy("priority", "desc")).toEqual([{ priority: "desc" }, { code: "asc" }]);
   });
 });
 

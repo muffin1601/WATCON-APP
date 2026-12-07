@@ -168,8 +168,8 @@ export function invoiceFixture(status = "ISSUED"): PdfDoc {
   };
 }
 
-export function raBillFixture(): PdfDoc {
-  const rows = Array.from({ length: 14 }, (_, i) => ({ n: String(i + 1), item: { text: ["Excavation in all soils up to 1.5 m depth", "PCC 1:4:8 below foundation", "RCC M25 for pool shell incl. shuttering", "Waterproofing – crystalline coating", "Supply & laying of pool tiles"][i % 5]!, sub: i % 3 === 0 ? `MB ref: MB-04/p${12 + i}` : null }, unit: ["cum", "cum", "cum", "sqm", "sqm"][i % 5]!, contract: "1200", prev: "400", claim: "250", cum: "650", cert: i % 4 === 3 ? "—" : "240", rate: rate("1850"), amt: rate("444000") }));
+export function raBillFixture(rowCount = 14, withNote = false): PdfDoc {
+  const rows = Array.from({ length: rowCount }, (_, i) => ({ n: String(i + 1), item: { text: ["Excavation in all soils up to 1.5 m depth", "PCC 1:4:8 below foundation", "RCC M25 for pool shell incl. shuttering", "Waterproofing – crystalline coating", "Supply & laying of pool tiles"][i % 5]!, sub: i % 3 === 0 ? `MB ref: MB-04/p${12 + i}` : null }, unit: ["cum", "cum", "cum", "sqm", "sqm"][i % 5]!, contract: "1200", prev: "400", claim: "250", cum: "650", cert: i % 4 === 3 ? "—" : "240", rate: rate("1850"), amt: rate("444000") }));
   return {
     docType: "RAB",
     title: "Running Account Bill",
@@ -205,6 +205,7 @@ export function raBillFixture(): PdfDoc {
       { label: "Net payable", value: rs("6402480"), kind: "net" },
     ],
     amountInWords: amountInWords("6402480"),
+    ...(withNote ? { facts: ["Previous material value","New material value","Cumulative value","Previously billed","Received to date","Previous outstanding","Client advance held"].map((label, i) => ({ label, value: `₹${i},000.00` })), sections: [{ title: "How this bill is calculated", body: "Material dispatched to site on delivery challans (and delivered directly to site), plus services, not billed before, at sales-order rates. Shortages or damage recorded later are deducted on the next bill. Previous outstanding is shown for information only and is not billed again; payments received settle it." }] } : {}),
     signatures: [{ label: "Prepared by", name: "Sana Arif", date: "21 Nov 2026" }, { label: "Reviewed (site engineer)", name: "A. Khan", date: "22 Nov 2026", company: true }, { label: "Client certification", name: "Client Engineer", date: "20 Nov 2026", note: "Certificate CERT-3" }],
   };
 }

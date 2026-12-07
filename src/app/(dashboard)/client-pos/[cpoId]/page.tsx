@@ -55,7 +55,6 @@ export default async function ClientPoPage({ params }: PageProps<"/client-pos/[c
         items={[
           { label: "Contract value", value: formatINR(summary.contract), hint: summary.variation !== "0.00" ? `${formatINR(summary.variation)} variation` : undefined },
           { label: "Certified", value: formatINR(summary.certified) },
-          { label: "Invoiced", value: formatINR(summary.invoiced) },
           { label: "Received", value: formatINR(summary.received), tone: "good" },
           { label: "Outstanding", value: formatINR(summary.outstanding), tone: summary.outstanding !== "0.00" ? "warn" : "default" },
         ]}
@@ -95,7 +94,6 @@ export default async function ClientPoPage({ params }: PageProps<"/client-pos/[c
                     <th className="px-3 py-2 text-right font-medium">Amount</th>
                     <th className="px-3 py-2 text-right font-medium">On orders</th>
                     <th className="px-3 py-2 text-right font-medium">Certified</th>
-                    <th className="px-3 py-2 text-right font-medium">Invoiced</th>
                     <th className="px-3 py-2 text-right font-medium">Billable left</th>
                   </tr>
                 </thead>
@@ -112,7 +110,6 @@ export default async function ClientPoPage({ params }: PageProps<"/client-pos/[c
                       <td className="px-3 py-2 text-right tabular-nums"><Money value={l.total} /></td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.progress.ordered)}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.progress.certified)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.progress.invoiced)}</td>
                       <td className="px-3 py-2 text-right font-medium tabular-nums">{formatQty(l.billable)}</td>
                     </tr>
                   ))}
@@ -163,7 +160,6 @@ export default async function ClientPoPage({ params }: PageProps<"/client-pos/[c
             docs={[
               ...cpo.salesOrders.map((s) => ({ type: "Sales order", id: s.id, number: s.number, status: s.status, href: `/sales-orders/${s.id}`, meta: formatINR(s.total) })),
               ...cpo.raBills.map((r) => ({ type: "Running bill", id: r.id, number: `${r.number} (RA-${r.raNumber})`, status: r.status, href: `/running-bills/${r.id}`, meta: formatINR(r.claimedAmount) })),
-              ...cpo.invoices.map((i) => ({ type: "Invoice", id: i.id, number: i.number, status: i.status, href: `/client-invoices/${i.id}`, meta: formatINR(i.total) })),
             ]}
           />
           <AttachmentsPanel entityType="client_po" entityId={cpo.id} data={files} currentUserId={user.id} defaultCategory="CLIENT_PO" />

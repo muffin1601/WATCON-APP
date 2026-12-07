@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
-import { db, type Prisma } from "@/lib/db";
-import { projectRequiredScoped, projectScoped } from "@/modules/commercial/core";
 import { payablesCrumbs } from "@/components/payables/crumbs";
 import { PaymentForm } from "@/components/payables/payment-form";
 import { PageHeader } from "@/components/shared/page-header";
 import { requirePagePermission } from "@/lib/auth/session";
 import { partyOptions } from "@/modules/parties/service";
 import { outstandingBills } from "@/modules/payables/bills";
-import { outstandingInvoices, paymentDefaultsFor } from "@/modules/payables/payments";
+import { outstandingRaBills, paymentDefaultsFor, paymentSourceOf } from "@/modules/payables/payments";
 import { listProjectOptions } from "@/modules/projects/service";
 import { startOfToday } from "@/modules/tasks/rules";
 
@@ -24,14 +22,14 @@ export default async function NewPaymentPage({ searchParams }: PageProps<"/payme
   const preselect = id(sp.billId) ?? id(sp.invoiceId);
   // Paying a supplier from a purchase order: supplier, project (or general stock) and the PO link come from it.
   const poId = direction === "OUT" ? id(sp.poId) : null;
-  const po = poId ? await db.purchaseOrder.findFirst({ where: { AND: [{ id: poId }, projectScoped(user) as Prisma.PurchaseOrderWhereInput] }, select: { id: true, number: true, partyId: true, projectId: true } }) : null;
+  const po = poId ? await paymentSourceOf(user, "PO", poId) : null;
   if (po) {
     partyId = po.partyId;
     projectId = po.projectId;
   }
   // Receiving from a sales order: client, project and the order link come from it (client PO not needed).
   const soId = direction === "IN" ? id(sp.soId) : null;
-  const so = soId ? await db.salesOrder.findFirst({ where: { AND: [{ id: soId }, projectRequiredScoped(user) as Prisma.SalesOrderWhereInput, { status: { in: ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"] } }] }, select: { id: true, number: true, partyId: true, projectId: true } }) : null;
+  const so = soId ? await paymentSourceOf(user, "SO", soId) : null;
   if (so) {
     partyId = so.partyId;
     projectId = so.projectId;
@@ -45,14 +43,14 @@ export default async function NewPaymentPage({ searchParams }: PageProps<"/payme
   const [parties, projects, openDocs] = await Promise.all([
     partyOptions(user, direction === "OUT" ? "supplier" : "client"),
     listProjectOptions(user, { forTaskCreation: true }),
-    partyId && projectId ? (direction === "OUT" ? outstandingBills(user, partyId, projectId) : outstandingInvoices(user, partyId, projectId, so?.id)) : partyId && po && !po.projectId ? outstandingBills(user, partyId, null, { generalStock: true }) : Promise.resolve([]),
+    partyId && projectId ? (direction === "OUT" ? outstandingBills(user, partyId, projectId) : outstandingRaBills(user, partyId, projectId, so?.id)) : partyId && po && !po.projectId ? outstandingBills(user, partyId, null, { generalStock: true }) : Promise.resolve([]),
   ]);
   const project = projects.find((p) => p.id === projectId) ?? null;
   const tab = direction === "OUT" ? "payments" : "receipts";
   const title = direction === "OUT" ? "Record supplier payment" : "Record client receipt";
   return (
     <>
-      <PageHeader title={title} description={direction === "OUT" ? "Pay approved bills, or record an advance to set against bills later." : "Record money received once: set it against recorded invoice records, or keep it as an advance when no invoice exists yet. TDS deducted by the client counts too."} breadcrumbs={project ? payablesCrumbs(project, tab, "New") : [{ label: "Payments & receipts", href: `/payments?direction=${direction}` }, { label: "New" }]} />
+      <PageHeader title={title} description={direction === "OUT" ? "Pay approved bills, or record an advance to set against bills later." : "Record money received from the client. It pays the project's running bills automatically, oldest first; anything left is kept as an advance. Invoices are records only. TDS deducted by the client counts too."} breadcrumbs={project ? payablesCrumbs(project, tab, "New") : [{ label: "Payments & receipts", href: `/payments?direction=${direction}` }, { label: "New" }]} />
       <PaymentForm
         key={`${partyId}-${projectId}-${po?.id ?? ""}-${so?.id ?? ""}`}
         po={po ? { id: po.id, number: po.number, generalStock: !po.projectId } : null}

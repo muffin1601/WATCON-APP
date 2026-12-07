@@ -4,12 +4,10 @@ import { RelatedDocs } from "@/components/commercial/related-docs";
 import { DetailGrid, DocStatusBadge, Money, Section, ToneBadge } from "@/components/commercial/ui";
 import { ActivityTimeline } from "@/components/documents/activity-timeline";
 import { AttachmentsPanel } from "@/components/documents/attachments-panel";
-import { RecordClientPaymentButton } from "@/components/payables/client-account";
 import { NextStep } from "@/components/procurement/next-step";
 import { projectCrumbs } from "@/components/projects/project-breadcrumbs";
 import { InvoiceRecordActions, RecordCreditNoteDialog } from "@/components/sales/invoice-record-ui";
 import { creditNoteContext } from "@/modules/sales/credit-note-record";
-import { can as canDo } from "@/lib/permissions/definitions";
 import { todayString } from "@/modules/inventory/serialize";
 import { PageHeader } from "@/components/shared/page-header";
 import { requirePagePermission } from "@/lib/auth/session";
@@ -29,7 +27,7 @@ export default async function InvoiceRecordPage({ params }: PageProps<"/invoice-
   const [files, activity] = await Promise.all([listAttachments(user, "client_invoice", inv.id), entityActivity(user, "client_invoice", inv.id)]);
   const hasDiff = cmpMoney(inv.discrepancy, "0") !== 0;
   const live = inv.status !== "CANCELLED";
-  const creditCtx = live && canDo(user, "invoice.manage") && cmpMoney(inv.outstanding, "0") > 0 ? await creditNoteContext(user, { invoiceId: inv.id }) : null;
+  const creditCtx = can.creditNote ? await creditNoteContext(user, { invoiceId: inv.id }) : null;
   const amounts: [string, string][] = [
     ["Taxable amount", inv.taxable],
     ...(cmpMoney(inv.igst, "0") > 0 ? [["IGST", inv.igst] as [string, string]] : [["CGST", inv.cgst] as [string, string], ["SGST", inv.sgst] as [string, string]]),
@@ -43,8 +41,7 @@ export default async function InvoiceRecordPage({ params }: PageProps<"/invoice-
         meta={
           <>
             <DocStatusBadge status={inv.status} />
-            {inv.overdue && <ToneBadge tone="bad">Overdue</ToneBadge>}
-            {hasDiff && live && <ToneBadge tone="warn">Difference reconciled</ToneBadge>}
+                        {hasDiff && live && <ToneBadge tone="warn">Difference reconciled</ToneBadge>}
             <span className="text-sm text-muted-foreground">
               FY {inv.financialYear} · {inv.party.name} · <Money value={inv.total} />
             </span>
@@ -52,18 +49,16 @@ export default async function InvoiceRecordPage({ params }: PageProps<"/invoice-
         }
         actions={
           <>
-            {can.receive && <RecordClientPaymentButton projectId={inv.project.id} partyId={inv.party.id} invoiceId={inv.id} soId={inv.so?.id} variant="default" />}
             {creditCtx && <RecordCreditNoteDialog ctx={creditCtx} presetInvoiceId={inv.id} today={todayString()} />}
             <InvoiceRecordActions id={inv.id} version={inv.version} can={can} />
           </>
         }
       />
-      {live && cmpMoney(inv.outstanding, "0") > 0 && <NextStep tone={inv.overdue ? "warn" : "info"} title={`${formatINR(inv.outstanding)} outstanding`}>{inv.dueDate ? `Due ${formatDate(inv.dueDate)}.` : "No due date set."} Record each payment as it arrives — several payments may settle one invoice.</NextStep>}
-      {live && cmpMoney(inv.outstanding, "0") === 0 && <NextStep tone="done" title="Fully settled" />}
+      {inv.advanceNote && <NextStep tone="warn" title={inv.advanceNote}>This invoice is a reference. Record the client&apos;s payment as a client payment — it is not counted as received until then.</NextStep>}
       {inv.statusNote && <p className="mb-4 rounded-lg border bg-muted/40 px-3 py-2 text-sm">Cancelled: {inv.statusNote}</p>}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="min-w-0 space-y-4 xl:col-span-2">
-          <Section title="Invoice (as in your accounting software)">
+          <Section title="Invoice (as in Tally)">
             <DetailGrid
               items={[
                 { label: "Invoice number", value: <span className="font-semibold">{inv.number}</span> },
@@ -83,9 +78,8 @@ export default async function InvoiceRecordPage({ params }: PageProps<"/invoice-
                   <div key={l} className="flex justify-between"><dt className="text-muted-foreground">{l}</dt><dd className="tabular-nums">{formatINR(v)}</dd></div>
                 ))}
                 <div className="flex justify-between border-t pt-1 text-base font-semibold"><dt>Invoice total</dt><dd className="tabular-nums">{formatINR(inv.total)}</dd></div>
-                <div className="flex justify-between text-xs text-muted-foreground"><dt>Received</dt><dd className="tabular-nums">{formatINR(inv.received)}</dd></div>
-                {cmpMoney(inv.adjusted, "0") > 0 && <div className="flex justify-between text-xs text-muted-foreground"><dt>Credit notes</dt><dd className="tabular-nums">{formatINR(inv.adjusted)}</dd></div>}
-                <div className="flex justify-between font-medium"><dt>Outstanding</dt><dd className="tabular-nums">{formatINR(inv.outstanding)}</dd></div>
+                {cmpMoney(inv.credited, "0") > 0 && <div className="flex justify-between text-xs text-muted-foreground"><dt>Credit notes</dt><dd className="tabular-nums">{formatINR(inv.credited)}</dd></div>}
+                <div className="flex justify-between font-medium"><dt>Value after credit notes</dt><dd className="tabular-nums">{formatINR(inv.balance)}</dd></div>
               </dl>
             </div>
           </Section>
@@ -111,21 +105,6 @@ export default async function InvoiceRecordPage({ params }: PageProps<"/invoice-
               </ul>
             </Section>
           )}
-          <Section title="Payments against this invoice" bodyClassName="p-0">
-            {inv.payments.length === 0 ? (
-              <p className="px-4 py-4 text-sm text-muted-foreground">No payment allocated yet.</p>
-            ) : (
-              <ul className="divide-y text-sm">
-                {inv.payments.map((a) => (
-                  <li key={a.id} className="flex flex-wrap gap-x-4 px-4 py-2">
-                    <Link className="font-medium hover:underline" href={`/payments/${a.payment.id}`}>{a.payment.number}</Link>
-                    <span className="text-muted-foreground">{formatDate(a.payment.paymentDate)} · {a.payment.mode.replace(/_/g, " ").toLowerCase()}{a.payment.reference ? ` · ${a.payment.reference}` : ""}</span>
-                    <span className="ml-auto tabular-nums">{formatINR(a.amount)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Section>
           <ActivityTimeline items={activity} />
         </div>
         <div className="space-y-4">

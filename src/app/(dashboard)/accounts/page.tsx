@@ -34,7 +34,7 @@ export default async function AccountsPage({ searchParams }: PageProps<"/account
     <>
       <PageHeader
         title="Accounts"
-        description="Operational project accounts and party ledgers, built from approved bills, invoices, payments and notes. This is a sub-ledger for tracking, not a general ledger."
+        description="Operational project accounts and party ledgers, built from approved supplier bills, certified running bills, payments and notes. This is a sub-ledger for tracking, not a general ledger."
         breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Accounts" }]}
         actions={can(user, "payments.manage") ? <RecordClientPaymentButton /> : undefined}
       />
@@ -118,7 +118,7 @@ async function Ledger({ user, partyId, projectId }: { user: User; partyId?: stri
         <FilterSelect param="projectId" label="Project" options={projects.map((p) => ({ value: p.id, label: `${p.code} – ${p.name}` }))} />
       </FilterBar>
       {!ledger ? (
-        <EmptyState icon={BookOpen} title="Choose a client or supplier" description="The ledger lists every approved bill, invoice, payment, receipt and note with that party, with a running balance." />
+        <EmptyState icon={BookOpen} title="Choose a client or supplier" description="The ledger lists every approved supplier bill, certified running bill, payment, receipt and note with that party, with a running balance." />
       ) : (
         <Section
           title={`${ledger.party.name}${ledger.party.gstin ? ` · ${ledger.party.gstin}` : ""}`}

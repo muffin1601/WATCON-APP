@@ -23,7 +23,7 @@ export default async function DocumentsPage({ searchParams }: PageProps<"/docume
   const [result, projects] = await Promise.all([listOrgDocuments(user, sp), listProjectOptions(user)]);
   return (
     <>
-      <PageHeader title="Documents" description="Every file attached across your projects — purchase orders, challans, photos, invoices, certifications — with who uploaded and verified it." breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Documents" }]} />
+      <PageHeader title="Documents" description="Every file attached across your projects — purchase orders, challans, photos, bills, certifications — with who uploaded and verified it." breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Documents" }]} />
       <FilterBar params={["q", "projectId", "category", "entityType", "verification"]}>
         <SearchInput placeholder="Search file name or note…" />
         <FilterSelect param="projectId" label="Project" options={projects.map((p) => ({ value: p.id, label: `${p.code} – ${p.name}` }))} />

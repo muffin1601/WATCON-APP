@@ -36,6 +36,8 @@ const isAmount = (s: string) => /^\d{1,14}(\.\d{1,2})?$/.test(s.trim());
  * Supplier payment / client receipt. The party and project are chosen first (the page reloads
  * with them in the URL so the list of open bills / invoices comes from the server); amounts can
  * be split by hand or auto-allocated oldest-due first. Anything left over is kept as an advance.
+ * Client receipts are never split by hand: they pay the project's running bills automatically, oldest
+ * first (the form only previews it); the rest is the client's advance.
  */
 export function PaymentForm({ direction, partyId, projectId, parties, projects, openDocs, preselect, lockProject, today, po = null, so = null }: { direction: "OUT" | "IN"; partyId: string | null; projectId: string | null; parties: PartyOpt[]; projects: ProjectOpt[]; openDocs: OpenDoc[]; preselect: string | null; lockProject: boolean; today: string; po?: { id: string; number: string; generalStock: boolean } | null; so?: { id: string; number: string } | null }) {
   const router = useRouter();
@@ -56,8 +58,6 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
     const g = addMoney(amount || "0", tds || "0");
     setAllocRaw({ [pre.id]: cmpMoney(g, pre.outstanding) >= 0 ? pre.outstanding : g });
   };
-  /** Client receipts: settle invoices now, or keep the whole amount as an advance. */
-  const [settle, setSettle] = useState<"invoices" | "advance">(openDocs.length || pre ? "invoices" : "advance");
   const [proof, setProof] = useState<File | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -84,6 +84,19 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
     }
   }, [alloc]);
   const advance = gross && allocated ? subMoney(gross, allocated) : null;
+  /** Client receipts: preview of the automatic oldest-first settlement of the open running bills. */
+  const preview = (() => {
+    if (out || !gross) return { rows: [] as { id: string; amount: string }[], rest: gross };
+    let left = gross;
+    const rows: { id: string; amount: string }[] = [];
+    for (const d of openDocs) {
+      if (cmpMoney(left, "0") <= 0) break;
+      const take = cmpMoney(left, d.outstanding) >= 0 ? d.outstanding : left;
+      rows.push({ id: d.id, amount: take });
+      left = subMoney(left, take);
+    }
+    return { rows, rest: left };
+  })();
   const over = advance !== null && cmpMoney(advance, "0") < 0;
 
   function autoAllocate() {
@@ -102,7 +115,7 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
 
   async function save() {
     setBusy(true);
-    const allocations = settle === "advance" ? [] : Object.entries(alloc)
+    const allocations = !out ? [] : Object.entries(alloc)
       .filter(([, a]) => a.trim() && Number(a) > 0)
       .map(([documentId, amount]) => ({ documentId, amount: amount.trim() }));
     let fd: FormData | null = null;
@@ -133,7 +146,7 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
     >
       <FormSection title={out ? "1. Who are you paying?" : "1. Who paid you?"} description="A payment belongs to one project and settles that project's documents only.">
         {po && <p className="text-sm sm:col-span-2">Against purchase order <span className="font-medium">{po.number}</span>{po.generalStock ? " — general stock (not charged to a project)" : ""}. Anything not set against its bills stays as an advance on this PO.</p>}
-        {so && <p className="text-sm sm:col-span-2">Against sales order <span className="font-medium">{so.number}</span>. Anything not set against its invoices stays as an advance on this order and is offered against its next invoice.</p>}
+        {so && <p className="text-sm sm:col-span-2">Against sales order <span className="font-medium">{so.number}</span>. It pays this order&apos;s running bills, oldest first; anything left stays as an advance on this order and is used on its next certified bill.</p>}
         <Field id="pay-project" label="Project" required={!po?.generalStock} error={errors.projectId}>
           <SingleSelect id="pay-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={projectId} disabled={lockProject} onChange={(x) => nav({ projectId: x })} placeholder={po?.generalStock ? "General stock" : "Select project"} />
         </Field>
@@ -165,23 +178,55 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
               <Input id="pay-amount" inputMode="decimal" className="text-right text-base font-semibold" value={v.amount} onChange={(e) => { set({ amount: e.target.value }); followAmount(e.target.value, v.tdsAmount); }} aria-invalid={!!errors.amount} />
             </Field>
             {!out && (
-              <Field id="pay-tds" label="TDS deducted by client ₹" error={errors.tdsAmount} help="Counts towards settling the invoice; claim it against Form 26AS.">
+              <Field id="pay-tds" label="TDS deducted by client ₹" error={errors.tdsAmount} help="Counts towards settling the running bills; claim it against Form 26AS.">
                 <Input id="pay-tds" inputMode="decimal" className="text-right" value={v.tdsAmount} onChange={(e) => { set({ tdsAmount: e.target.value }); followAmount(v.amount, e.target.value); }} />
               </Field>
             )}
           </FormSection>
 
           {!out && (
-            <div role="radiogroup" aria-label="Settlement" className="flex flex-wrap gap-2">
-              {([["invoices", "Settle invoices"], ["advance", "Keep as advance (no invoice yet)"]] as const).map(([k, l]) => (
-                <label key={k} className={cn("flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm", settle === k && "border-primary bg-primary/5 font-medium")}>
-                  <input type="radio" name="settle" className="accent-primary" checked={settle === k} onChange={() => { setDirty(true); setSettle(k); }} /> {l}
-                </label>
-              ))}
-            </div>
+            <section className="rounded-xl border bg-card">
+              <div className="border-b px-4 py-3">
+                <h2 className="text-sm font-semibold">3. Running bills this pays</h2>
+                <p className="text-xs text-muted-foreground">Applied automatically to the unpaid certified running bills, oldest first. Whatever is left is kept as the client&apos;s advance and used on the next certified bill. Invoices are records only and are not settled here.</p>
+              </div>
+              {openDocs.length === 0 ? (
+                <p className="px-4 py-6 text-center text-sm text-muted-foreground">No unpaid certified running bills{so ? " on this sales order" : " on this project"}. The whole amount is kept as an advance.</p>
+              ) : (
+                <ul className="divide-y">
+                  {openDocs.map((d) => {
+                    const pays = preview.rows.find((r) => r.id === d.id)?.amount;
+                    return (
+                      <li key={d.id} className={cn("flex flex-wrap items-center gap-3 px-4 py-3 text-sm", pays && "bg-primary/5")}>
+                        <div className="min-w-48 flex-1">
+                          <div className="font-medium">
+                            {d.number}
+                            {d.ref ? <span className="ml-1 text-xs font-normal text-muted-foreground">{d.ref}</span> : null}
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {formatDate(d.date)} · net {formatINR(d.net)} · outstanding {formatINR(d.outstanding)}
+                          </div>
+                        </div>
+                        <span className="tabular-nums">{pays ? formatINR(pays) : "—"}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <div className="space-y-1 border-t px-4 py-3 text-sm">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Total received{v.tdsAmount ? " incl. TDS" : ""}</span>
+                  <span className="tabular-nums">{formatINR(gross)}</span>
+                </div>
+                <div className="flex justify-between font-semibold">
+                  <span>Kept as advance</span>
+                  <span className="tabular-nums">{formatINR(preview.rest)}</span>
+                </div>
+              </div>
+            </section>
           )}
 
-          {(out || settle === "invoices") && (
+          {out && (
           <section className="rounded-xl border bg-card">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
               <div>
@@ -257,7 +302,6 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
             </div>
           </section>
           )}
-          {!out && settle === "advance" && <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm">The whole {formatINR(gross)} is kept as a client advance. Set it against invoices later from the receipt (“Allocate advance”), or recover it on running bills.</p>}
 
           <FormSection title="Remarks & proof">
             <Field id="pay-remarks" label="Remarks" className="sm:col-span-2">

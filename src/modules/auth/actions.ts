@@ -74,7 +74,9 @@ export async function changePasswordAction(input: unknown): Promise<ActionResult
     return { ok: false, error: "Please correct the highlighted fields.", fieldErrors };
   }
   try {
-    await changePassword(user, parsed.data.currentPassword, parsed.data.newPassword);
+    // Firebase revokes every token on a password change and hands back a fresh cookie for this device.
+    const replacement = await changePassword(user, parsed.data.currentPassword, parsed.data.newPassword);
+    if (replacement) await setSessionCookie(replacement);
     return { ok: true, data: undefined };
   } catch (e) {
     return toActionError(e);

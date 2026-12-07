@@ -1,17 +1,15 @@
 "use client";
 
-import { Ban, CheckCircle2, HandCoins, FilePen, FileText, Gavel, Lock, Pencil, ReceiptIndianRupee, RotateCcw, Send, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Ban, CheckCircle2, HandCoins, FilePen, FileText, Gavel, Lock, Pencil, RotateCcw, Send, ThumbsDown, ThumbsUp } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
-import { formatINR } from "@/lib/money";
 import { DocActions, type DocActionDef, type MoreLink } from "@/components/commercial/doc-actions";
 import { requestChangeDef, withRequestChange } from "@/components/commercial/request-change";
 import { Button } from "@/components/ui/button";
 import { callAction } from "@/lib/call-action";
-import { acceptRaBillAction } from "@/modules/sales/invoice-record-actions";
-import { acceptRaBillAndInvoiceAction, prepareRaBillPaymentAction, clientInvoiceActionAction, clientPoActionAction, raBillActionAction, salesOrderActionAction, setMilestoneStatusAction } from "@/modules/sales/actions";
+import { acceptRaBillAction, prepareRaBillPaymentAction, clientPoActionAction, raBillActionAction, salesOrderActionAction, setMilestoneStatusAction } from "@/modules/sales/actions";
 
 const LinkButton = ({ href, icon: Icon, children }: { href: string; icon?: typeof Pencil; children: React.ReactNode }) => (
   <Button asChild size="sm" variant="outline">
@@ -21,11 +19,11 @@ const LinkButton = ({ href, icon: Icon, children }: { href: string; icon?: typeo
   </Button>
 );
 
-type CpoCan = { edit: boolean; submit: boolean; approve: boolean; approveBlockedReason: string | null; amend: boolean; close: boolean; cancel: boolean; salesOrder: boolean; raBill: boolean; invoice: boolean; requestChange?: boolean };
+type CpoCan = { edit: boolean; submit: boolean; approve: boolean; approveBlockedReason: string | null; amend: boolean; close: boolean; cancel: boolean; salesOrder: boolean; raBill: boolean; requestChange?: boolean };
 
 export function CpoActions({ id, version, can }: { id: string; version: number; can: CpoCan }) {
   const defs: DocActionDef[] = [];
-  if (can.submit) defs.push({ key: "submit", label: "Finalize", icon: CheckCircle2, variant: "default", confirm: { title: "Finalize this client PO?", description: "It becomes the active contract: sales orders, running bills and invoices can be raised against it. It can still be amended later from this page (with a reason)." }, success: "Client PO is now active." });
+  if (can.submit) defs.push({ key: "submit", label: "Finalize", icon: CheckCircle2, variant: "default", confirm: { title: "Finalize this client PO?", description: "It becomes the active contract: sales orders and running bills can be raised against it. It can still be amended later from this page (with a reason)." }, success: "Client PO is now active." });
   if (can.approve) {
     defs.push({ key: "approve", label: "Finalize", icon: ThumbsUp, variant: "default", confirm: { title: "Finalize this client PO?", description: "It becomes the active contract." }, success: "Client PO is now active." });
     defs.push({ key: "reject", label: "Return for changes", icon: ThumbsDown, confirm: { title: "Return this client PO for changes?", description: "It goes back for correction.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Returned for changes." });
@@ -34,7 +32,7 @@ export function CpoActions({ id, version, can }: { id: string; version: number; 
     defs.push({ key: "variation", label: "Variation", icon: FilePen, confirm: { title: "Record a variation?", description: "Use this when the client changes scope or quantities. The current contract is saved to history; edit it and finalize again.", noteLabel: "What changed (client's variation reference)", noteRequired: true }, success: "Variation opened — edit and finalize." });
     defs.push({ key: "amend", label: "Amend", icon: FilePen, confirm: { title: "Amend this client PO?", description: "For corrections that are not a scope change. The current version is saved to history; edit it and finalize again.", noteLabel: "Reason", noteRequired: true }, success: "Amendment opened — edit and finalize." });
   }
-  if (can.close) defs.push({ key: "close", label: "Close", icon: Lock, confirm: { title: "Close this contract?", description: "No further orders, bills or invoices can be raised against it.", noteLabel: "Reason", noteRequired: true }, success: "Contract closed." });
+  if (can.close) defs.push({ key: "close", label: "Close", icon: Lock, confirm: { title: "Close this contract?", description: "No further orders or bills can be raised against it.", noteLabel: "Reason", noteRequired: true }, success: "Contract closed." });
   if (can.cancel) defs.push({ key: "cancel", label: "Cancel", icon: Ban, variant: "ghost", confirm: { title: "Cancel this client PO?", description: "Only possible while nothing has been ordered or billed against it.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Client PO cancelled." });
   return (
     <>
@@ -42,14 +40,14 @@ export function CpoActions({ id, version, can }: { id: string; version: number; 
       {can.salesOrder && <LinkButton href={`/sales-orders/new?clientPoId=${id}`} icon={FileText}>Sales order</LinkButton>}
       <DocActions
         actions={can.requestChange ? [...defs, requestChangeDef()] : defs}
-        moreLinks={[...(can.raBill ? [{ label: "Running bill (legacy client PO)", href: `/running-bills/new?clientPoId=${id}` }] : []), ...(can.invoice ? [{ label: "Invoice", href: `/client-invoices/new?clientPoId=${id}` }] : [])]}
+        moreLinks={[...(can.raBill ? [{ label: "Running bill (legacy client PO)", href: `/running-bills/new?clientPoId=${id}` }] : [])]}
         run={withRequestChange("client_po", id, (key, note) => callAction(clientPoActionAction, id, key as never, { version, note }))}
       />
     </>
   );
 }
 
-type SoCan = { edit: boolean; submit: boolean; approve: boolean; approveBlockedReason: string | null; close: boolean; cancel: boolean; deliver: boolean; invoice: boolean; planning: boolean };
+type SoCan = { edit: boolean; submit: boolean; approve: boolean; approveBlockedReason: string | null; close: boolean; cancel: boolean; deliver: boolean; planning: boolean };
 
 export function SoActions({ id, version, projectId, partyId, can, more = [] }: { id: string; version: number; projectId: string; partyId: string; can: SoCan; more?: MoreLink[] }) {
   const defs: DocActionDef[] = [];
@@ -60,7 +58,7 @@ export function SoActions({ id, version, projectId, partyId, can, more = [] }: {
     defs.push({ key: "reject", label: "Return for changes", icon: ThumbsDown, confirm: { title: "Return this sales order for changes?", description: "It goes back for correction.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Returned for changes." });
   }
   if (can.close) defs.push({ key: "close", label: "Close", icon: Lock, confirm: { title: "Close this sales order?", description: "No further deliveries. Material requirements drop to what was actually delivered.", noteLabel: "Reason", noteRequired: true }, success: "Sales order closed." });
-  if (can.cancel) defs.push({ key: "cancel", label: "Cancel", icon: Ban, variant: "ghost", confirm: { title: "Cancel this sales order?", description: "Only possible before anything is delivered or invoiced. Its material requirements are cancelled.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Sales order cancelled." });
+  if (can.cancel) defs.push({ key: "cancel", label: "Cancel", icon: Ban, variant: "ghost", confirm: { title: "Cancel this sales order?", description: "Only possible before anything is delivered. Its material requirements are cancelled.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Sales order cancelled." });
   return (
     <>
       {can.edit && <LinkButton href={`/sales-orders/${id}/edit`} icon={Pencil}>Edit</LinkButton>}
@@ -70,7 +68,6 @@ export function SoActions({ id, version, projectId, partyId, can, more = [] }: {
           ...more,
           ...(can.planning ? [{ label: "Material planning", href: `/projects/${projectId}?tab=planning` }] : []),
           ...(can.deliver ? [{ label: "Deliver to client (challan)", href: `/challans/new?type=CLIENT_DELIVERY&soId=${id}&projectId=${projectId}&partyId=${partyId}` }] : []),
-          ...(can.invoice ? [{ label: "Record invoice", href: `/invoice-records/new?soId=${id}` }] : []),
         ]}
         run={(key, note) => callAction(salesOrderActionAction, id, key as never, { version, note })}
       />
@@ -78,17 +75,14 @@ export function SoActions({ id, version, projectId, partyId, can, more = [] }: {
   );
 }
 
-type RaCan = { edit: boolean; submitReview: boolean; approve: boolean; approveBlockedReason: string | null; returnForCorrection: boolean; dispute: boolean; resubmit: boolean; cancel: boolean; invoice: boolean; requestChange?: boolean; acceptAndInvoice?: boolean; accept?: boolean; recordInvoice?: boolean };
+type RaCan = { edit: boolean; submitReview: boolean; approve: boolean; approveBlockedReason: string | null; returnForCorrection: boolean; dispute: boolean; resubmit: boolean; cancel: boolean; requestChange?: boolean; accept?: boolean };
 
 export function RaActions({ id, version, can }: { id: string; version: number; can: RaCan }) {
-  const router = useRouter();
   const defs: DocActionDef[] = [];
-  const quick: DocActionDef[] = can.acceptAndInvoice
-    ? [{ key: "accept", label: "Client accepted — invoice now", icon: CheckCircle2, variant: "default", confirm: { title: "Client accepted the bill as submitted?", description: "Every line is certified at the claimed quantity, the invoice is created and issued in one step. If the client cut any quantity, use “Record certification” instead.", noteLabel: "Client reference (optional, e.g. email of 12 Nov)", input: true, confirmLabel: "Certify & issue invoice" }, success: "Certified and invoiced." }]
-    : can.accept
-      ? [{ key: "accept", label: "Client accepted", icon: CheckCircle2, variant: "default", confirm: { title: "Client accepted the bill as submitted?", description: "Every line is certified at the claimed quantity. Then make the invoice in your accounting software and use “Record invoice”. If the client cut any quantity, use “Record certification” instead.", noteLabel: "Client reference (optional, e.g. email of 12 Nov)", input: true, confirmLabel: "Certify as claimed" }, success: "Certified as claimed. Make the invoice in your accounting software, then record it." }]
-      : [];
-  const submitToClient = { title: "Submit this bill to the client?", description: "Share the PDF with the client, then record their certification (or certify as claimed) to create the invoice." };
+  const quick: DocActionDef[] = can.accept
+    ? [{ key: "accept", label: "Client accepted", icon: CheckCircle2, variant: "default", confirm: { title: "Client accepted the bill as submitted?", description: "Every line is certified at the claimed quantity and the bill becomes receivable. Client payments then settle it automatically. If the client cut any quantity, use “Record certification” instead.", noteLabel: "Client reference (optional, e.g. email of 12 Nov)", input: true, confirmLabel: "Certify as claimed" }, success: "Certified — the bill is now receivable." }]
+    : [];
+  const submitToClient = { title: "Submit this bill to the client?", description: "Share the PDF with the client, then record their certification (or certify as claimed). The certified amount becomes receivable." };
   if (can.submitReview) defs.push({ key: "submit_review", label: "Submit to client", icon: Send, variant: "default", confirm: submitToClient, success: "Bill submitted to client." });
   if (can.approve) defs.push({ key: "approve", label: "Submit to client", icon: ThumbsUp, variant: "default", confirm: submitToClient, success: "Bill submitted to client." });
   if (can.returnForCorrection) defs.push({ key: "return", label: "Return for correction", icon: RotateCcw, confirm: { title: "Return for correction?", description: "It goes back to draft.", noteLabel: "What needs correcting", noteRequired: true }, success: "Returned to draft." });
@@ -98,38 +92,9 @@ export function RaActions({ id, version, can }: { id: string; version: number; c
   return (
     <>
       {can.edit && <LinkButton href={`/running-bills/${id}/edit`} icon={Pencil}>Edit</LinkButton>}
-      {can.invoice && <LinkButton href={`/client-invoices/new?raBillId=${id}`} icon={ReceiptIndianRupee}>Create invoice</LinkButton>}
-      {can.recordInvoice && <LinkButton href={`/invoice-records/new?raBillId=${id}`} icon={ReceiptIndianRupee}>Record invoice</LinkButton>}
       <DocActions
         actions={[...quick, ...defs, ...(can.requestChange ? [requestChangeDef()] : [])]}
-        run={withRequestChange("ra_bill", id, (key, note) => (key === "accept" ? (can.acceptAndInvoice ? callAction(acceptRaBillAndInvoiceAction, id, { clientCertRef: note, issue: true }) : callAction(acceptRaBillAction, id, { clientCertRef: note })) : callAction(raBillActionAction, id, key as never, { version, note })))}
-        onDone={(key, res) => {
-          if (key !== "accept" || !can.acceptAndInvoice) return;
-          const d = (res as { data?: { invoiceId: string; issueError: string | null } }).data;
-          if (d?.issueError) toast.warning(`Invoice created as draft, not issued: ${d.issueError}`);
-          if (d?.invoiceId) router.push(`/client-invoices/${d.invoiceId}`);
-        }}
-      />
-    </>
-  );
-}
-
-export function InvoiceActions({ id, version, partyId, projectId, can, more = [] }: { id: string; version: number; partyId: string; projectId?: string; can: { issue: boolean; cancel: boolean; receive: boolean; requestChange?: boolean }; more?: MoreLink[] }) {
-  const defs: DocActionDef[] = [];
-  if (can.issue) defs.push({ key: "issue", label: "Issue invoice", icon: CheckCircle2, variant: "default", confirm: { title: "Issue this invoice?", description: "The invoice number is allocated now and the invoice can no longer be edited." }, success: "Invoice issued." });
-  if (can.cancel) defs.push({ key: "cancel", label: "Cancel", icon: Ban, variant: "ghost", confirm: { title: "Cancel this invoice?", description: "Quantities return to the running bill / sales order so they can be invoiced again.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Invoice cancelled." });
-  return (
-    <>
-      {can.receive && <LinkButton href={`/payments/new?direction=IN&partyId=${partyId}&invoiceId=${id}${projectId ? `&projectId=${projectId}` : ""}`} icon={ReceiptIndianRupee}>Record client payment</LinkButton>}
-      <DocActions
-        actions={can.requestChange ? [...defs, requestChangeDef()] : defs}
-        moreLinks={more}
-        run={withRequestChange("client_invoice", id, (key, note) => callAction(clientInvoiceActionAction, id, key as never, { version, note }))}
-        onDone={(key, res) => {
-          if (key !== "issue") return;
-          const adv = (res as { data?: { advance?: { total: string; applied: { receipt: string }[] } | null } }).data?.advance;
-          if (adv && adv.applied.length) toast.info(`${formatINR(adv.total)} of the client's advance (${adv.applied.map((a) => a.receipt).join(", ")}) was set against this invoice.`);
-        }}
+        run={withRequestChange("ra_bill", id, (key, note) => (key === "accept" ? callAction(acceptRaBillAction, id, { clientCertRef: note }) : callAction(raBillActionAction, id, key as never, { version, note })))}
       />
     </>
   );
@@ -159,11 +124,7 @@ export function MilestoneStatusSelect({ id, status, disabled }: { id: string; st
   );
 }
 
-/**
- * "Record client payment" on a running bill. The bill's tax invoice is created / issued behind the scenes
- * (when not done yet), then the payment form opens set to settle it; anything unpaid is carried into the
- * next running bill.
- */
+/** "Record client payment" on a running bill: opens the receipt for its sales order; payments settle running bills automatically. */
 export function RaBillPayButton({ id, label = "Record client payment" }: { id: string; label?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -179,16 +140,8 @@ export function RaBillPayButton({ id, label = "Record client payment" }: { id: s
           toast.error(r.error);
           return;
         }
-        const d = (r as { data: { invoiceId: string | null; projectId: string; partyId: string; soId: string | null; paidFromAdvance?: boolean; invoiceNumber?: string | null } }).data;
-        if (d.paidFromAdvance) {
-          setBusy(false);
-          toast.success(`Invoice ${d.invoiceNumber ?? ""} is fully paid from the client's advance — nothing more to record.`);
-          router.refresh();
-          return;
-        }
-        // No open invoice for this bill yet: the money is received against the sales order (an advance).
+        const d = (r as { data: { projectId: string; partyId: string; soId: string | null } }).data;
         const qs = new URLSearchParams({ direction: "IN", projectId: d.projectId, partyId: d.partyId });
-        if (d.invoiceId) qs.set("invoiceId", d.invoiceId);
         if (d.soId) qs.set("soId", d.soId);
         router.push(`/payments/new?${qs}`);
       }}

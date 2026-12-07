@@ -49,7 +49,7 @@ export default async function SettingsPage({ searchParams }: PageProps<"/setting
       )}
       {tab === "company" && <CompanySection organizationId={user.organizationId} />}
       {tab === "commercial" && <CommercialSection user={user} />}
-      {tab === "roles" && <RolesSection />}
+      {tab === "roles" && <RolesSection organizationId={user.organizationId} />}
       {tab === "audit" && <AuditSection user={user} sp={sp} />}
       {tab === "help" && (
         <section className="rounded-xl border bg-card p-5">
@@ -80,8 +80,8 @@ async function CommercialSection({ user }: { user: Awaited<ReturnType<typeof req
   return <CommercialSettings {...data} />;
 }
 
-async function RolesSection() {
-  const m = await getRoleMatrix();
+async function RolesSection({ organizationId }: { organizationId: string }) {
+  const m = await getRoleMatrix(organizationId);
   const grantsOf = (k: string) => m.roles.find((r) => r.key === k)?.granted ?? [];
   return <RoleMatrix permissions={m.permissions} roles={EDITABLE_ROLE_KEYS.map((k) => ({ key: k, label: ROLE_LABELS[k] }))} initial={Object.fromEntries(EDITABLE_ROLE_KEYS.map((k) => [k, grantsOf(k)]))} />;
 }

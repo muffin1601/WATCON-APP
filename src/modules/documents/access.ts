@@ -23,7 +23,6 @@ export type AccessResolver = (actor: Actor, id: string) => Promise<EntityAccess 
 const RESOLVERS: Record<string, () => Promise<AccessResolver>> = {
   project: async () => (await import("@/modules/commercial/project-access")).projectAccess,
   party: async () => (await import("@/modules/parties/service")).partyAccess,
-  purchase_requisition: async () => (await import("@/modules/procurement/pr")).prAccess,
   rfq: async () => (await import("@/modules/procurement/rfq")).rfqAccess,
   supplier_quotation: async () => (await import("@/modules/procurement/rfq")).quotationAccess,
   purchase_order: async () => (await import("@/modules/procurement/po")).poAccess,
@@ -33,11 +32,12 @@ const RESOLVERS: Record<string, () => Promise<AccessResolver>> = {
   sales_order: async () => (await import("@/modules/sales/sales-order")).salesOrderAccess,
   client_quotation: async () => (await import("@/modules/sales/quotation")).quotationAccess,
   so_amendment: async () => (await import("@/modules/sales/sales-order")).soAmendmentAccess,
+  client_invoice: async () => (await import("@/modules/sales/invoice-record")).invoiceRecordAccess,
   ra_bill: async () => (await import("@/modules/sales/ra-bill")).raBillAccess,
-  client_invoice: async () => (await import("@/modules/sales/invoice")).clientInvoiceAccess,
   supplier_bill: async () => (await import("@/modules/payables/bills")).billAccess,
   payment: async () => (await import("@/modules/payables/payments")).paymentAccess,
   adjustment_note: async () => (await import("@/modules/payables/notes")).noteAccess,
+  item: async () => (await import("@/modules/inventory/item-access")).itemAccess,
   stock_txn: async () => (await import("@/modules/inventory/locations")).stockTxnAccess,
 };
 

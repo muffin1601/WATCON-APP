@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { toast } from "sonner";
 import { DocActions, type DocActionDef } from "@/components/commercial/doc-actions";
-import { requestChangeDef, withRequestChange } from "@/components/commercial/request-change";
 import { Field } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -14,7 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { callAction } from "@/lib/call-action";
 import { addMoney, cmpMoney, formatINR, subMoney } from "@/lib/money";
-import { cancelInvoiceRecordAction, linkLegacyInvoiceToRecordAction, recordCreditNoteAction } from "@/modules/sales/invoice-record-actions";
+import { cancelInvoiceRecordAction, recordCreditNoteAction } from "@/modules/sales/invoice-record-actions";
 
 /** The one "Record invoice" entry point (accounts, sales order, running bill, register). */
 export function RecordInvoiceButton({ soId, raBillId, projectId, basis, label = "Record invoice", variant = "outline" }: { soId?: string | null; raBillId?: string | null; projectId?: string | null; basis?: string; label?: string; variant?: "outline" | "default" }) {
@@ -35,74 +34,9 @@ export function RecordInvoiceButton({ soId, raBillId, projectId, basis, label = 
 /** Cancel (Super Admin) / Request change on a recorded invoice. */
 export function InvoiceRecordActions({ id, version, can }: { id: string; version: number; can: { cancel: boolean; requestChange: boolean } }) {
   const defs: DocActionDef[] = [];
-  if (can.cancel) defs.push({ key: "cancel", label: "Cancel record", icon: Ban, variant: "ghost", confirm: { title: "Cancel this invoice record?", description: "Use this when it was recorded wrongly or cancelled in your accounting software. Running-bill amounts are freed and the number can be recorded again. Payments must be un-allocated first.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Invoice record cancelled." });
-  if (can.requestChange) defs.push(requestChangeDef());
+  if (can.cancel) defs.push({ key: "cancel", label: "Cancel record", icon: Ban, variant: "ghost", confirm: { title: "Cancel this invoice record?", description: "Use this when it was recorded wrongly or cancelled in Tally. Running-bill amounts are freed and the number can be recorded again.", noteLabel: "Reason", noteRequired: true, destructive: true }, success: "Invoice record cancelled." });
   if (!defs.length) return null;
-  return <DocActions actions={defs} run={withRequestChange("client_invoice", id, (_key, note) => callAction(cancelInvoiceRecordAction, id, version, note ?? ""))} />;
-}
-
-/** Legacy WATCON invoice → attach the verified invoice (number, date, invoice total, document). */
-export function LinkInvoiceRecordDialog({ invoiceId, total, current }: { invoiceId: string; total: string; current: string | null }) {
-  const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const [v, setV] = useState({ invoiceNumber: "", invoiceDate: "", recordTotal: total, note: "" });
-  const [file, setFile] = useState<File | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const diff = /^\d{1,14}(\.\d{1,2})?$/.test(v.recordTotal) ? subMoney(v.recordTotal, total) : "0.00";
-  async function save() {
-    if (!file) return toast.error("Upload the invoice.");
-    setBusy(true);
-    const fd = new FormData();
-    fd.set("file", file);
-    const res = await callAction(linkLegacyInvoiceToRecordAction, invoiceId, v, fd);
-    setBusy(false);
-    if (!res.ok) {
-      setErrors(res.fieldErrors ?? {});
-      return toast.error(res.error);
-    }
-    toast.success("Invoice reference verified and attached.");
-    setOpen(false);
-    router.refresh();
-  }
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button size="sm" variant="outline">
-          <FileCheck2 /> {current ? "Change invoice reference" : "Link invoice"}
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Link the verified invoice</DialogTitle>
-          <DialogDescription>This legacy invoice was generated in WATCON. Record the matching invoice only after checking it. Nothing on this invoice, its payments or allocations changes.</DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field id="lt-no" label="Invoice number" required error={errors.invoiceNumber}>
-            <Input id="lt-no" value={v.invoiceNumber} onChange={(e) => setV({ ...v, invoiceNumber: e.target.value })} />
-          </Field>
-          <Field id="lt-date" label="Invoice date" required error={errors.invoiceDate}>
-            <Input id="lt-date" type="date" value={v.invoiceDate} onChange={(e) => setV({ ...v, invoiceDate: e.target.value })} />
-          </Field>
-          <Field id="lt-total" label="Total on the invoice ₹" required error={errors.recordTotal}>
-            <Input id="lt-total" inputMode="decimal" className="text-right" value={v.recordTotal} onChange={(e) => setV({ ...v, recordTotal: e.target.value })} />
-          </Field>
-          <Field id="lt-file" label="Invoice (PDF / image)" required error={errors.document}>
-            <Input id="lt-file" type="file" accept="application/pdf,image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-          </Field>
-        </div>
-        {cmpMoney(diff, "0") !== 0 && <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">differs from this invoice ({formatINR(total)}) by {formatINR(diff)}. Explain it below — neither record is changed.</p>}
-        <Field id="lt-note" label="Note" error={errors.note}>
-          <Textarea id="lt-note" rows={2} value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} />
-        </Field>
-        <DialogFooter>
-          <Button onClick={save} disabled={busy}>
-            {busy && <Loader2 className="animate-spin" />} Save verification
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
+  return <DocActions actions={defs} run={(_key, note) => callAction(cancelInvoiceRecordAction, id, version, note ?? "")} />;
 }
 
 type CreditCtx = { invoices: { id: string; number: string; outstanding: string }[]; finalBill: { billId: string; billNumber: string; raNumber: number; required: string; recorded: string; remaining: string } | null };
@@ -138,7 +72,7 @@ export function RecordCreditNoteDialog({ ctx, presetInvoiceId, today, label = "R
       setErrors(res.fieldErrors ?? {});
       return toast.error(res.error);
     }
-    toast.success("Credit note recorded. The invoice's outstanding balance is updated.");
+    toast.success("Credit note recorded.");
     setOpen(false);
     router.refresh();
   }
@@ -153,7 +87,7 @@ export function RecordCreditNoteDialog({ ctx, presetInvoiceId, today, label = "R
       <DialogContent className="max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Record credit note</DialogTitle>
-          <DialogDescription>Make the credit note in your accounting software first, then enter it exactly as issued. WATCON does not create credit notes.</DialogDescription>
+          <DialogDescription>Make the credit note in Tally first, then enter it exactly as issued. WATCON does not create credit notes.</DialogDescription>
         </DialogHeader>
         {fb && cmpMoney(fb.required, "0") > 0 && (
           <label className="flex items-start gap-2 rounded-md border bg-muted/40 p-3 text-sm">
@@ -168,7 +102,7 @@ export function RecordCreditNoteDialog({ ctx, presetInvoiceId, today, label = "R
             <select id="cn-inv" className="h-9 w-full rounded-md border bg-card px-2 text-sm" value={invoiceId} onChange={(e) => setInvoiceId(e.target.value)}>
               {ctx.invoices.map((i) => (
                 <option key={i.id} value={i.id}>
-                  {i.number} · outstanding {formatINR(i.outstanding)}
+                  {i.number} · open {formatINR(i.outstanding)}
                 </option>
               ))}
             </select>
@@ -194,7 +128,7 @@ export function RecordCreditNoteDialog({ ctx, presetInvoiceId, today, label = "R
         </div>
         <p className="text-sm text-muted-foreground">
           Total credit {formatINR(total)}
-          {inv ? ` · outstanding on ${inv.number} becomes ${formatINR(cmpMoney(subMoney(inv.outstanding, total), "0") > 0 ? subMoney(inv.outstanding, total) : "0.00")}` : ""}
+          {inv ? ` · open value of ${inv.number} becomes ${formatINR(cmpMoney(subMoney(inv.outstanding, total), "0") > 0 ? subMoney(inv.outstanding, total) : "0.00")}` : ""}
         </p>
         <DialogFooter>
           <Button onClick={save} disabled={busy}>

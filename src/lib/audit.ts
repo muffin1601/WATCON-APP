@@ -1,5 +1,3 @@
-import { db, type Prisma, type Tx } from "@/lib/db";
-
 /** Phase 1 entities plus every commercial document type (see modules/documents/registry). */
 export type AuditEntityType =
   | "client_quotation"
@@ -44,23 +42,6 @@ export type AuditEntry = {
   /** Commercial records carry their project so project activity timelines can show them. */
   projectId?: string | null;
   summary?: string;
-  metadata?: Prisma.InputJsonValue;
+  metadata?: import("@/lib/json").JsonValue;
   ipAddress?: string | null;
 };
-
-/** Append-only audit trail. Pass the transaction client when inside a transaction. */
-export async function writeAudit(entry: AuditEntry, client: Tx | typeof db = db): Promise<void> {
-  await client.auditLog.create({
-    data: {
-      organizationId: entry.organizationId,
-      actorId: entry.actorId,
-      action: entry.action,
-      entityType: entry.entityType,
-      entityId: entry.entityId ?? null,
-      projectId: entry.projectId ?? null,
-      summary: entry.summary,
-      metadata: entry.metadata,
-      ipAddress: entry.ipAddress ?? null,
-    },
-  });
-}

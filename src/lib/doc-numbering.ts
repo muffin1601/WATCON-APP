@@ -1,13 +1,9 @@
-import type { Tx } from "@/lib/db";
-
 /**
  * Commercial document numbering: PREFIX/FY/0001 (e.g. "PO/2026-27/0001").
  *
  * Defaults below apply when the organisation has no `document_series` row for a type;
  * admins can override prefix, width and yearly reset in Settings → Commercial.
- * Counters are allocated with one atomic UPSERT … RETURNING inside the creating
- * transaction, so concurrent creators never get the same number and a rolled-back
- * transaction does not leave a duplicate.
+ * Counters are allocated inside the creating Firestore transaction (lib/firebase/store.ts).
  */
 
 export const DOC_TYPES = {
@@ -47,22 +43,4 @@ export function formatDocNumber(prefix: string, fiscalYear: string | null, value
   if (!Number.isInteger(value) || value < 1) throw new Error(`Invalid document sequence value: ${value}`);
   const n = String(value).padStart(width, "0");
   return fiscalYear ? `${prefix}/${fiscalYear}/${n}` : `${prefix}/${n}`;
-}
-
-/** Allocates the next number for `docType`, using the document date's financial year. */
-export async function nextDocNumber(tx: Tx, organizationId: string, docType: DocType, docDate: Date): Promise<string> {
-  const series = await tx.documentSeries.findUnique({ where: { organizationId_docType: { organizationId, docType } } });
-  const prefix = series?.prefix ?? DOC_TYPES[docType].prefix;
-  const width = series?.width ?? 4;
-  const yearly = series?.includeFiscalYear ?? true;
-  const fy = yearly ? fiscalYearOf(docDate) : "ALL";
-  const rows = await tx.$queryRaw<{ value: number }[]>`
-    INSERT INTO document_counters (organization_id, doc_type, fiscal_year, value)
-    VALUES (${organizationId}::uuid, ${docType}, ${fy}, 1)
-    ON CONFLICT (organization_id, doc_type, fiscal_year)
-    DO UPDATE SET value = document_counters.value + 1
-    RETURNING value`;
-  const value = rows[0]?.value;
-  if (typeof value !== "number") throw new Error("Failed to allocate document number");
-  return formatDocNumber(prefix, yearly ? fy : null, value, width);
 }

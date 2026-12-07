@@ -212,7 +212,7 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold">Payment milestones</h2>
-              <p className="text-xs text-muted-foreground">Default 50% advance · 40% on delivery · 10% on installation — edit freely. Untick to invoice by delivered quantity instead.</p>
+              <p className="text-xs text-muted-foreground">Default 50% advance · 40% on delivery · 10% on installation — edit freely. Untick to bill by delivered quantity (running bills) only.</p>
             </div>
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={useSchedule} onCheckedChange={(c) => { setDirty(true); setUseSchedule(c === true); }} /> Bill by payment schedule

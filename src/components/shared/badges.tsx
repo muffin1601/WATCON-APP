@@ -5,18 +5,18 @@ const base = "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 tex
 
 // Colour + text label (never colour alone) for accessibility.
 const TASK_STATUS_STYLES: Record<string, string> = {
-  TODO: "border-slate-200 bg-slate-50 text-slate-700",
-  IN_PROGRESS: "border-blue-200 bg-blue-50 text-blue-700",
-  BLOCKED: "border-amber-200 bg-amber-50 text-amber-800",
-  COMPLETED: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  CANCELLED: "border-zinc-200 bg-zinc-100 text-zinc-500 line-through decoration-zinc-400/60",
+  TODO: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-500/30 dark:bg-slate-500/10 dark:text-slate-400",
+  IN_PROGRESS: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300",
+  BLOCKED: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
+  COMPLETED: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300",
+  CANCELLED: "border-zinc-200 bg-zinc-100 text-zinc-500 dark:border-zinc-500/30 dark:bg-zinc-500/10 dark:text-zinc-400 line-through decoration-zinc-400/60",
 };
 const PROJECT_STATUS_STYLES: Record<string, string> = {
-  PLANNING: "border-violet-200 bg-violet-50 text-violet-700",
-  ACTIVE: "border-blue-200 bg-blue-50 text-blue-700",
-  ON_HOLD: "border-amber-200 bg-amber-50 text-amber-800",
-  COMPLETED: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  CANCELLED: "border-zinc-200 bg-zinc-100 text-zinc-500",
+  PLANNING: "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-300",
+  ACTIVE: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300",
+  ON_HOLD: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300",
+  COMPLETED: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300",
+  CANCELLED: "border-zinc-200 bg-zinc-100 text-zinc-500 dark:border-zinc-500/30 dark:bg-zinc-500/10 dark:text-zinc-400",
 };
 const DOT: Record<string, string> = {
   TODO: "bg-slate-400",
@@ -30,9 +30,9 @@ const DOT: Record<string, string> = {
 };
 const PRIORITY_STYLES: Record<string, string> = {
   LOW: "border-slate-200 bg-white text-slate-600",
-  MEDIUM: "border-sky-200 bg-sky-50 text-sky-700",
-  HIGH: "border-orange-200 bg-orange-50 text-orange-700",
-  CRITICAL: "border-red-200 bg-red-50 text-red-700",
+  MEDIUM: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-300",
+  HIGH: "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-500/30 dark:bg-orange-500/10 dark:text-orange-300",
+  CRITICAL: "border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300",
 };
 
 export function StatusBadge({ status, kind = "task", className }: { status: string; kind?: "task" | "project"; className?: string }) {
@@ -53,7 +53,7 @@ export function PriorityBadge({ priority, className }: { priority: string; class
 export function RecordStatusBadge({ status }: { status: string }) {
   const active = status === "ACTIVE";
   return (
-    <span className={cn(base, active ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-zinc-200 bg-zinc-100 text-zinc-500")}>
+    <span className={cn(base, active ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-300" : "border-zinc-200 bg-zinc-100 text-zinc-500 dark:border-zinc-500/30 dark:bg-zinc-500/10 dark:text-zinc-400")}>
       <span aria-hidden className={cn("size-1.5 rounded-full", active ? "bg-emerald-500" : "bg-zinc-400")} />
       {active ? "Active" : "Inactive"}
     </span>

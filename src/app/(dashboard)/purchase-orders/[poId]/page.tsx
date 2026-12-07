@@ -243,7 +243,6 @@ export default async function PoPage({ params }: PageProps<"/purchase-orders/[po
           <RelatedDocs
             docs={[
               ...salesOrders.map((s) => ({ type: "Sales order", id: s.id, number: s.number, href: `/sales-orders/${s.id}` })),
-              ...(po.pr ? [{ type: "Requisition", id: po.pr.id, number: po.pr.number, href: `/purchase-requisitions/${po.pr.id}` }] : []),
               ...(po.rfq ? [{ type: "Rate enquiry", id: po.rfq.id, number: po.rfq.number, href: `/rate-enquiries/${po.rfq.id}` }] : []),
               ...po.grns.map((g) => ({ type: "Material receipt", id: g.id, number: g.number, status: g.status, href: `/site-receipts/${g.id}`, meta: formatDate(g.receiptDate) })),
               ...po.payments.map((p) => ({ type: "Supplier payment", id: p.id, number: p.number, href: `/payments/${p.id}`, meta: `${formatINR(p.amount)}${Number(p.unallocated) > 0 ? ` · advance ${formatINR(p.unallocated)}` : ""}` })),

@@ -1,7 +1,6 @@
 import { Lock } from "lucide-react";
 import { ClientAccountCard, RecordClientPaymentButton } from "@/components/payables/client-account";
-import { RecordInvoiceButton } from "@/components/sales/invoice-record-ui";
-import { clientAccount } from "@/modules/sales/client-account";
+import { clientAccount, soBillingLists } from "@/modules/sales/client-account";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { RelatedDocs } from "@/components/commercial/related-docs";
@@ -23,12 +22,12 @@ import { orNotFound } from "@/lib/pages";
 import { entityActivity } from "@/modules/documents/activity";
 import { listAttachments } from "@/modules/documents/attachments";
 import { procurementForSalesOrder, visibleTraced } from "@/modules/procurement/trace";
-import { getSalesOrder } from "@/modules/sales/sales-order";
+import { getSalesOrder, sourceQuotationOfSo } from "@/modules/sales/sales-order";
 import { SoBilling } from "@/components/sales/so-billing";
-import { db } from "@/lib/db";
 import { todayString } from "@/modules/inventory/serialize";
 import { getSoBilling } from "@/modules/sales/milestone-billing";
 import { listPaymentTemplates } from "@/modules/sales/quotation";
+import { listLocationOptions } from "@/modules/inventory/locations";
 import { PlanOrderButtons } from "@/components/planning/mrp-table";
 import { can as can_ } from "@/lib/permissions/definitions";
 import { partyOptions } from "@/modules/parties/service";
@@ -44,33 +43,28 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
   const { soId } = await params;
   const { so, fulfilment, pendingRequest, can } = await orNotFound(getSalesOrder(user, soId));
   const itemBrandIds = [...new Set(so.lines.map((l) => l.itemBrandId).filter((x): x is string => !!x))];
-  const [files, activity, procurement, billing, templates, sourceQuote, raBills, receipts, milestoneCount] = await Promise.all([
+  const [files, activity, procurement, billing, templates, sourceQuote, lists] = await Promise.all([
     listAttachments(user, "sales_order", so.id),
     entityActivity(user, "sales_order", so.id),
     procurementForSalesOrder(user.organizationId, so.projectId, itemBrandIds).then((d) => visibleTraced(user, d)),
     getSoBilling(user, so.id),
     listPaymentTemplates(user),
-    db.clientQuotation.findUnique({ where: { convertedSoId: so.id }, select: { id: true, number: true, status: true } }),
-    can_(user, "rabill.view") ? db.raBill.findMany({ where: { soId: so.id }, orderBy: { raNumber: "asc" }, select: { id: true, number: true, raNumber: true, status: true, netPayable: true } }) : Promise.resolve([]),
-    can_(user, "payments.view") ? db.payment.findMany({ where: { soId: so.id }, orderBy: { paymentDate: "asc" }, select: { id: true, number: true, status: true, amount: true, paymentDate: true } }) : Promise.resolve([]),
-    db.paymentMilestone.count({ where: { soId: so.id } }),
+    sourceQuotationOfSo(user, so.id),
+    soBillingLists(user, so.id),
   ]);
+  const { raBills, receipts } = lists;
   const billable = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"].includes(so.status);
   const liveRa = raBills.some((r) => r.status !== "CANCELLED");
-  // Delivery invoices only when the order is not billed by running bills or payment milestones (one basis per order).
-  const canInvoice = billable && can_(user, "invoice.manage") && !liveRa && milestoneCount === 0;
   const originalValue = [...so.amendmentRequests].filter((r) => r.appliedRevision).sort((a, b) => (a.appliedRevision ?? 0) - (b.appliedRevision ?? 0))[0]?.beforeSnapshot.header.total;
   // Order material straight from the sales order: its planning lines that still need ordering.
   const canBuy = (can_(user, "po.create") || can_(user, "rfq.manage")) && can_(user, "mrp.view") && ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED"].includes(so.status);
-  const [planRows, suppliers] = canBuy
-    ? await Promise.all([getMrp(user, { projectId: so.projectId }).then((m) => m.rows.filter((r) => (r.salesOrder?.id === so.id || itemBrandIds.includes(r.itemBrandId)) && Number(r.maxOrderQty ?? 0) > 0)), partyOptions(user, "supplier")])
-    : [[], []];
+  const [planRows, suppliers, planLocations] = canBuy
+    ? await Promise.all([getMrp(user, { projectId: so.projectId }).then((m) => m.rows.filter((r) => (r.salesOrder?.id === so.id || itemBrandIds.includes(r.itemBrandId)) && Number(r.maxOrderQty ?? 0) > 0)), partyOptions(user, "supplier"), listLocationOptions(user)])
+    : [[], [], []];
   const intra = so.taxMode === "INTRA";
   const account = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"].includes(so.status) ? await clientAccount(user, { projectId: so.projectId, soId: so.id }) : null;
   const locked = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED"].includes(so.status);
   const fMap = new Map(fulfilment.map((f) => [f.lineId, f]));
-  // Requisitions are optional: the column only appears when one was actually raised.
-  const showReq = fulfilment.some((f) => Number(f.requisitioned) > 0);
   // Lines have different units (Nos, Mtr, LS…): progress is the average share delivered per line, and the
   // labels list quantities per unit instead of adding them together.
   const lineShare = so.lines.map((l) => { const qn = Number(l.quantity); const d = Math.max(0, Number(fMap.get(l.id)?.delivered ?? "0")); return { unit: l.unit ?? "", qty: qn, done: Math.min(d, qn) }; });
@@ -127,9 +121,8 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                 <Link href={`/running-bills/new?soId=${so.id}`}>Generate running bill</Link>
               </Button>
             )}
-            {account && can_(user, "invoice.manage") && <RecordInvoiceButton soId={so.id} />}
             {account && can_(user, "payments.manage") && <RecordClientPaymentButton projectId={so.projectId} partyId={so.partyId} soId={so.id} />}
-            <PlanOrderButtons rows={planRows} suppliers={suppliers.filter((p) => p.status === "ACTIVE").map((p) => ({ id: p.id, name: p.name, code: p.code }))} canPo={can_(user, "po.create")} canRfq={can_(user, "rfq.manage")} />
+            <PlanOrderButtons rows={planRows} locations={planLocations} suppliers={suppliers.filter((p) => p.status === "ACTIVE").map((p) => ({ id: p.id, name: p.name, code: p.code }))} canPo={can_(user, "po.create")} canRfq={can_(user, "rfq.manage")} />
             <SoActions
               id={so.id}
               version={so.version}
@@ -138,7 +131,6 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
               can={can}
               more={[
                 ...(can_(user, "stock.transfer") && locked ? [{ label: "Issue material to site", href: `/projects/${so.projectId}/issue` }] : []),
-                ...(canInvoice ? [{ label: "Record invoice", href: `/invoice-records/new?soId=${so.id}` }] : []),
                 ...(billable && can_(user, "accounts.view") ? [{ label: "View accounts", href: `/projects/${so.projectId}?tab=accounts` }] : []),
                 ...(can.requestAmendment ? [{ label: "Request amendment", href: `/sales-orders/${so.id}/amend` }] : []),
               ]}
@@ -239,11 +231,9 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                     <tr>
                       <th className="px-3 py-2 text-left font-medium">Line</th>
                       <th className="px-3 py-2 text-right font-medium">Ordered</th>
-                      {showReq && <th className="px-3 py-2 text-right font-medium">Requisitioned</th>}
                       <th className="px-3 py-2 text-right font-medium">Purchased</th>
                       <th className="px-3 py-2 text-right font-medium">Received</th>
                       <th className="px-3 py-2 text-right font-medium">Delivered</th>
-                      <th className="px-3 py-2 text-right font-medium">Invoiced</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y">
@@ -254,11 +244,9 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                         <tr key={l.id}>
                           <td className="px-3 py-2">{l.lineNo}. {l.description ?? l.itemBrand?.item.name}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.quantity)}</td>
-                          {showReq && <td className="px-3 py-2 text-right tabular-nums">{mat && f ? formatQty(f.requisitioned) : "—"}</td>}
                           <td className="px-3 py-2 text-right tabular-nums">{mat && f ? formatQty(f.ordered) : "—"}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{mat && f ? formatQty(f.received) : "—"}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{f ? formatQty(f.delivered) : "—"}</td>
-                          <td className="px-3 py-2 text-right tabular-nums">{f ? formatQty(f.invoiced) : "—"}</td>
                         </tr>
                       );
                     })}
@@ -285,7 +273,6 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
               ...so.challans.map((c) => ({ type: "Delivery challan", id: c.id, number: c.number, status: c.status, href: `/challans/${c.id}`, meta: formatDate(c.dispatchDate) })),
               ...raBills.map((r) => ({ type: "Running bill", id: r.id, number: `RA-${r.raNumber} · ${r.number}`, status: r.status, href: `/running-bills/${r.id}`, meta: formatINR(r.netPayable.toString()) })),
               ...receipts.map((p) => ({ type: "Client receipt", id: p.id, number: p.number, status: p.status, href: `/payments/${p.id}`, meta: `${formatINR(p.amount.toString())} · ${formatDate(p.paymentDate)}` })),
-              ...so.invoices.map((i) => ({ type: i.source === "EXTERNAL" ? "Invoice" : "Invoice (legacy)", id: i.id, number: i.number, status: i.status, href: i.source === "EXTERNAL" ? `/invoice-records/${i.id}` : `/client-invoices/${i.id}`, meta: formatINR(i.total) })),
             ]}
           />
           <AttachmentsPanel entityType="sales_order" entityId={so.id} data={files} currentUserId={user.id} defaultCategory="SIGNED_DOCUMENT" />

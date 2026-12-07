@@ -1,11 +1,9 @@
 "use server";
 
 import { runAction } from "@/lib/actions";
-import { db } from "@/lib/db";
 import { createPoFromPlanning, createRfqFromPlanning } from "@/modules/planning/ordering";
-import { saveRequirement, setGeneralPurchaseQty, setPlanningAttributes, setRequirementStatus } from "@/modules/planning/service";
-import { createPo, poAction, updatePo, type PoAction } from "./po";
-import { createPr, createPrFromMrp, prAction, updatePr, type PrAction } from "./pr";
+import { addRequirementsFromSalesOrder, saveRequirement, setGeneralPurchaseQty, setPlanningAttributes, setRequirementStatus } from "@/modules/planning/service";
+import { createPo, getPo, poAction, updatePo, type PoAction } from "./po";
 import { addRfqSuppliers, convertQuotationToPo, createPosFromAward, createRfq, markRfqSupplierShared, proposeAward, recordQuotation, rfqAction, type RfqAction } from "./rfq";
 
 const P = ["/material-planning", "/purchase-requisitions", "/rate-enquiries", "/purchase-orders", "/projects", "/site-receipts", "/approvals", "/dashboard"];
@@ -14,6 +12,9 @@ type Opts = { version: number; note?: string | null; via?: string | null };
 // Material planning
 export async function saveRequirementAction(input: unknown) {
   return runAction(async (a) => ({ id: (await saveRequirement(a, input)).id }), P);
+}
+export async function addRequirementsFromSalesOrderAction(projectId: string) {
+  return runAction(async (a) => addRequirementsFromSalesOrder(a, String(projectId)), P);
 }
 export async function setRequirementStatusAction(id: string, status: "OPEN" | "CLOSED" | "CANCELLED") {
   return runAction(async (a) => {
@@ -33,33 +34,11 @@ export async function setGeneralPurchaseQtyAction(input: unknown) {
 export async function createPoFromPlanningAction(input: unknown, opts?: { finalize?: boolean }) {
   return runAction(async (a) => {
     const po = await createPoFromPlanning(a, input);
-    return { ...po, ...(opts?.finalize ? await finalizeAfterSave(a, po.id) : { finalized: false, finalizeError: null }) };
+    return { ...po, ...(opts?.finalize ? await finalizeAfterSave(a, po.id) : { finalized: false, finalizeError: null as string | null }) };
   }, P);
 }
 export async function createRfqFromPlanningAction(input: unknown) {
   return runAction(async (a) => createRfqFromPlanning(a, input), P);
-}
-export async function createPrFromMrpAction(input: unknown) {
-  return runAction(async (a) => {
-    const pr = await createPrFromMrp(a, input);
-    return { id: pr.id, number: pr.number };
-  }, P);
-}
-
-// Requisitions
-export async function createPrAction(input: unknown) {
-  return runAction(async (a) => ({ id: (await createPr(a, input)).id }), P);
-}
-export async function updatePrAction(id: string, version: number, input: unknown) {
-  return runAction(async (a) => {
-    await updatePr(a, String(id), Number(version), input);
-    return { id };
-  }, P);
-}
-export async function prActionAction(id: string, action: PrAction, opts: Opts) {
-  return runAction(async (a) => {
-    await prAction(a, String(id), action, { version: Number(opts.version), note: opts.note ?? null });
-  }, P);
 }
 
 // RFQ
@@ -97,7 +76,7 @@ export async function createPosFromAwardAction(rfqId: string) {
 // Purchase orders
 /** `finalize: true` = "Save & finalize PO" in one click (the draft is kept if finalizing fails). */
 async function finalizeAfterSave(a: Parameters<typeof poAction>[0], id: string) {
-  const { version } = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { version: true } });
+  const { version } = (await getPo(a, id)).po;
   try {
     await poAction(a, id, "finalize", { version });
     return { finalized: true, finalizeError: null as string | null };

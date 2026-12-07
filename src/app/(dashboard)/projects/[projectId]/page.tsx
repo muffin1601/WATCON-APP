@@ -1,9 +1,7 @@
 import { CalendarDays, MapPin, Pencil, Plus, ShoppingBag, Truck, UserRound } from "lucide-react";
 import { ClientAccountCard, RecordClientPaymentButton } from "@/components/payables/client-account";
-import { RecordInvoiceButton } from "@/components/sales/invoice-record-ui";
 import { projectAccountsDashboard, projectPurchases, projectTransactions } from "@/modules/insights/project-accounts";
 import { listPayments } from "@/modules/payables/payments";
-import { listInvoiceRecords } from "@/modules/sales/invoice-record";
 import { cn } from "@/lib/utils";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -40,10 +38,10 @@ import { entityHref, entityLabel } from "@/modules/documents/links";
 import { listDepartmentOptions } from "@/modules/departments/service";
 import { listSoAmendmentRequests } from "@/modules/insights/approvals";
 import { KPI_HELP } from "@/modules/insights/finance";
-import { DOC_KINDS, DOC_STATUSES, listProjectDocs, projectCommandCenter, projectDocCounts, projectOrderFlow, projectTeam, type DocCount, type DocKind } from "@/modules/insights/workspace";
+import { DOC_KINDS, DOC_STATUSES, listProjectDocs, projectCommandCenter, projectDocCounts, projectOrderFlow, type DocCount, type DocKind } from "@/modules/insights/workspace";
 import { listLocationBalances, listReservations, locationCapabilities } from "@/modules/inventory/locations";
 import { todayString } from "@/modules/inventory/serialize";
-import { getProject, listProjectOptions, listStatusUpdates, projectActivity } from "@/modules/projects/service";
+import { getProject, listProjectOptions, listStatusUpdates, projectActivity, projectTeam } from "@/modules/projects/service";
 import { toTaskRow } from "@/modules/tasks/serialize";
 import { listTasks } from "@/modules/tasks/service";
 
@@ -58,7 +56,6 @@ const DOC_TABS: Record<string, DocKind> = {
   "sales-orders": "so",
   "client-pos": "cpo",
   "running-bills": "rabill",
-  invoices: "invoice",
   "client-receipts": "receipt",
   requisitions: "pr",
   "rate-enquiries": "rfq",
@@ -70,7 +67,7 @@ const DOC_TABS: Record<string, DocKind> = {
   notes: "note",
 };
 
-function buildGroups(user: Actor, counts: Partial<Record<DocKind, DocCount>>, taskTotal: number, amendments: number): WorkspaceGroup[] {
+function buildGroups(user: Actor, counts: Partial<Record<DocKind, DocCount>>, taskTotal: number, amendments: number, commercial: boolean, documents: boolean): WorkspaceGroup[] {
   const doc = (key: keyof typeof PROJECT_TABS) => {
     const kind = DOC_TABS[key]!;
     const c = counts[kind];
@@ -87,13 +84,17 @@ function buildGroups(user: Actor, counts: Partial<Record<DocKind, DocCount>>, ta
     { key: "tasks", label: "Tasks", tabs: [{ key: "tasks", label: PROJECT_TABS.tasks, count: taskTotal }] },
     { key: "sales", label: "Sales Orders", tabs: [...doc("sales-orders"), ...doc("client-pos")] },
     { key: "materials", label: "Material Planning", tabs: [...perm("mrp.view", "planning"), ...perm("items.view", "stock")] },
-    { key: "purchases", label: "Purchases", tabs: [...doc("purchase-orders"), ...doc("rate-enquiries"), ...doc("requisitions"), ...doc("supplier-bills"), ...doc("payments")] },
+    { key: "purchases", label: "Purchases", tabs: [...doc("purchase-orders"), ...doc("rate-enquiries"), ...doc("supplier-bills"), ...doc("payments")] },
     { key: "site", label: "Site Challans", tabs: [...doc("challans"), ...doc("site-receipts")] },
     { key: "billing", label: "Running Bills", tabs: [...doc("running-bills")] },
-    { key: "accounts", label: "Accounts", tabs: [...perm("accounts.view", "accounts"), ...doc("invoices"), ...doc("client-receipts"), ...doc("notes")] },
+    { key: "accounts", label: "Accounts", tabs: [...perm("accounts.view", "accounts"), ...doc("client-receipts"), ...doc("notes")] },
     { key: "records", label: "Documents", tabs: [{ key: "documents", label: PROJECT_TABS.documents }, { key: "activity", label: PROJECT_TABS.activity }, { key: "history", label: PROJECT_TABS.history }, { key: "team", label: PROJECT_TABS.team }] },
   ];
-  return groups.filter((g) => g.tabs.length > 0);
+  const hidden = new Set<string>([
+    ...(documents ? [] : ["sales-orders", "client-pos", "planning", "stock", "purchase-orders", "rate-enquiries", "challans", "site-receipts", "documents"]),
+    ...(commercial ? [] : ["accounts"]),
+  ]);
+  return groups.map((g) => ({ ...g, tabs: g.tabs.filter((t) => !hidden.has(t.key)) })).filter((g) => g.tabs.length > 0);
 }
 
 export default async function ProjectDetailPage({ params, searchParams }: PageProps<"/projects/[projectId]">) {
@@ -101,12 +102,18 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
   const sp = await searchParams;
   const user = await requireUser();
   const { project, counts, capabilities } = await orNotFound(getProject(user, projectId));
-  const [docCounts, amendments, projects] = await Promise.all([projectDocCounts(user, project.id), listSoAmendmentRequests(user, { projectId: project.id }), listProjectOptions(user)]);
-  const groups = buildGroups(user, docCounts, counts.total, amendments.length);
+  const commercial = true;
+  const documents = true;
+  const [docCounts, amendments, projects] = await Promise.all([
+    documents ? projectDocCounts(user, project.id) : Promise.resolve({} as Awaited<ReturnType<typeof projectDocCounts>>),
+    documents ? listSoAmendmentRequests(user, { projectId: project.id }) : Promise.resolve([] as Awaited<ReturnType<typeof listSoAmendmentRequests>>),
+    listProjectOptions(user),
+  ]);
+  const groups = buildGroups(user, docCounts, counts.total, amendments.length, commercial, documents);
   const allTabs = groups.flatMap((g) => g.tabs.map((t) => t.key));
   const tab = allTabs.includes(String(sp.tab)) ? String(sp.tab) : "overview";
   const archived = project.archivedAt !== null;
-  const noSalesOrder = can(user, "so.view") && (docCounts.so?.total ?? 0) === 0;
+  const noSalesOrder = documents && can(user, "so.view") && (docCounts.so?.total ?? 0) === 0;
   const soCta = noSalesOrder && !archived && can(user, "so.manage");
 
   return (
@@ -132,7 +139,7 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
                 </Link>
               </Button>
             )}
-            {!archived && can(user, "stock.transfer") && (
+            {documents && !archived && can(user, "stock.transfer") && (
               <Button asChild size="sm" variant="outline">
                 <Link href={`/projects/${project.id}/issue`}>
                   <Truck /> Issue material to site
@@ -163,7 +170,7 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
           <ShoppingBag className="size-5 shrink-0 text-primary" aria-hidden />
           <div className="flex-1 text-sm">
             <p className="font-medium">Start with a sales order</p>
-            <p className="text-muted-foreground">Record what the client has ordered. Material planning, purchasing, deliveries and invoicing for this project all follow from it.</p>
+            <p className="text-muted-foreground">Record what the client has ordered. Material planning, purchasing, deliveries and running bills for this project all follow from it.</p>
           </div>
           <Button asChild size="sm">
             <Link href={`/sales-orders/new?projectId=${project.id}`}>Create sales order</Link>
@@ -173,7 +180,7 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
 
       <WorkspaceTabs groups={groups} current={tab} />
 
-      {tab === "overview" && <Overview user={user} project={project} counts={counts} capabilities={capabilities} sp={sp} />}
+      {tab === "overview" && <Overview user={user} project={project} counts={counts} capabilities={capabilities} sp={sp} commercial={commercial} />}
       {tab in DOC_TABS && <DocTab user={user} projectId={project.id} tab={tab} archived={archived} sp={sp} amendments={amendments} />}
       {tab === "planning" && <MrpSection user={user} sp={sp} projectId={project.id} basePath={`/projects/${project.id}?tab=planning`} />}
       {tab === "stock" && <SiteStock user={user} projectId={project.id} sp={sp} />}
@@ -182,7 +189,7 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
       {tab === "documents" && <Documents user={user} projectId={project.id} sp={sp} />}
       {tab === "activity" && (
         <div className="space-y-6">
-          <CommercialActivity user={user} projectId={project.id} />
+          {documents && <CommercialActivity user={user} projectId={project.id} />}
           <div>
             <h2 className="mb-2 text-sm font-semibold">Task activity</h2>
             <Activity userId={user} projectId={project.id} />
@@ -197,17 +204,17 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
 
 type ProjectData = Awaited<ReturnType<typeof getProject>>;
 
-async function Overview({ user, project, counts, capabilities, sp }: { user: Actor; project: ProjectData["project"]; counts: ProjectData["counts"]; capabilities: ProjectData["capabilities"]; sp: SP }) {
-  const [flow, cc, actions] = await Promise.all([projectOrderFlow(user, project.id), projectCommandCenter(user, project.id), projectActionRequired(user, project.id)]);
+async function Overview({ user, project, counts, capabilities, sp, commercial }: { user: Actor; project: ProjectData["project"]; counts: ProjectData["counts"]; capabilities: ProjectData["capabilities"]; sp: SP; commercial: boolean }) {
+  const [flow, cc, actions] = commercial ? await Promise.all([projectOrderFlow(user, project.id), projectCommandCenter(user, project.id), projectActionRequired(user, project.id)]) : [[], null, []];
   const latest = project.statusUpdates[0];
-  const f = cc.financials;
+  const f = cc?.financials;
   const nonZero = (v: string) => cmpMoney(v, "0") !== 0;
   const t = (key: string) => `/projects/${project.id}?tab=${key}`;
   const revenue: Kpi[] = f
     ? [
         { label: "Contract value", value: f.contractValue, help: KPI_HELP.contractValue, href: t("client-pos") },
         { label: "Certified", value: f.certified, help: KPI_HELP.certified, href: t("running-bills") },
-        { label: "Billed", value: f.billed, help: KPI_HELP.billed, href: t("invoices") },
+        { label: "Billed", value: f.billed, help: KPI_HELP.billed, href: t("running-bills") },
         { label: "Received", value: f.received, help: KPI_HELP.received, tone: "good", href: t("client-receipts") },
         { label: "Receivable", value: f.receivable, help: KPI_HELP.receivable, tone: nonZero(f.receivable) ? "warn" : undefined },
       ]
@@ -223,12 +230,12 @@ async function Overview({ user, project, counts, capabilities, sp }: { user: Act
     : [];
   return (
     <div className="space-y-6">
-      <ActionRequired cards={actions} />
-      <OrderFlow steps={flow} projectId={project.id} />
+      {cc && <ActionRequired cards={actions} />}
+      {cc && <OrderFlow steps={flow} projectId={project.id} />}
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <NeedsAttention items={cc.attention} />
+          {cc && <NeedsAttention items={cc.attention} />}
           {f && (
             <Section
               title="Money position"
@@ -252,7 +259,7 @@ async function Overview({ user, project, counts, capabilities, sp }: { user: Act
           )}
         </div>
         <div className="space-y-4">
-          <section className="rounded-xl border bg-card p-4" aria-label="Material status">
+          {cc && <section className="rounded-xl border bg-card p-4" aria-label="Material status">
             <h2 className="text-sm font-semibold">Material status</h2>
             <dl className="mt-3 grid grid-cols-2 gap-2">
               <MiniStat label="Shortages to order" value={cc.material.shortages} tone={cc.material.shortages ? "bad" : undefined} href={`${t("planning")}&status=SHORTAGE`} />
@@ -260,7 +267,7 @@ async function Overview({ user, project, counts, capabilities, sp }: { user: Act
               <MiniStat label="Deliveries overdue" value={cc.material.overduePos} tone={cc.material.overduePos ? "bad" : undefined} href={t("purchase-orders")} />
               <MiniStat label="Receipts to confirm" value={cc.material.grnsToPost} tone={cc.material.grnsToPost ? "warn" : undefined} href={`${t("site-receipts")}&status=SUBMITTED`} />
             </dl>
-          </section>
+          </section>}
           <section className="rounded-xl border bg-card p-4" aria-label="Project details">
             <h2 className="text-sm font-semibold">Project details</h2>
             {project.description && <p className="mt-2 text-sm whitespace-pre-line text-foreground/90">{project.description}</p>}
@@ -417,10 +424,9 @@ async function SiteStock({ user, projectId, sp }: { user: Actor; projectId: stri
 
 async function AccountsTab({ user, projectId }: { user: Actor; projectId: string }) {
   if (!can(user, "accounts.view")) return <EmptyState title="No access to project accounts" description="Ask an administrator for the Project accounts permission." />;
-  const [dash, txns, recorded, receipts, purchases] = await Promise.all([
+  const [dash, txns, receipts, purchases] = await Promise.all([
     projectAccountsDashboard(user, projectId),
     projectTransactions(user, projectId, 100),
-    can(user, "invoice.view") ? listInvoiceRecords(user, { projectId, pageSize: 50 }) : null,
     can(user, "payments.view") ? listPayments(user, { direction: "IN", projectId, pageSize: 50 }) : null,
     projectPurchases(user, projectId),
   ]);
@@ -434,30 +440,51 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
   );
   const clientId = c && c.clients.length === 1 ? c.clients[0]!.id : null;
   // The eight figures people look for first; every card opens the records behind it.
-  const headline: { label: string; value: string; href: string; tone?: "warn" | "bad" | "good" }[] = [
-    ...(c
-      ? [
-          { label: "Total Sales Order", value: c.contractValue, href: `/projects/${projectId}?tab=sales-orders` },
-          { label: "Total Running Bills", value: c.runningBillTotal, href: `/projects/${projectId}?tab=running-bills` },
-          { label: cmpMoney(c.legacyInvoiced, "0") !== 0 ? "Total Invoiced (+ legacy)" : "Total Invoiced", value: c.invoiced, href: `/invoice-records?projectId=${projectId}` },
-          { label: "Client Paid", value: c.paymentReceived, href: `/projects/${projectId}?tab=client-receipts`, tone: "good" as const },
-          { label: "Outstanding Invoice Amount", value: c.outstandingBilled, href: `/invoice-records?projectId=${projectId}&outstanding=1`, tone: cmpMoney(c.overdue, "0") > 0 ? ("bad" as const) : cmpMoney(c.outstandingBilled, "0") > 0 ? ("warn" as const) : undefined },
-          { label: "Total Remaining to Receive", value: c.remainingContract, href: "#client-summary" },
-        ]
-      : []),
-    { label: "Supplier Payments", value: s.paymentsMade, href: `/projects/${projectId}?tab=payments` },
-    { label: "Supplier Outstanding", value: s.outstanding, href: `/projects/${projectId}?tab=supplier-bills`, tone: cmpMoney(s.outstanding, "0") > 0 ? "warn" : undefined },
-  ];
+  const figures = "figures" in dash ? dash.figures : null;
+  const tab = (t: string) => `/projects/${projectId}?tab=${t}`;
+  const headline: { label: string; value: string; href: string; tone?: "warn" | "bad" | "good" }[] = figures
+    ? [
+        { label: "Sales Order value", value: figures.salesOrderValue, href: tab("sales-orders") },
+        { label: "Material dispatched", value: figures.materialDispatched, href: tab("challans") },
+        { label: "Material received at site", value: figures.materialReceived, href: tab("receipts") },
+        { label: "Running bills", value: figures.runningBills, href: tab("running-bills") },
+        { label: "Tally invoice value (reference)", value: figures.tallyInvoiceValue, href: "/invoice-records" },
+        { label: "Client payments received", value: figures.clientPaymentsReceived, href: tab("client-receipts"), tone: "good" },
+        { label: "Outstanding invoice amount", value: figures.outstandingInvoice, href: "/invoice-records", tone: cmpMoney(figures.outstandingInvoice, "0") > 0 ? "warn" : undefined },
+        { label: "Unbilled", value: figures.unbilled, href: tab("running-bills") },
+        { label: "Remaining contract payment", value: figures.remainingContractPayment, href: "#client-summary" },
+        { label: "Supplier purchases", value: figures.supplierPurchases, href: tab("supplier-bills") },
+        { label: "Supplier payments", value: figures.supplierPayments, href: tab("payments") },
+        { label: "Supplier outstanding", value: figures.supplierOutstanding, href: tab("supplier-bills"), tone: cmpMoney(figures.supplierOutstanding, "0") > 0 ? "warn" : undefined },
+        { label: "Client advances", value: figures.clientAdvances, href: tab("client-receipts") },
+        { label: "Supplier advances", value: figures.supplierAdvances, href: tab("payments") },
+      ]
+    : [
+      ...(c
+        ? [
+            { label: "Total Sales Order", value: c.contractValue, href: `/projects/${projectId}?tab=sales-orders` },
+            { label: "Total Running Bills", value: c.runningBillTotal, href: `/projects/${projectId}?tab=running-bills` },
+            { label: "Client Paid", value: c.paymentReceived, href: `/projects/${projectId}?tab=client-receipts`, tone: "good" as const },
+            { label: "Receivable (running bills)", value: c.outstandingBilled, href: `/projects/${projectId}?tab=running-bills`, tone: cmpMoney(c.outstandingBilled, "0") > 0 ? ("warn" as const) : undefined },
+            { label: "Advance held", value: c.clientAdvances, href: `/projects/${projectId}?tab=client-receipts` },
+            { label: "Total Remaining to Receive", value: c.remainingContract, href: "#client-summary" },
+          ]
+        : []),
+      { label: "Supplier Payments", value: s.paymentsMade, href: `/projects/${projectId}?tab=payments` },
+      { label: "Supplier Outstanding", value: s.outstanding, href: `/projects/${projectId}?tab=supplier-bills`, tone: cmpMoney(s.outstanding, "0") > 0 ? "warn" : undefined },
+    ];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-3xl text-sm text-muted-foreground">Project accounts from WATCON records. Official invoices are made in your accounting software and recorded here. Sales orders, running bills and invoices are stages of the same contract — they are shown side by side, never added together.</p>
+        <p className="max-w-3xl text-sm text-muted-foreground">Project accounts from WATCON records. Client payments settle running bills automatically, oldest first; anything left is the client&apos;s advance. Sales orders and running bills are stages of the same contract — shown side by side, never added together.</p>
         <div className="flex flex-wrap gap-2">
-          {can(user, "invoice.manage") && <RecordInvoiceButton projectId={projectId} />}
           {can(user, "payments.manage") && <RecordClientPaymentButton projectId={projectId} partyId={clientId} variant="default" />}
           <PdfButtons href={`/api/documents/pdf?type=project_accounts&id=${projectId}`} />
         </div>
       </div>
+      {figures && cmpMoney(figures.advanceInvoicedNotReceived, "0") > 0 && (
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">Advance invoiced — payment not received: <b>{formatINR(figures.advanceInvoicedNotReceived)}</b>. An advance invoice record is a reference only; it is not money until a client receipt is recorded.</p>
+      )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {headline.map((h) => (
           <Link key={h.label} href={h.href} className="rounded-xl border bg-card p-3 transition-colors hover:border-primary/50 hover:bg-muted/30">
@@ -473,47 +500,10 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
         </div>
       )}
 
-      {recorded && (
-        <Section title="B. External invoice records" actions={can(user, "invoice.manage") ? <RecordInvoiceButton projectId={projectId} /> : null} bodyClassName="p-0">
-          {recorded.rows.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-muted-foreground">No invoice recorded for this project yet. Make the invoice in your accounting software, then press “Record invoice”.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-sm">
-                <thead className="bg-muted/40 text-xs text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2 text-left font-medium">Invoice</th>
-                    <th className="px-3 py-2 text-left font-medium">Date</th>
-                    <th className="px-3 py-2 text-left font-medium">Order · for</th>
-                    <th className="px-3 py-2 text-right font-medium">Total</th>
-                    <th className="px-3 py-2 text-right font-medium">Received</th>
-                    <th className="px-3 py-2 text-right font-medium">Outstanding</th>
-                    <th className="px-3 py-2 text-left font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {recorded.rows.map((t) => (
-                    <tr key={t.id}>
-                      <td className="px-3 py-2"><Link href={`/invoice-records/${t.id}`} className="font-medium hover:text-primary hover:underline">{t.number}</Link><div className="text-xs text-muted-foreground">FY {t.financialYear}</div></td>
-                      <td className="px-3 py-2 whitespace-nowrap">{formatDate(t.invoiceDate)}</td>
-                      <td className="px-3 py-2 text-xs">{t.so ? <Link className="hover:underline" href={`/sales-orders/${t.so.id}`}>{t.so.number}</Link> : "—"}{t.runningBills.length > 0 && ` · ${t.runningBills.map((b) => `RA-${b.raNumber}`).join(", ")}`}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(t.total)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(t.received)}</td>
-                      <td className="px-3 py-2 text-right font-medium tabular-nums">{formatINR(t.outstanding)}</td>
-                      <td className="px-3 py-2"><DocStatusBadge status={t.status} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Section>
-      )}
-
       {receipts && (
-        <Section title="C. Client payments" actions={can(user, "payments.manage") ? <RecordClientPaymentButton projectId={projectId} partyId={clientId} /> : null} bodyClassName="p-0">
+        <Section title="B. Client payments" actions={can(user, "payments.manage") ? <RecordClientPaymentButton projectId={projectId} partyId={clientId} /> : null} bodyClassName="p-0">
           {receipts.rows.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-muted-foreground">No client payment recorded yet. Payments can be recorded before the invoice exists — they are kept as an advance.</p>
+            <p className="px-4 py-6 text-center text-sm text-muted-foreground">No client payment recorded yet. Payments settle the certified running bills automatically; anything left is kept as an advance.</p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[640px] text-sm">
@@ -522,7 +512,7 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
                     <th className="px-3 py-2 text-left font-medium">Receipt</th>
                     <th className="px-3 py-2 text-left font-medium">Date · method</th>
                     <th className="px-3 py-2 text-right font-medium">Received</th>
-                    <th className="px-3 py-2 text-right font-medium">Set against invoices</th>
+                    <th className="px-3 py-2 text-right font-medium">Applied to running bills</th>
                     <th className="px-3 py-2 text-right font-medium">Advance held</th>
                     <th className="px-3 py-2 text-left font-medium">Status</th>
                   </tr>
@@ -545,7 +535,7 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
         </Section>
       )}
 
-      <Section title="D. Supplier purchases and payments">
+      <Section title="C. Supplier purchases and payments">
         <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-5">
           {tile("PO value", s.poValue, "commitment, not an expense")}
           {tile("Supplier bills", s.supplierBills, "actual supplier invoices")}
@@ -591,8 +581,8 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
           {tile("Other project expenses", f.otherExpenses, "services, labour, freight on supplier bills")}
           {tile("Estimated remaining costs", f.estRemaining, f.unpricedLines ? `${f.unpricedLines} line(s) without a price not included` : "open requirements × last rate")}
           {tile("Estimated profit", f.estProfit, f.estProfitPct !== null ? `${f.estProfitPct}% of contract ${formatINR(f.contractTaxable)}` : undefined, cmpMoney(f.estProfit, "0") < 0 ? "bad" : "good")}
-          {tile("Recognised revenue", f.revenue, "invoiced, excl. GST")}
-          {tile("Actual margin", f.actualMargin, f.actualMarginPct !== null ? `${f.actualMarginPct}% of invoiced revenue` : "after the first invoice")}
+          {tile("Recognised revenue", f.revenue, "certified running bills, excl. GST")}
+          {tile("Actual margin", f.actualMargin, f.actualMarginPct !== null ? `${f.actualMarginPct}% of certified revenue` : "after the first certified running bill")}
         </dl>
         <p className="mt-2 text-xs text-muted-foreground">General-stock purchases count as project cost only when the material is issued to this project.</p>
       </Section>
@@ -646,13 +636,13 @@ async function Documents({ user, projectId, sp }: { user: Actor; projectId: stri
     <section aria-label="Project documents" className="space-y-3">
       <div>
         <h2 className="text-base font-semibold">Documents & proofs</h2>
-        <p className="text-sm text-muted-foreground">Every file attached to this project or any of its documents — photos, signed challans, invoices, certifications.</p>
+        <p className="text-sm text-muted-foreground">Every file attached to this project or any of its documents — photos, signed challans, bills, certifications.</p>
       </div>
       <FilterBar params={["category"]} className="mb-0">
         <FilterSelect param="category" label="Category" options={Object.entries(CATEGORY_LABELS).map(([value, label]) => ({ value, label }))} />
       </FilterBar>
       {docs.rows.length === 0 ? (
-        <EmptyState title="No documents yet" description="Files attached to orders, receipts, bills and invoices of this project appear here." />
+        <EmptyState title="No documents yet" description="Files attached to orders, receipts and bills of this project appear here." />
       ) : (
         <ul className="divide-y rounded-xl border bg-card">
           {docs.rows.map((d) => {

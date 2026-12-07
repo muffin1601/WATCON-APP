@@ -30,7 +30,6 @@ export function CommercialPdf({ doc }: { doc: PdfDoc }) {
         {doc.sections?.map((s) => <TextSection key={s.title} section={s} />)}
         {doc.attachments?.length ? <AttachmentReferences items={doc.attachments} /> : null}
         {doc.signatures?.length ? <SignatureSection signs={doc.signatures} org={doc.org} final={doc.final} /> : null}
-        <View style={{ height: 4 }} />
         <DocumentFooter left={`${legal}  ·  ${ref}  ·  System-generated document`} note={doc.org.footer} />
       </Page>
     </Document>

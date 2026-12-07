@@ -41,7 +41,7 @@ function DiffList({ before, after }: { before: Line[]; after: Line[] }) {
   return (
     <ul className="space-y-1 text-sm">
       {d.map((x, i) => (
-        <li key={i} className={cn("rounded-md px-2 py-1", x.kind === "added" ? "bg-emerald-50 text-emerald-900" : x.kind === "removed" ? "bg-rose-50 text-rose-900" : "bg-amber-50 text-amber-900")}>{x.text}</li>
+        <li key={i} className={cn("rounded-md px-2 py-1", x.kind === "added" ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-200" : x.kind === "removed" ? "bg-rose-50 text-rose-900 dark:bg-rose-950/50 dark:text-rose-200" : "bg-amber-50 text-amber-900 dark:bg-amber-950/50 dark:text-amber-200")}>{x.text}</li>
       ))}
     </ul>
   );
@@ -68,18 +68,18 @@ export function PendingAmendment({ request, canDecide, canWithdraw }: { request:
     router.refresh();
   }
   return (
-    <section className="mb-4 space-y-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4" aria-live="polite">
+    <section className="mb-4 space-y-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-500/40 dark:bg-amber-500/10" aria-live="polite">
       <div className="flex flex-wrap items-center gap-2">
-        <GitPullRequestArrow className="size-4 text-amber-700" />
-        <h2 className="text-sm font-semibold text-amber-950">Amendment request #{request.requestNo} is waiting for a Super Admin</h2>
-        <span className="text-xs text-amber-900">by {request.requestedBy} · {formatDateTime(request.requestedAt)}</span>
+        <GitPullRequestArrow className="size-4 text-amber-700 dark:text-amber-400" />
+        <h2 className="text-sm font-semibold text-amber-950 dark:text-amber-100">Amendment request #{request.requestNo} is waiting for a Super Admin</h2>
+        <span className="text-xs text-amber-900 dark:text-amber-300/80">by {request.requestedBy} · {formatDateTime(request.requestedAt)}</span>
       </div>
-      <p className="text-sm text-amber-950"><span className="font-medium">Reason:</span> {request.reason}</p>
-      <p className="text-sm text-amber-950">Order value {formatINR(request.beforeTotal)} → <span className="font-semibold">{formatINR(request.afterTotal)}</span></p>
+      <p className="text-sm text-amber-950 dark:text-amber-100"><span className="font-medium">Reason:</span> {request.reason}</p>
+      <p className="text-sm text-amber-950 dark:text-amber-100">Order value {formatINR(request.beforeTotal)} → <span className="font-semibold">{formatINR(request.afterTotal)}</span></p>
       <DiffList before={request.before} after={request.after} />
       {(canDecide || canWithdraw) && (
         <div className="space-y-2">
-          {canDecide && <Textarea aria-label="Decision note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note to the requester (required to reject)" className="bg-white" />}
+          {canDecide && <Textarea aria-label="Decision note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note to the requester (required to reject)" className="bg-white dark:bg-background" />}
           <div className="flex flex-wrap gap-2">
             {canDecide && <Button size="sm" disabled={busy !== null} onClick={() => run("approve")}><Check /> Approve & apply</Button>}
             {canDecide && <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => run("reject")}><X /> Reject</Button>}
@@ -87,7 +87,7 @@ export function PendingAmendment({ request, canDecide, canWithdraw }: { request:
           </div>
         </div>
       )}
-      {!canDecide && <p className="text-xs text-amber-900">The order stays unchanged until a Super Admin (other than the requester) approves this request.</p>}
+      {!canDecide && <p className="text-xs text-amber-900 dark:text-amber-300/80">The order stays unchanged until a Super Admin (other than the requester) approves this request.</p>}
     </section>
   );
 }

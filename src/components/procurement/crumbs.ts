@@ -2,7 +2,6 @@ import { projectCrumbs } from "@/components/projects/project-breadcrumbs";
 import type { Crumb } from "@/components/shared/page-header";
 
 const TABS = {
-  requisitions: { label: "Requisitions", list: "/purchase-requisitions", key: "requisitions" },
   "rate-enquiries": { label: "Rate enquiries", list: "/rate-enquiries", key: "rate-enquiries" },
   "purchase-orders": { label: "Purchase orders", list: "/purchase-orders", key: "purchase-orders" },
   "site-receipts": { label: "Site receipts", list: "/site-receipts", key: "site-receipts" },

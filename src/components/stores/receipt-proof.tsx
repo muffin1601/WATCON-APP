@@ -4,6 +4,7 @@ import { Camera, CheckCircle2, CircleAlert, FileText, Loader2, Paperclip, Rotate
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { checkFileLocally, uploadAttachmentFile } from "@/lib/upload-client";
 import { cn } from "@/lib/utils";
 import type { ProofStatus } from "@/modules/stores/proof-rules";
 
@@ -48,37 +49,22 @@ function SlotBox({ grnId, slot, editable, maxUploadMb }: { grnId: string; slot: 
 
   function send(u: Upload) {
     patch(u.key, { state: "uploading", progress: 0, error: undefined });
-    const fd = new FormData();
-    fd.set("file", u.file);
-    fd.set("entityType", "grn");
-    fd.set("entityId", grnId);
-    fd.set("category", slot.uploadCategory);
-    if (u.file.lastModified) fd.set("capturedAt", new Date(u.file.lastModified).toISOString());
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", "/api/attachments");
-    xhr.upload.onprogress = (e) => e.lengthComputable && patch(u.key, { progress: Math.round((e.loaded / e.total) * 100) });
-    xhr.onload = () => {
-      let json: { ok?: boolean; error?: string } = {};
-      try {
-        json = JSON.parse(xhr.responseText);
-      } catch {
-        /* non-JSON */
-      }
-      if (xhr.status < 300 && json.ok) {
+    // Direct to Cloud Storage with progress + automatic retries; "done" only after the server verified the stored file.
+    void uploadAttachmentFile(u.file, { entityType: "grn", entityId: grnId, category: slot.uploadCategory, capturedAt: u.file.lastModified ? new Date(u.file.lastModified).toISOString() : null }, { onProgress: (progress) => patch(u.key, { progress }) }).then((res) => {
+      if (res.ok) {
         patch(u.key, { state: "done", progress: 100 });
         router.refresh();
-      } else patch(u.key, { state: "failed", error: json.error ?? `Upload failed (${xhr.status}).` });
-    };
-    xhr.onerror = () => patch(u.key, { state: "failed", error: "Network error — check the connection and retry." });
-    xhr.send(fd);
+      } else patch(u.key, { state: "failed", error: res.error });
+    });
   }
 
   function pick(list: FileList | null) {
     if (!list?.length) return;
     const next: Upload[] = Array.from(list).map((file) => {
+      const problem = checkFileLocally(file, maxUploadMb * 1048576);
       const tooBig = file.size > maxUploadMb * 1048576;
       const wrong = slot.imageOnly && !file.type.startsWith("image/");
-      return { key: crypto.randomUUID(), file, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null, progress: 0, state: tooBig || wrong ? "failed" : "uploading", error: tooBig ? `Larger than ${maxUploadMb} MB.` : wrong ? "Must be a photo." : undefined };
+      return { key: crypto.randomUUID(), file, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null, progress: 0, state: problem || wrong ? "failed" : "uploading", error: tooBig ? `Larger than ${maxUploadMb} MB.` : problem ? problem : wrong ? "Must be a photo." : undefined };
     });
     setUploads((u) => [...u, ...next]);
     next.filter((u) => u.state === "uploading").forEach(send);
@@ -103,7 +89,7 @@ function SlotBox({ grnId, slot, editable, maxUploadMb }: { grnId: string; slot: 
               <a href={`/api/attachments/${f.id}?inline=1`} target="_blank" rel="noreferrer" title={f.fileName} className="block">
                 {f.mimeType.startsWith("image/") ? (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={`/api/attachments/${f.id}?inline=1`} alt={f.fileName} className="size-16 rounded-md border object-cover" loading="lazy" />
+                  <img src={`/api/attachments/${f.id}/thumb`} alt={f.fileName} className="size-16 rounded-md border object-cover" loading="lazy" decoding="async" />
                 ) : (
                   <span className="flex size-16 flex-col items-center justify-center gap-1 rounded-md border bg-background text-[10px] text-muted-foreground"><FileText className="size-5" />PDF</span>
                 )}

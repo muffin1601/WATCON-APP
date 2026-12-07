@@ -1,17 +1,16 @@
 "use server";
 
 import { runAction } from "@/lib/actions";
-import { db } from "@/lib/db";
-import { billAction, billPrefillFromPo, createBill, updateBill, type BillAction } from "./bills";
+import { billAction, billPrefillFromPo, billVersion, createBill, updateBill, type BillAction } from "./bills";
 import { createNote, noteAction } from "./notes";
 import { allocatePayment, cancelPayment, createPayment, reverseAllocation, refundClientAdvance } from "./payments";
 
-const P = ["/supplier-bills", "/payments", "/notes", "/purchase-orders", "/projects", "/approvals", "/dashboard", "/client-invoices", "/running-bills"];
+const P = ["/supplier-bills", "/payments", "/notes", "/purchase-orders", "/projects", "/approvals", "/dashboard", "/running-bills"];
 type Opts = { version: number; note?: string | null; override?: boolean };
 
 /** "Save & finalize": finalize right after the save; if that fails the draft stays and the reason is returned. */
 async function finalizeBillAfterSave(a: Parameters<typeof billAction>[0], id: string) {
-  const { version } = await db.supplierBill.findUniqueOrThrow({ where: { id }, select: { version: true } });
+  const version = await billVersion(a.organizationId, id);
   try {
     const r = (await billAction(a, id, "submit", { version })) as { approved?: boolean; exceptions?: string[] } | undefined;
     return { finalized: r?.approved !== false, held: r?.approved === false ? (r.exceptions ?? []) : null, finalizeError: null as string | null };

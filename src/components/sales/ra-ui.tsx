@@ -20,7 +20,6 @@ const STEPS = [
   { key: "DRAFT", label: "Prepare bill" },
   { key: "SUBMITTED", label: "With client" },
   { key: "CLIENT_CERTIFIED", label: "Certified" },
-  { key: "INVOICED", label: "Invoiced" },
   { key: "PAID", label: "Paid" },
 ];
 const ORDER: Record<string, number> = { DRAFT: 0, INTERNAL_REVIEW: 0, SUBMITTED: 1, DISPUTED: 1, CLIENT_CERTIFIED: 2, INVOICED: 3, PARTIALLY_PAID: 3, PAID: 4 };
@@ -217,7 +216,7 @@ export function CertifyForm({ id, version, lines, otherDeductions, deductionNote
               toast.error(res.error);
               return;
             }
-            toast.success("Certification recorded. You can now create the invoice.");
+            toast.success("Certification recorded — the certified amount is now receivable.");
             setOpen(false);
             router.refresh();
           }}

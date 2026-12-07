@@ -1,8 +1,8 @@
 import type { LedgerRow } from "@/components/inventory/tables";
 import { sourceLink } from "@/modules/documents/links";
-import type { findLedger } from "./repository";
+import type { Api } from "./service.types";
 
-type LedgerResult = Awaited<ReturnType<typeof findLedger>>["rows"][number];
+type LedgerResult = Awaited<ReturnType<Api["getLedger"]>>["rows"][number];
 
 export function toLedgerRow(r: LedgerResult): LedgerRow {
   return {

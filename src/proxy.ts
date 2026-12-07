@@ -6,8 +6,9 @@ import { NextResponse, type NextRequest } from "next/server";
  * Data Access Layer (lib/auth/session.ts) and in every service.
  */
 // "/quote" = supplier quote links; the secret token in the URL is checked server-side.
+// "/api/internal/jobs" = scheduled Cloud Functions; the route authenticates with the JOB_SECRET bearer token (no cookie exists).
 // "/client-quote" = client quotation links (view / verified acceptance); token checked server-side.
-const PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password", "/api/health", "/quote", "/client-quote"];
+const PUBLIC_PATHS = ["/login", "/forgot-password", "/reset-password", "/api/health", "/quote", "/client-quote", "/api/internal/jobs"];
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

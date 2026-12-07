@@ -16,6 +16,7 @@ export const ATTACHMENT_CATEGORIES = [
   "CERTIFICATION",
   "PAYMENT_PROOF",
   "SIGNATURE",
+  "PRODUCT_IMAGE",
   "CORRESPONDENCE",
   "OTHER",
 ] as const;
@@ -39,6 +40,7 @@ export const CATEGORY_LABELS: Record<AttachmentCategory, string> = {
   CERTIFICATION: "Certification",
   PAYMENT_PROOF: "Payment proof",
   SIGNATURE: "Receiver signature",
+  PRODUCT_IMAGE: "Product image",
   CORRESPONDENCE: "Correspondence",
   OTHER: "Other",
 };

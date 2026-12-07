@@ -24,6 +24,7 @@ const TABS = ["overview", "summary", "locations-stock", "ledger", "reservations"
 export default async function StockPage({ searchParams }: PageProps<"/stock">) {
   const user = await requirePagePermission("items.view");
   const sp = await searchParams;
+  // Firebase migration: balances, ledger and reservations come with the stock engine (Batch 4); locations are already on Firestore.
   const tab = (TABS as readonly string[]).includes(String(sp.tab)) ? (String(sp.tab) as (typeof TABS)[number]) : "overview";
   const caps = { ...inventoryCapabilities(user), ...locationCapabilities(user) };
   const [brands, categories, positions, locations, projects] = await Promise.all([listBrandOptions(user), listItemCategories(user), listStockPositionOptions(user), listLocationOptions(user), listProjectOptions(user, { forTaskCreation: true })]);

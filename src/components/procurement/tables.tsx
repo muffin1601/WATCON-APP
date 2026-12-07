@@ -1,6 +1,6 @@
 "use client";
 
-import { ClipboardList, MessageSquareQuote, ShoppingCart } from "lucide-react";
+import { MessageSquareQuote, ShoppingCart } from "lucide-react";
 import Link from "next/link";
 import { DocStatusBadge, Money } from "@/components/commercial/ui";
 import { EmptyState } from "@/components/shared/states";
@@ -20,22 +20,6 @@ export function PoTable({ rows }: { rows: PoRow[] }) {
     { id: "status", header: "Status", cell: ({ row }) => <DocStatusBadge status={row.original.status} /> },
   ];
   return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} empty={<EmptyState icon={ShoppingCart} title="No purchase orders" description="Create one from an approved requisition, an RFQ award, material planning, or manually." />} />;
-}
-
-export type PrRow = { id: string; number: string; status: string; createdAt: string; requiredBy: string | null; purpose: string | null; project: { id: string; code: string } | null; createdBy: string; lines: number };
-
-export function PrTable({ rows }: { rows: PrRow[] }) {
-  const columns: DataTableColumn<PrRow>[] = [
-    { id: "number", header: "Requisition", cell: ({ row }) => <Link href={`/purchase-requisitions/${row.original.id}`} className="font-medium hover:text-primary hover:underline">{row.original.number}</Link> },
-    { id: "date", header: "Raised", cell: ({ row }) => formatDate(row.original.createdAt) },
-    { id: "project", header: "Project", cell: ({ row }) => row.original.project?.code ?? <span className="text-xs text-muted-foreground">—</span> },
-    { id: "purpose", header: "Purpose", cell: ({ row }) => <span className="line-clamp-1 max-w-72 text-muted-foreground">{row.original.purpose ?? "—"}</span> },
-    { id: "lines", header: "Lines", className: "text-right", cell: ({ row }) => row.original.lines },
-    { id: "by", header: "Required by", cell: ({ row }) => formatDate(row.original.requiredBy) },
-    { id: "who", header: "Raised by", cell: ({ row }) => row.original.createdBy },
-    { id: "status", header: "Status", cell: ({ row }) => <DocStatusBadge status={row.original.status} /> },
-  ];
-  return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} empty={<EmptyState icon={ClipboardList} title="No purchase requisitions" description="Raise one from material planning shortages or manually." />} />;
 }
 
 export type RfqRow = { id: string; number: string; title: string; status: string; createdAt: string; responseDue: string | null; project: { id: string; code: string } | null; lines: number; suppliers: number; quotations: number };

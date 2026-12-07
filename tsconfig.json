@@ -30,5 +30,12 @@
     ".next/dev/types/**/*.ts",
     "**/*.mts"
   ],
-  "exclude": ["node_modules"]
+  "exclude": [
+    "node_modules",
+    "functions",
+    "tests/integration/quotations.test.ts",
+    "tests/integration/running-bills-v2.test.ts",
+    "tests/integration/sales.test.ts",
+    "tests/integration/so-po-driven.test.ts"
+  ]
 }

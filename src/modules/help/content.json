@@ -1110,7 +1110,7 @@
       {
         "title": "What should I do next?",
         "paragraphs": [
-          "Prepare a Requisition for the shortage."
+          "Create a Purchase Order for the shortage (a Rate Enquiry first is optional)."
         ]
       },
       {
@@ -1130,105 +1130,6 @@
     ],
     "permission": "mrp.view",
     "route": "/material-planning"
-  },
-  {
-    "id": "purchase-requisitions",
-    "title": "Requisitions",
-    "category": "All Modules",
-    "summary": "Ask the purchase team to arrange materials.",
-    "sections": [
-      {
-        "title": "What is this module?",
-        "paragraphs": [
-          "Ask the purchase team to arrange materials."
-        ]
-      },
-      {
-        "title": "Why should I use it?",
-        "paragraphs": [
-          "Ask the purchase team to arrange materials."
-        ]
-      },
-      {
-        "title": "Who should use it?",
-        "paragraphs": [
-          "Site Engineer or Project Manager. Your granted permissions decide which actions you can use."
-        ]
-      },
-      {
-        "title": "When should I use it?",
-        "paragraphs": [
-          "Use this module when its step in the job is ready. Check the source document and actual material or payment first."
-        ]
-      },
-      {
-        "title": "How do I open it?",
-        "paragraphs": [
-          "Open Requisitions from the left menu. Address: /purchase-requisitions."
-        ]
-      },
-      {
-        "title": "How do I add or operate a record?",
-        "paragraphs": [
-          "1. Open Requisitions.",
-          "2. Click New requisition.",
-          "3. Choose the project and required materials.",
-          "4. Enter quantities and dates.",
-          "5. Save a draft.",
-          "6. Press Finalize on the record page — no separate approval is needed."
-        ]
-      },
-      {
-        "title": "Important fields",
-        "paragraphs": [
-          "Use the displayed project, date, reference, status and search filters where available. Read the help beside each field. This page may be a register rather than a creation form."
-        ]
-      },
-      {
-        "title": "How do I save?",
-        "paragraphs": [
-          "Use the save or creation button described above. Read validation messages, correct the named field and try again. On a viewing or report page there is nothing to save."
-        ]
-      },
-      {
-        "title": "How do I view or edit?",
-        "paragraphs": [
-          "Open the record from its list. Use Edit only when it is offered. Final records cannot be edited directly. Admins use Amend, Cancel or Reverse on the record (with a reason). A confirmed Sales Order is the exception: only the Super Admin approves its amendments."
-        ]
-      },
-      {
-        "title": "How do I print or download?",
-        "paragraphs": [
-          "Use a PDF, Print or export action only where the page displays one. Documents has authorized attachment downloads. Not every register has its own PDF. See the PDF support list in this guide."
-        ]
-      },
-      {
-        "title": "What happens after saving?",
-        "paragraphs": [
-          "Read the saved status. Draft records still need the next action described above. A draft changes nothing until you finalize, confirm or issue it."
-        ]
-      },
-      {
-        "title": "Does it affect stock or accounts?",
-        "paragraphs": [
-          "A requisition does not receive stock or create a supplier bill."
-        ]
-      },
-      {
-        "title": "What should I do next?",
-        "paragraphs": [
-          "Once finalized, prepare the Rate Enquiry or Purchase Order."
-        ]
-      },
-      {
-        "title": "Common mistakes to avoid",
-        "paragraphs": [
-          "Do not use another project, brand or party just to make a form save. Do not enter the same physical movement twice. Ask your supervisor before cancelling or reversing a posted record."
-        ]
-      }
-    ],
-    "permission": "pr.view",
-    "route": "/purchase-requisitions"
   },
   {
     "id": "rate-enquiries",
@@ -2352,115 +2253,6 @@
     "route": "/running-bills"
   },
   {
-    "id": "client-invoices",
-    "title": "Invoice Records (External Invoice Register)",
-    "category": "All Modules",
-    "summary": "Record the invoices made in your accounting software and track what the client still owes on them.",
-    "sections": [
-      {
-        "title": "What is this module?",
-        "paragraphs": [
-          "WATCON does not make invoices. Official invoices are created in your accounting software. The Invoice Records register records each invoice — its own number, date and amounts and the original PDF — and links it to the sales order and the running bills or payment milestone it charges for."
-        ]
-      },
-      {
-        "title": "Why should I use it?",
-        "paragraphs": [
-          "So that payments, outstanding amounts and project accounts are calculated from the real invoices. Old invoices generated earlier inside WATCON are kept as legacy records."
-        ]
-      },
-      {
-        "title": "Who should use it?",
-        "paragraphs": [
-          "Accounts Team and Admins (permission Record invoices). Viewing needs View client invoices."
-        ]
-      },
-      {
-        "title": "When should I use it?",
-        "paragraphs": [
-          "Right after the invoice is made in your accounting software — for a running bill, an advance or a payment milestone."
-        ]
-      },
-      {
-        "title": "How do I open it?",
-        "paragraphs": [
-          "Open Accounts → Invoice Records in the left menu (address /invoice-records), or press Record invoice on a project's Accounts tab, a sales order or a running bill."
-        ]
-      },
-      {
-        "title": "How do I add or operate a record?",
-        "paragraphs": [
-          "1. Press Record invoice and choose the confirmed sales order. Project and client come from it.",
-          "2. Choose what it charges for: Running bill(s) — tick each bill and the amount (incl. GST) it covers; a bill may be invoiced in parts. Advance / Payment milestone — choose the milestone from the order's payment schedule (allowed before delivery).",
-          "3. Copy from the invoice: Invoice number, date, due date, taxable amount, CGST, SGST or IGST, other adjustments (round off, TCS, advance adjusted — use a minus sign for a deduction) and the total. The parts must add up to the total.",
-          "4. Upload the invoice PDF or a clear photo. It is required.",
-          "5. If the amount differs from the running-bill amounts, a yellow box shows the difference. Write why in the reconciliation note. The invoice amounts are kept exactly as entered.",
-          "6. Press Record invoice. Any advance the client already paid on the order is set against it (this is not new money)."
-        ]
-      },
-      {
-        "title": "Important fields",
-        "paragraphs": [
-          "Invoice number: exactly as printed in your accounting software. The same number cannot be recorded twice in one financial year.",
-          "Financial year: worked out from the invoice date (April–March).",
-          "Other adjustments: round off, TCS or an advance adjusted on the invoice.",
-          "Reconciliation note: why differs from WATCON's figures."
-        ]
-      },
-      {
-        "title": "How do I save?",
-        "paragraphs": [
-          "Press Record invoice. The button tells you what is still missing. Pressing it twice records the invoice once."
-        ]
-      },
-      {
-        "title": "How do I view or edit?",
-        "paragraphs": [
-          "Open the invoice from the register. A recorded invoice cannot be edited. If it was recorded wrongly or cancelled in your accounting software, the Super Admin cancels the record (with a reason) after any payment on it is un-allocated; then record it again correctly. Others use Request change.",
-          "Legacy invoices (made in WATCON before the move to your accounting software) open from the link at the top of the register. After checking one against the original invoice, use Link invoice to add the invoice number, date, total and PDF. Nothing on the legacy invoice or its payments changes."
-        ]
-      },
-      {
-        "title": "How do I print or download?",
-        "paragraphs": [
-          "Print the invoice from your accounting software. The uploaded invoice PDF is under Documents on the invoice page."
-        ]
-      },
-      {
-        "title": "What happens after saving?",
-        "paragraphs": [
-          "The invoice is open for payment. It appears in the project's Accounts tab (section B) and in the sales order's financial summary."
-        ]
-      },
-      {
-        "title": "Does it affect stock or accounts?",
-        "paragraphs": [
-          "No stock movement. The recorded invoice is the amount the client owes. Sales order, running bills and invoice records are stages of the same contract: they are shown side by side and never added together. The total of all invoices on an order can never exceed the order value, so an advance invoice and a material invoice cannot charge the same value twice."
-        ]
-      },
-      {
-        "title": "What should I do next?",
-        "paragraphs": [
-          "Record each client payment against the invoice until it shows Paid."
-        ]
-      },
-      {
-        "title": "Common mistakes to avoid",
-        "paragraphs": [
-          "Do not change invoice amounts to match WATCON — explain the difference instead. Do not record the same running-bill amount on two invoices (WATCON refuses it). Do not record a legacy WATCON invoice again from your accounting software — link it instead."
-        ]
-      },
-      {
-        "title": "Credit notes",
-        "paragraphs": [
-          "On an invoice record page press Record credit note to record a credit note made in your accounting software against that invoice (number, date, amounts, original document). It reduces what the client owes and appears under Credit / Debit Notes. WATCON never creates a credit note itself."
-        ]
-      }
-    ],
-    "permission": "Invoice.view",
-    "route": "/invoice-records"
-  },
-  {
     "id": "payments",
     "title": "Payments & Receipts",
     "category": "All Modules",
@@ -3174,7 +2966,7 @@
       {
         "title": "Procurement",
         "paragraphs": [
-          "Material Planning → Requisitions → Rate Enquiries → Purchase Orders → Site receipts → Supplier Bills → Payments & Receipts."
+          "Material Planning → Purchase Orders (a Rate Enquiry first is optional) → Site receipts → Supplier Bills → Payments & Receipts."
         ]
       },
       {
@@ -3794,7 +3586,7 @@
       {
         "title": "Which PDFs exist?",
         "paragraphs": [
-          "Commercial builders cover Purchase Order, Requisition, Rate Enquiry, Site Receipt, Challan, Client PO, Sales Order, client Quotation, Running Bill, Client Invoice, Supplier Bill, Payment and adjustment note. Task reports have a PDF route. A PDF option is not guaranteed for every dashboard, statement or register."
+          "Commercial builders cover Purchase Order, Rate Enquiry, Site Receipt, Challan, Client PO, Sales Order, client Quotation, Running Bill, Client Invoice, Supplier Bill, Payment and adjustment note. Task reports have a PDF route. A PDF option is not guaranteed for every dashboard, statement or register."
         ]
       }
     ],

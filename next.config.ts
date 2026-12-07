@@ -24,6 +24,10 @@ const nextConfig: NextConfig = {
   // change/reset password, temporary member passwords) to the terminal. Never log them.
   logging: { serverFunctions: false },
   output: "standalone",
+  // Server Actions default to a 1 MB body: a phone photo attached to a payment / Tally invoice / stock entry
+  // (sent with the form) failed above that. 4.5 MB is Vercel's hard request limit, so this is the most any
+  // function can receive. Larger files use the direct-to-Storage upload (attachments panel, receipt proof).
+  experimental: { serverActions: { bodySizeLimit: "4500kb" } },
   // PDF routes read the bundled fonts (₹ glyph) and the standard logo from disk at runtime;
   // standalone output only copies traced files, so include them explicitly.
   outputFileTracingIncludes: {
@@ -35,7 +39,7 @@ const nextConfig: NextConfig = {
     "/api/reports/pdf": ["./src/assets/fonts/**/*", "./public/logo1.png"],
   },
   // Native / worker-resolving packages must not be bundled by Turbopack.
-  serverExternalPackages: ["@node-rs/argon2", "@react-pdf/renderer", "pg", "embedded-postgres"],
+  serverExternalPackages: ["@node-rs/argon2", "@react-pdf/renderer"],
   turbopack: {
     rules: {
       "*.css": {

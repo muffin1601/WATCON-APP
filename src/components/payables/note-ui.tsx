@@ -22,15 +22,14 @@ type Target = { id: string; label: string; project: string | null; outstanding: 
 const KINDS = [
   { key: "SUPPLIER_CREDIT", role: "SUPPLIER", type: "CREDIT", title: "Supplier's credit note", text: "The supplier sent us a credit note (rate difference, discount, short supply)." },
   { key: "SUPPLIER_DEBIT", role: "SUPPLIER", type: "DEBIT", title: "Our debit note to a supplier", text: "We are charging the supplier back (returned / rejected material, penalty)." },
-  { key: "CLIENT_CREDIT", role: "CLIENT", type: "CREDIT", title: "Credit note to a client", text: "Reduce what a client owes on an issued invoice." },
 ] as const;
 
-export function NoteForm({ bills, invoices, initialBillId, initialInvoiceId, today }: { bills: Target[]; invoices: Target[]; initialBillId: string | null; initialInvoiceId: string | null; today: string }) {
+export function NoteForm({ bills, initialBillId, today }: { bills: Target[]; initialBillId: string | null; today: string }) {
   const router = useRouter();
-  const allowed = KINDS.filter((k) => (k.role === "SUPPLIER" ? bills.length > 0 || !!initialBillId : invoices.length > 0 || !!initialInvoiceId));
-  const [kind, setKind] = useState<(typeof KINDS)[number]["key"]>(initialInvoiceId ? "CLIENT_CREDIT" : (allowed[0]?.key ?? "SUPPLIER_CREDIT"));
+  const allowed = KINDS.filter(() => bills.length > 0 || !!initialBillId);
+  const [kind, setKind] = useState<(typeof KINDS)[number]["key"]>(allowed[0]?.key ?? "SUPPLIER_CREDIT");
   const k = KINDS.find((x) => x.key === kind)!;
-  const [docId, setDocId] = useState<string | null>(k.role === "SUPPLIER" ? initialBillId : initialInvoiceId);
+  const [docId, setDocId] = useState<string | null>(initialBillId);
   const [v, setV] = useState({ noteDate: today, partyNoteRef: "", reason: "", taxable: "", gstRate: "18" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -40,7 +39,7 @@ export function NoteForm({ bills, invoices, initialBillId, initialInvoiceId, tod
     setDirty(true);
     setV((s) => ({ ...s, ...p }));
   };
-  const targets = k.role === "SUPPLIER" ? bills : invoices;
+  const targets = bills;
   const target = targets.find((t) => t.id === docId);
   let total: string | null = null;
   try {
@@ -56,7 +55,7 @@ export function NoteForm({ bills, invoices, initialBillId, initialInvoiceId, tod
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
-        const res = await callAction(createNoteAction, { noteType: k.type, partyRole: k.role, supplierBillId: k.role === "SUPPLIER" ? docId : null, clientInvoiceId: k.role === "CLIENT" ? docId : null, ...v });
+        const res = await callAction(createNoteAction, { noteType: k.type, partyRole: k.role, supplierBillId: docId, ...v });
         setBusy(false);
         if (!res.ok) {
           setErrors(res.fieldErrors ?? {});
@@ -69,7 +68,7 @@ export function NoteForm({ bills, invoices, initialBillId, initialInvoiceId, tod
       }}
     >
       <FormSection title="1. What kind of note?">
-        <div className="grid gap-2 sm:col-span-2 sm:grid-cols-3">
+        <div className="grid gap-2 sm:col-span-2 sm:grid-cols-2">
           {KINDS.map((o) => {
             const disabled = !allowed.some((a) => a.key === o.key);
             return (
@@ -90,7 +89,7 @@ export function NoteForm({ bills, invoices, initialBillId, initialInvoiceId, tod
             );
           })}
         </div>
-        <Field id="note-doc" label={k.role === "SUPPLIER" ? "Supplier bill" : "Client invoice"} required error={errors.supplierBillId ?? errors.clientInvoiceId} className="sm:col-span-2" help={target ? `Project ${target.project ?? "—"} · outstanding ${formatINR(target.outstanding)}` : "Only approved / issued documents with a balance are listed."}>
+        <Field id="note-doc" label="Supplier bill" required error={errors.supplierBillId} className="sm:col-span-2" help={target ? `Project ${target.project ?? "—"} · outstanding ${formatINR(target.outstanding)}` : "Only approved bills with a balance are listed."}>
           <SingleSelect id="note-doc" options={targets.map((t) => ({ value: t.id, label: t.label, hint: `${t.project ?? ""} · ${formatINR(t.outstanding)}` }))} value={docId} onChange={(x) => setDocId(x)} placeholder="Select the document" />
         </Field>
       </FormSection>
@@ -98,7 +97,7 @@ export function NoteForm({ bills, invoices, initialBillId, initialInvoiceId, tod
         <Field id="note-date" label="Note date" required error={errors.noteDate}>
           <Input id="note-date" type="date" value={v.noteDate} onChange={(e) => set({ noteDate: e.target.value })} />
         </Field>
-        <Field id="note-ref" label={k.role === "SUPPLIER" && k.type === "CREDIT" ? "Supplier's credit note no." : k.role === "CLIENT" ? "Credit / debit note reference" : "Reference"} error={errors.partyNoteRef}>
+        <Field id="note-ref" label={k.type === "CREDIT" ? "Supplier's credit note no." : "Reference"} error={errors.partyNoteRef}>
           <Input id="note-ref" value={v.partyNoteRef} onChange={(e) => set({ partyNoteRef: e.target.value })} />
         </Field>
         <Field id="note-taxable" label="Taxable amount ₹" required error={errors.taxable}>

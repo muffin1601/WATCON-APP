@@ -4,8 +4,6 @@
 FROM node:24-bookworm-slim AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-COPY prisma ./prisma
-COPY prisma.config.ts ./
 RUN npm ci
 
 FROM deps AS build
@@ -13,13 +11,6 @@ WORKDIR /app
 COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
-
-# One-off migration / bootstrap image (has the Prisma CLI and tsx):
-#   docker compose run --rm migrate
-FROM deps AS migrate
-WORKDIR /app
-COPY . .
-CMD ["sh", "-c", "npx prisma migrate deploy && npm run db:seed"]
 
 FROM node:24-bookworm-slim AS runner
 WORKDIR /app

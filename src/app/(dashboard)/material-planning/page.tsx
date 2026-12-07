@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { notFound } from "next/navigation";
 import { listCrumbs, lockedProject } from "@/components/procurement/crumbs";
 import { MrpSection } from "@/components/planning/mrp-section";
 import { PageHeader } from "@/components/shared/page-header";
@@ -11,6 +12,8 @@ export default async function MaterialPlanningPage({ searchParams }: PageProps<"
   const user = await requirePagePermission("mrp.view");
   const sp = await searchParams;
   const locked = lockedProject(await listProjectOptions(user), sp);
+  // A project the user cannot see (or that does not exist) is a plain 404 — no data is disclosed, no generic error page.
+  if (typeof sp.projectId === "string" && sp.projectId && !locked) notFound();
   return (
     <>
       <PageHeader

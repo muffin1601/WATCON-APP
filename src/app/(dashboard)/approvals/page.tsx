@@ -16,7 +16,6 @@ export const metadata: Metadata = { title: "Inbox" };
 const KIND_OPTIONS = [
   ["so", "Sales orders"],
   ["cpo", "Client POs"],
-  ["pr", "Requisitions"],
   ["rfq", "Supplier awards"],
   ["po", "Purchase orders"],
   ["grn", "Site receipts"],

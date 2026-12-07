@@ -33,7 +33,7 @@ export function soInitial(so: SoLike): SoFormValues {
 
 export function soLines(lines: SoLike["lines"]): SoLine[] {
   return lines.map((l) => {
-    const floor = Math.max(Number(l.deliveredQty), Number(l.invoicedQty));
+    const floor = Number(l.deliveredQty);
     return {
       key: l.id,
       id: l.id,
@@ -48,7 +48,7 @@ export function soLines(lines: SoLike["lines"]): SoLine[] {
       discountPct: l.discountPct,
       gstRate: String(Number(l.gstRate)),
       floor: floor > 0 ? String(floor) : undefined,
-      note: floor > 0 ? `Delivered ${Number(l.deliveredQty)} · invoiced ${Number(l.invoicedQty)} — quantity cannot go below ${floor}` : undefined,
+      note: floor > 0 ? `Delivered ${Number(l.deliveredQty)} — quantity cannot go below ${floor}` : undefined,
     };
   });
 }
