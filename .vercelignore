@@ -20,3 +20,8 @@ node_modules
 .claude
 .playwright-mcp
 /*.png
+
+.pgdata
+.audit-pgdata
+.playwright-mcp
+docs/audit/evidence

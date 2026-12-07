@@ -77,3 +77,13 @@ pubsub-debug.log
 # temporary test-data baseline (pre-production cleanup)
 /.test-data/
 /playwright-report-cloud/
+
+# local DB data / audit artifacts / scratch (never commit)
+/.pgdata/
+/.audit-pgdata/
+/.playwright-mcp/
+/docs/audit/evidence/
+debug.log
+__pycache__/
+*.pyc
+/scripts/tmp-old-pdf/
