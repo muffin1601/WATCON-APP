@@ -44,7 +44,7 @@ export function BillActions({ id, version, can, hasExceptions, projectId }: { id
           if (key === "submit" && d && d.approved === false) toast.warning(`Held for checking: ${(d.exceptions ?? []).join(" ")}`);
         }}
       />
-      {pending && hasExceptions && !can.override && <span className="text-xs text-amber-700">This bill differs from the PO / receipts. Correct it, or ask a user allowed to accept differences.</span>}
+      {pending && hasExceptions && !can.override && <span className="text-xs text-amber-700 dark:text-amber-300">This bill differs from the PO / receipts. Correct it, or ask a user allowed to accept differences.</span>}
     </>
   );
 }

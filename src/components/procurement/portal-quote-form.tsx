@@ -49,6 +49,8 @@ export function PortalQuoteForm({ token, lines, current }: { token: string; line
     e.preventDefault();
     const chosen = lines.filter((l) => entries[l.id]?.enabled);
     if (!chosen.length) return toast.error("Tick at least one item you can supply.");
+    const over = chosen.find((l) => Number(entries[l.id]!.quantity) > Number(l.quantity));
+    if (over) return toast.error(`${over.name}: quantity cannot be more than ${formatQty(over.quantity)} ${over.unit}.`);
     setBusy(true);
     const res = await callAction(submitPortalQuoteAction, token, { ...head, lines: chosen.map((l) => ({ ...entries[l.id], rfqLineId: l.id })) });
     setBusy(false);
@@ -113,8 +115,16 @@ export function PortalQuoteForm({ token, lines, current }: { token: string; line
                     </select>
                   </label>
                   <label className="block">
-                    <span className={label}>Qty</span>
-                    <Input inputMode="decimal" value={x.quantity} onChange={(e) => update({ quantity: e.target.value })} />
+                    <span className={label}>Qty (max {formatQty(l.quantity)})</span>
+                    <Input
+                      inputMode="decimal"
+                      value={x.quantity}
+                      aria-invalid={Number(x.quantity) > Number(l.quantity) || undefined}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        update({ quantity: v !== "" && Number(v) > Number(l.quantity) ? l.quantity : v });
+                      }}
+                    />
                   </label>
                   <label className="block">
                     <span className={label}>Rate ₹ / {l.unit} *</span>
@@ -165,10 +175,6 @@ export function PortalQuoteForm({ token, lines, current }: { token: string; line
           <label className="block">
             <span className={label}>Valid until</span>
             <Input type="date" value={head.validUntil} onChange={(e) => setHead({ ...head, validUntil: e.target.value })} />
-          </label>
-          <label className="block">
-            <span className={label}>Delivery in (days)</span>
-            <Input inputMode="numeric" value={head.deliveryDays} onChange={(e) => setHead({ ...head, deliveryDays: e.target.value })} />
           </label>
           <label className="block">
             <span className={label}>Freight / transport ₹ (total)</span>

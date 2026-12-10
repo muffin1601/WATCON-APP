@@ -5,7 +5,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Controller, useForm } from "react-hook-form";
-import { SingleSelect, UserMultiSelect, personOptions, type PersonOption } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,7 +15,11 @@ import { applyActionResult } from "@/lib/forms";
 import { createProjectAction, updateProjectAction } from "@/modules/projects/actions";
 import { projectInputSchema, type ProjectData, type ProjectInput } from "@/modules/projects/validation";
 
-export function ProjectForm({ people, projectId, code, defaults }: { people: PersonOption[]; projectId?: string; code?: string; defaults?: Partial<ProjectInput> }) {
+/**
+ * Project form. People are not added to a project here — work reaches people through tasks assigned per
+ * project. managerId / memberIds stay in the form values untouched, so editing keeps any existing ones.
+ */
+export function ProjectForm({ projectId, code, defaults }: { projectId?: string; code?: string; defaults?: Partial<ProjectInput> }) {
   const router = useRouter();
   const form = useForm<ProjectInput, unknown, ProjectData>({
     resolver: zodResolver(projectInputSchema),
@@ -105,19 +108,6 @@ export function ProjectForm({ people, projectId, code, defaults }: { people: Per
               </Select>
             )}
           />
-        </Field>
-      </FormSection>
-
-      <FormSection title="People" description="Project members can see the project and all of its tasks if they hold an Admin role.">
-        <Field id="managerId" label="Project manager" error={errors.managerId?.message}>
-          <Controller
-            control={form.control}
-            name="managerId"
-            render={({ field }) => <SingleSelect id="managerId" options={personOptions(people)} value={field.value ?? null} onChange={field.onChange} placeholder="Select a manager" searchPlaceholder="Search people…" />}
-          />
-        </Field>
-        <Field id="memberIds" label="Project members" error={errors.memberIds?.message}>
-          <Controller control={form.control} name="memberIds" render={({ field }) => <UserMultiSelect id="memberIds" people={people} value={field.value ?? []} onChange={field.onChange} />} />
         </Field>
       </FormSection>
 

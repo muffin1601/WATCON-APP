@@ -167,9 +167,9 @@ export default async function PoPage({ params }: PageProps<"/purchase-orders/[po
                         </div>
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.quantity)} {l.unit}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-emerald-700">
+                      <td className="px-3 py-2 text-right tabular-nums text-emerald-700 dark:text-emerald-300">
                         {l.acceptedQty !== "0" ? formatQty(l.acceptedQty) : "—"}
-                        {l.rejectedQty !== "0" && <div className="text-xs text-rose-700">rejected {formatQty(l.rejectedQty)}</div>}
+                        {l.rejectedQty !== "0" && <div className="text-xs text-rose-700 dark:text-rose-300">rejected {formatQty(l.rejectedQty)}</div>}
                         {l.returnedQty !== "0" && <div className="text-xs text-muted-foreground">returned {formatQty(l.returnedQty)}</div>}
                       </td>
                       <td className="px-3 py-2 text-right font-medium tabular-nums">{l.pendingQty !== "0" ? formatQty(l.pendingQty) : "—"}</td>

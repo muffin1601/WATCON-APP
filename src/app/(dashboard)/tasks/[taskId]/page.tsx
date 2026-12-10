@@ -47,7 +47,7 @@ export default async function TaskDetailPage({ params }: PageProps<"/tasks/[task
             <StatusBadge status={task.status} />
             <PriorityBadge priority={task.priority} />
             {overdue && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700">
+              <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300">
                 <AlertTriangle className="size-3" aria-hidden /> Overdue
               </span>
             )}

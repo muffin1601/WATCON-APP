@@ -22,6 +22,13 @@ export const itemInputSchema = z.object({
   category: optionalText("Category", 60),
   unit: text("Unit", 20),
   description: optionalText("Description", 1000),
+  hsnCode: optionalText("HSN / SAC code", 20),
+  gstRate: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined || v === null || String(v).trim() === "" ? null : String(Number(v))))
+    .pipe(z.union([z.null(), z.string().refine((v) => Number.isFinite(Number(v)) && Number(v) >= 0 && Number(v) <= 100, "GST rate must be between 0 and 100.")])),
   status: status.default("ACTIVE"),
 });
 export type ItemInput = z.input<typeof itemInputSchema>;

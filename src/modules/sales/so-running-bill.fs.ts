@@ -137,33 +137,70 @@ export async function soSiteReceivedByLineFs(tx: Rd, orgId: string, soId: string
 
 export type SoStatementFs = Awaited<ReturnType<typeof soStatementFs>>;
 
-/** Previous bills, outstanding receivables and (always 0) recoverable advance for an order, excluding one bill. */
+/**
+ * Advance still to recover on an order: receipts marked as an ADVANCE (tied to this order, plus project-level ones)
+ * less what this order's other bills already recover (draft and submitted bills included, so nothing is recovered
+ * twice) and less what other orders' bills took from the project-level advances.
+ */
+function advanceFor(so: D, receipts: D[], projectBills: D[], excludeBillId?: string) {
+  const pool = (r: D) => max0m(subMoney(addMoney(m2(r.amount), m2(r.tdsAmount)), m2(r.refundedAmount)));
+  const adv = receipts.filter((r) => r.isAdvance === true && r.direction === "IN" && r.status === "POSTED" && !r.refundOfId);
+  const tied = new Map<string, string>();
+  let untied = "0.00";
+  for (const r of adv) {
+    if (r.soId) tied.set(r.soId, addMoney(tied.get(r.soId) ?? "0.00", pool(r)));
+    else untied = addMoney(untied, pool(r));
+  }
+  const rec = new Map<string, string>();
+  for (const b of projectBills) if (b.soId && b.status !== "CANCELLED" && b.id !== excludeBillId) rec.set(b.soId, addMoney(rec.get(b.soId) ?? "0.00", m2(b.advanceRecovery)));
+  let otherOverflow = "0.00";
+  for (const [soId, r] of rec) if (soId !== so.id) otherOverflow = addMoney(otherOverflow, max0m(subMoney(r, tied.get(soId) ?? "0.00")));
+  const received = addMoney(tied.get(so.id) ?? "0.00", max0m(subMoney(untied, otherOverflow)));
+  return { received, available: max0m(subMoney(received, rec.get(so.id) ?? "0.00")) };
+}
+
+/** Previous bills, outstanding receivables and the advance still to recover for an order, excluding one bill. */
 export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], excludeBillId?: string) {
   const prev = bills.filter((b) => b.status !== "CANCELLED" && b.id !== excludeBillId).sort((a, b) => a.raNumber - b.raNumber);
   const previousValue = addMoney(Z, ...prev.map((p) => (certified(p.status) ? m2(p.certifiedAmount) : m2(p.claimedAmount))));
   const previousBilled = addMoney(Z, ...prev.map((p) => m2(p.netPayable)));
-  const settlement = computeRaSettlement(await readSettlementDocs(tx, orgId, so.projectId));
+  const settlementDocs = await readSettlementDocs(tx, orgId, so.projectId);
+  const settlement = computeRaSettlement(settlementDocs);
+  const projectBills = docs(await getQ(tx, col(orgId, COL.raBills).where("projectId", "==", so.projectId)));
+  const advance = advanceFor(so, settlementDocs.receipts, projectBills, excludeBillId);
+  // Recovery % of this order's latest bill: the default for the next one.
+  const lastPct = [...prev].reverse().find((p) => p.advanceRecoveryPct !== null && p.advanceRecoveryPct !== undefined)?.advanceRecoveryPct;
   const previousOutstanding = addMoney(Z, ...prev.map((p) => {
     const b = settlement.bills.get(p.id);
     return b ? max0m(subMoney(b.due, b.paid)) : m2(p.netPayable);
   }));
   const receivedToDate = addMoney(Z, ...[...settlement.bills.values()].filter((b) => b.soId === so.id).map((b) => b.paid), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
-  // Client money settles running bills automatically (oldest first, advance included): no advance recovery on bills.
-  return { prev, previousValue, previousBilled, previousOutstanding, receivedToDate, advanceReceived: "0.00", advanceAvailable: "0.00", hasFinal: prev.some((p) => p.isFinal), settlement };
+  // Ordinary client money settles running bills automatically (oldest first); receipts marked as an advance are
+  // recovered on each bill instead (a % of the bill value), so they are never counted twice.
+  return { prev, previousValue, previousBilled, previousOutstanding, receivedToDate, advanceReceived: advance.received, advanceAvailable: advance.available, lastAdvancePct: lastPct === undefined || lastPct === null ? null : p2(lastPct), hasFinal: prev.some((p) => p.isFinal), settlement };
 }
 
-function deductions(o: { gross: string; gst: string; retentionPct: string; otherDeductions: string; advanceRecovery: string | null; advanceAvailable: string; advanceReceived: string; soTaxable: string; isFinal: boolean }) {
+function deductions(o: { gross: string; gst: string; retentionPct: string; otherDeductions: string; advanceRecovery: string | null; advanceRecoveryPct?: string | null; advanceAvailable: string; advanceReceived: string; soTaxable: string; isFinal: boolean }) {
   const retention = pctOf(o.gross, o.retentionPct);
+  const capAvail = (v: string) => (cmpMoney(v, o.advanceAvailable) > 0 ? o.advanceAvailable : v);
   let advance: string;
-  if (o.advanceRecovery !== null) {
+  if (o.isFinal) {
+    // The final bill recovers whatever advance is left.
+    advance = o.advanceAvailable;
+  } else if (o.advanceRecoveryPct !== null && o.advanceRecoveryPct !== undefined) {
+    // % of this bill's value (before GST), never more than the advance still to recover.
+    advance = capAvail(pctOf(o.gross, o.advanceRecoveryPct));
+  } else if (o.advanceRecovery !== null) {
     if (cmpMoney(o.advanceRecovery, o.advanceAvailable) > 0) throw new ValidationError(`Advance recovery cannot exceed the advance still to recover (${o.advanceAvailable}).`, { advanceRecovery: `Max ${o.advanceAvailable}.` });
     advance = fmtMoney(money(o.advanceRecovery));
-  } else if (o.isFinal || cmpMoney(o.soTaxable, Z) <= 0) {
+  } else if (cmpMoney(o.soTaxable, Z) <= 0) {
     advance = o.advanceAvailable;
   } else {
     const share = fmtMoney(divRound(money(o.advanceReceived) * money(o.gross), money(o.soTaxable)));
     advance = cmpMoney(share, o.advanceAvailable) > 0 ? o.advanceAvailable : share;
   }
+  // Never recover more than the bill's own value.
+  if (cmpMoney(advance, o.gross) > 0) advance = o.gross;
   const net = subMoney(subMoney(subMoney(addMoney(o.gross, o.gst), retention), advance), o.otherDeductions);
   if (cmpMoney(net, Z) < 0) throw new ValidationError("Deductions exceed the bill value. Reduce the deductions.", { otherDeductions: "Too high." });
   return { retention, advance, net };
@@ -194,7 +231,7 @@ async function build(tx: Transaction, so: D, bills: D[], data: Data, excludeBill
   const kept = lines.filter((l) => cmpQty(l.claimedQty, Z) > 0 || cmpQty(l.prevCertifiedQty, Z) > 0);
   const gross = addMoney(Z, ...current.map((l) => l.claimedAmount));
   const gst = addMoney(Z, ...current.map((l) => pctOf(l.claimedAmount, l.gstRate)));
-  const amounts = deductions({ gross, gst, retentionPct: data.retentionPct, otherDeductions: data.otherDeductions, advanceRecovery: data.advanceRecovery, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable: m2(so.taxable), isFinal: data.isFinal });
+  const amounts = deductions({ gross, gst, retentionPct: data.retentionPct, otherDeductions: data.otherDeductions, advanceRecovery: data.advanceRecovery, advanceRecoveryPct: data.advanceRecoveryPct, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable: m2(so.taxable), isFinal: data.isFinal });
   return { lines: kept, gross, gst, amounts, st, credit };
 }
 
@@ -253,6 +290,7 @@ export const generateSoRunningBill: Api["generateSoRunningBill"] = async (actor,
       retentionPct: enc.pct(data.retentionPct),
       retentionAmount: enc.money(amounts.retention),
       advanceRecovery: enc.money(amounts.advance),
+      advanceRecoveryPct: data.advanceRecoveryPct === null ? null : enc.pct(data.advanceRecoveryPct),
       otherDeductions: enc.money(data.otherDeductions),
       shortageCredit: enc.money(credit.amount),
       deductionNotes: [userNotes, credit.note].filter(Boolean).join(" ") || null,
@@ -310,11 +348,12 @@ export const generateSoRunningBill: Api["generateSoRunningBill"] = async (actor,
 };
 
 /** Certification amounts of a sales-order bill (READ phase done by the caller; pure). */
-export function certifySoAmounts(bill: { retentionPct: string; otherDeductions: string; advanceRecovery: string; isFinal: boolean }, st: SoStatementFs, soTaxable: string, certifiedLines: { amount: string; gstRate: string }[], otherDeductions: string) {
+export function certifySoAmounts(bill: { retentionPct: string; otherDeductions: string; advanceRecovery: string; advanceRecoveryPct?: string | null; isFinal: boolean }, st: SoStatementFs, soTaxable: string, certifiedLines: { amount: string; gstRate: string }[], otherDeductions: string) {
   const gross = addMoney(Z, ...certifiedLines.map((c) => c.amount));
   const gst = addMoney(Z, ...certifiedLines.map((c) => pctOf(c.amount, c.gstRate)));
   const keepAdvance = cmpMoney(bill.advanceRecovery, st.advanceAvailable) <= 0 ? bill.advanceRecovery : st.advanceAvailable;
-  const amounts = deductions({ gross, gst, retentionPct: bill.retentionPct, otherDeductions, advanceRecovery: keepAdvance, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable, isFinal: bill.isFinal });
+  // A % recovery is re-worked on the certified value; a fixed ₹ recovery is kept (capped).
+  const amounts = deductions({ gross, gst, retentionPct: bill.retentionPct, otherDeductions, advanceRecovery: keepAdvance, advanceRecoveryPct: bill.advanceRecoveryPct ?? null, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable, isFinal: bill.isFinal });
   return { gross, gst, amounts, statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate } };
 }
 
@@ -332,7 +371,7 @@ export const soRunningBillPreview: Api["soRunningBillPreview"] = async (actor, s
   return {
     draft: draft ? { id: draft.id, number: draft.number as string } : null,
     lines,
-    statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate, advanceAvailable: st.advanceAvailable, hasFinal: st.hasFinal, finalShortageCredit: credit.amount, finalShortageNote: credit.note },
+    statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate, advanceAvailable: st.advanceAvailable, advanceRecoveryPct: st.lastAdvancePct, hasFinal: st.hasFinal, finalShortageCredit: credit.amount, finalShortageNote: credit.note },
     previousBills: st.prev.map((p) => ({ id: p.id, number: p.number as string, raNumber: p.raNumber as number, status: p.status as string, billDate: new Date(`${p.billDate}T00:00:00Z`).toISOString(), netPayable: m2(p.netPayable) })),
   } as unknown as Awaited<ReturnType<Api["soRunningBillPreview"]>>;
 };

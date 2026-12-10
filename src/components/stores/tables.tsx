@@ -18,7 +18,7 @@ export function GrnTable({ rows }: { rows: GrnRow[] }) {
     { id: "source", header: "Against", cell: ({ row }) => (row.original.source ? <Link className="hover:underline" href={row.original.source.kind === "po" ? `/purchase-orders/${row.original.source.id}` : `/challans/${row.original.source.id}`}>{row.original.source.number}</Link> : "—") },
     { id: "from", header: "From", cell: ({ row }) => row.original.from },
     { id: "loc", header: "Received at", cell: ({ row }) => row.original.location },
-    { id: "issues", header: "", cell: ({ row }) => (row.original.discrepancy ? <span className="inline-flex items-center gap-1 text-xs text-amber-700"><AlertTriangle className="size-3.5" /> Damage / rejection</span> : null) },
+    { id: "issues", header: "", cell: ({ row }) => (row.original.discrepancy ? <span className="inline-flex items-center gap-1 text-xs text-amber-700 dark:text-amber-300"><AlertTriangle className="size-3.5" /> Damage / rejection</span> : null) },
     { id: "status", header: "Status", cell: ({ row }) => <DocStatusBadge status={row.original.status} /> },
   ];
   return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} empty={<EmptyState icon={PackageCheck} title="No site receipts yet" description="When material arrives at site, open it from “Waiting to be received” above and tap Receive." />} />;

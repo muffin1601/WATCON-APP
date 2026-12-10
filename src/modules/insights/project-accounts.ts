@@ -4,6 +4,7 @@ import {
   accountsReconciliationFs,
   materialCostByProject,
   projectAccountsDashboardFs,
+  accountsOverviewFs,
   projectPurchasesFs,
   projectTransactionsFs,
 } from "./accounts.fs";
@@ -52,6 +53,10 @@ export async function projectMaterialCost(organizationId: string, projectId: str
 }
 
 export const projectAccountsDashboard = projectAccountsDashboardFs;
+
+/** Company-wide accounts overview (same figures as each project's Accounts tab, summed; warehouse / office apart). */
+export const accountsOverview = accountsOverviewFs;
+export type { AccountsOverview, ProjectMoneyFigures } from "./accounts.fs";
 
 
 

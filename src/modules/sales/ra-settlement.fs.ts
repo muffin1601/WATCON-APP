@@ -68,6 +68,29 @@ export function computeRaSettlement(docs: RaSettlementDocs): RaSettlement {
     }),
   );
   const applications: RaSettlement["applications"] = new Map();
+  // Receipts marked as an ADVANCE never pay bills: each certified bill RECOVERS part of the advance instead
+  // (its advanceRecovery, already deducted from its net payable). SO-tied advances cover that order's bills first,
+  // then project-level advances; whatever is not recovered yet stays free (refundable).
+  const isAdv = (r: D) => r.isAdvance === true;
+  const recoverLeft = new Map(billRows.map((b) => [b.id, m2(b.advanceRecovery)]));
+  const recover = (receiptIds: string[], eligible: (bill: { soId: string | null }, receipt: { soId: string | null }) => boolean) => {
+    for (const rid of receiptIds) {
+      const r = receipts.get(rid)!;
+      for (const [bid, b] of bills) {
+        if (cmpMoney(r.free, "0") <= 0) break;
+        if (!eligible(b, r)) continue;
+        const open = recoverLeft.get(bid) ?? "0.00";
+        if (cmpMoney(open, "0") <= 0) continue;
+        const amount = minMoney(open, r.free);
+        recoverLeft.set(bid, subMoney(open, amount));
+        r.applied = addMoney(r.applied, amount);
+        r.free = subMoney(r.free, amount);
+        applications.set(rid, [...(applications.get(rid) ?? []), { billId: bid, number: `${b.number} (advance recovered)`, amount }]);
+      }
+    }
+  };
+  recover(receiptRows.filter((r) => isAdv(r) && r.soId).map((r) => r.id), (b, r) => b.soId === r.soId);
+  recover(receiptRows.filter((r) => isAdv(r) && !r.soId).map((r) => r.id), () => true);
   const apply = (receiptIds: string[], eligible: (bill: { soId: string | null }, receipt: { soId: string | null }) => boolean) => {
     for (const rid of receiptIds) {
       const r = receipts.get(rid)!;
@@ -84,8 +107,8 @@ export function computeRaSettlement(docs: RaSettlementDocs): RaSettlement {
       }
     }
   };
-  apply(receiptRows.filter((r) => r.soId).map((r) => r.id), (b, r) => b.soId === r.soId);
-  apply(receiptRows.filter((r) => !r.soId).map((r) => r.id), () => true);
+  apply(receiptRows.filter((r) => !isAdv(r) && r.soId).map((r) => r.id), (b, r) => b.soId === r.soId);
+  apply(receiptRows.filter((r) => !isAdv(r) && !r.soId).map((r) => r.id), () => true);
   return { bills, receipts, applications };
 }
 

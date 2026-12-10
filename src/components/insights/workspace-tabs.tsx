@@ -57,7 +57,7 @@ export function WorkspaceTabs({ groups, current }: { groups: WorkspaceGroup[]; c
               >
                 {t.label}
                 {t.count !== undefined && <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">{t.count}</span>}
-                {t.badge && <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 text-[11px] text-amber-800">{t.badge}</span>}
+                {t.badge && <span className="rounded-full border border-amber-200 bg-amber-50 px-1.5 text-[11px] text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">{t.badge}</span>}
               </Link>
             );
           })}

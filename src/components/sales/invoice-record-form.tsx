@@ -257,17 +257,17 @@ export function InvoiceRecordForm({ orders, order, today, preRaBillId, preBasis,
               </Field>
             </div>
             {v.total && (
-              <p className={cn("flex items-center gap-1.5 text-sm", totalOk ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700")}>
+              <p className={cn("flex items-center gap-1.5 text-sm", totalOk ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-300")}>
                 {totalOk ? <CheckCircle2 className="size-4" /> : <AlertTriangle className="size-4" />}
                 {totalOk ? "Amounts add up to the total." : `Taxable + taxes + adjustments = ${formatINR(computedTotal)}, not ${isAmt(v.total) ? formatINR(v.total) : v.total}.`}
               </p>
             )}
-            {overContract && <p className="text-sm text-rose-700">More than the {formatINR(order.remaining)} still invoiceable on {order.number}. It will be refused — check for a duplicate charge or an advance to adjust.</p>}
-            {milestone && isAmt(v.total) && cmpMoney(v.total, milestone.remaining) > 0 && <p className="text-sm text-rose-700">More than the {formatINR(milestone.remaining)} still open on “{milestone.label}”.</p>}
+            {overContract && <p className="text-sm text-rose-700 dark:text-rose-300">More than the {formatINR(order.remaining)} still invoiceable on {order.number}. It will be refused — check for a duplicate charge or an advance to adjust.</p>}
+            {milestone && isAmt(v.total) && cmpMoney(v.total, milestone.remaining) > 0 && <p className="text-sm text-rose-700 dark:text-rose-300">More than the {formatINR(milestone.remaining)} still open on “{milestone.label}”.</p>}
           </FormSection>
 
           {hasDiff && (
-            <section className="rounded-xl border border-amber-300 bg-amber-50 p-5 dark:bg-amber-950/30">
+            <section className="rounded-xl border border-amber-300 bg-amber-50 p-5 dark:bg-amber-950/30 dark:border-amber-800">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200"><AlertTriangle className="size-4" /> Difference to reconcile: {formatINR(discrepancy)}</h2>
               <p className="mt-1 text-xs text-amber-900/80 dark:text-amber-200/80">
                 {basis === "OTHER" ? "This invoice is not linked to a running bill or milestone." : `Taxable + tax on the invoice is ${formatINR(gross)}; the running-bill amounts ticked are ${formatINR(allocated)}.`} The invoice amounts are recorded as they are. Explain the difference{canReconcile ? "" : " — only a user allowed to reconcile invoices can save this"}.

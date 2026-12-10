@@ -54,7 +54,7 @@ Use an isolated training application. The trainer needs the required permissions
 
 7. Open Rate Enquiries. Click New enquiry. Ask for 10 Training pool filters. Click Save enquiry. Record the supplier offer of ₹1,000 each with 18% GST and compare the offers.
 
-8. Review the awarded Purchase Order. If the enquiry has created one, open that order instead of entering it twice. Otherwise use New purchase order. Set quantity 10, rate ₹1,000 and GST 18%. Review and press Save & finalize PO. Stock is still zero.
+8. Review the awarded Purchase Order. If the enquiry has created one, open that order instead of entering it twice. Otherwise use New purchase order. Set quantity 10, rate ₹1,000 and GST 18%. Press Save draft, review the draft, then press Finalize PO. Stock is still zero.
 
 9. Open Site Receipts. Find the PO under Waiting to be received. Record 6 received with no damage or rejection. Upload the material photo and the supplier challan, then press Confirm receipt — stock is updated at once. Repeat for the remaining 4. Stock is now 10 at the PO receiving location.
 

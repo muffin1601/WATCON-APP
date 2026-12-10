@@ -97,7 +97,7 @@ export function DocList({
                         <span className="truncate">{r.party ?? r.title ?? "—"}</span>
                         {showAmount && r.amount && <Money value={r.amount} className="text-foreground" />}
                       </div>
-                      <div className={cn("mt-0.5 text-xs text-muted-foreground", r.overdue && "font-medium text-rose-700")}>
+                      <div className={cn("mt-0.5 text-xs text-muted-foreground", r.overdue && "font-medium text-rose-700 dark:text-rose-300")}>
                         {formatDate(r.date)}
                         {r.secondary ? ` · ${r.secondary}` : ""}
                         {r.overdue ? " · overdue" : ""}
@@ -128,7 +128,7 @@ export function DocList({
                         <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.date)}</td>
                         <td className="max-w-md px-3 py-2">
                           <div className="truncate">{[r.party, r.title].filter(Boolean).join(" · ") || "—"}</div>
-                          {(r.secondary || r.overdue) && <div className={cn("truncate text-xs text-muted-foreground", r.overdue && "font-medium text-rose-700")}>{[r.secondary, r.overdue ? "Overdue" : null].filter(Boolean).join(" · ")}</div>}
+                          {(r.secondary || r.overdue) && <div className={cn("truncate text-xs text-muted-foreground", r.overdue && "font-medium text-rose-700 dark:text-rose-300")}>{[r.secondary, r.overdue ? "Overdue" : null].filter(Boolean).join(" · ")}</div>}
                         </td>
                         {showAmount && <td className="px-3 py-2 text-right">{r.amount ? <Money value={r.amount} /> : <span className="text-muted-foreground">—</span>}</td>}
                         <td className="px-3 py-2">

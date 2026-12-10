@@ -23,7 +23,6 @@ export const stockOverview: Api["stockOverview"] = async (actor, raw) => {
     const a = get(b.get("itemBrandId"));
     const type = (locs.get(b.get("locationId"))?.type ?? "WAREHOUSE") as keyof Acc;
     a[type] += b.get("onHand") ?? 0;
-    a.reserved += b.get("reserved") ?? 0;
     if (type === "WAREHOUSE") a.reservedWh += b.get("reserved") ?? 0;
   }
   for (const p of pos.docs) for (const l of (p.get("lines") ?? []) as { itemBrandId: string; quantity?: number; acceptedQty?: number }[]) get(l.itemBrandId).incoming += Math.max(0, (l.quantity ?? 0) - (l.acceptedQty ?? 0));
@@ -38,7 +37,7 @@ export const stockOverview: Api["stockOverview"] = async (actor, raw) => {
       const minimum = ib.reorderLevel !== null ? enc.qty(ib.reorderLevel) : null;
       const target = ib.targetStock !== null ? enc.qty(ib.targetStock) : minimum;
       const reorder = minimum !== null && target !== null && projected <= minimum && target > projected ? target - projected : 0;
-      return { itemBrandId: ib.id, item: { id: ib.item.id, code: ib.item.code, name: ib.item.name, unit: ib.item.unit }, brand: ib.brand.name, physical: dec.qty(a.WAREHOUSE + a.SITE), reserved: dec.qty(a.reserved), available: dec.qty(available), incoming: dec.qty(a.incoming), inTransit: dec.qty(a.TRANSIT), site: dec.qty(a.SITE), damaged: dec.qty(a.QUARANTINE), reorderLevel: ib.reorderLevel, targetStock: ib.targetStock, reorderQty: dec.qty(reorder) };
+      return { itemBrandId: ib.id, item: { id: ib.item.id, code: ib.item.code, name: ib.item.name, unit: ib.item.unit }, brand: ib.brand.name, physical: dec.qty(a.WAREHOUSE), reserved: dec.qty(a.reservedWh), available: dec.qty(available), incoming: dec.qty(a.incoming), inTransit: dec.qty(a.TRANSIT), site: dec.qty(a.SITE), damaged: dec.qty(a.QUARANTINE), reorderLevel: ib.reorderLevel, targetStock: ib.targetStock, reorderQty: dec.qty(reorder) };
     });
   const filtered = all.filter((r) => (q.filter === "reorder" ? r.reorderQty !== "0" : q.filter === "in-stock" ? r.physical !== "0" || r.inTransit !== "0" || r.damaged !== "0" : true));
   return { rows: filtered.slice((q.page - 1) * q.pageSize, q.page * q.pageSize), total: filtered.length, page: q.page, pageSize: q.pageSize, query: q, reorderCount: all.filter((r) => r.reorderQty !== "0").length };

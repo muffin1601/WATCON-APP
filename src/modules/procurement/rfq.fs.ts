@@ -10,7 +10,7 @@ import { auditTx, col, has, newId, nowTs, ref, toDate, toDateReq } from "@/lib/f
 import { addQty, cmpQty, divRound, fmtMoney, lineAmounts, money, qtyUnits, SCALE, subQty, taxModeFor, toUnits, unitRate } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
 import { parseInput, requireAnyPermission, requirePermission } from "@/modules/commercial/core";
-import { assertProjectUsableFs, assertTransition, dec, enc, getCommercialSettingsFs, itemBrandsById, locationsById, partiesById, prepareProjectActivation, projectRefs, scopeFilter } from "@/modules/commercial/core.fs";
+import { assertProjectUsableFs, assertTransition, dec, enc, ensureSiteLocationFs, getCommercialSettingsFs, itemBrandsById, locationsById, partiesById, projectRefs, scopeFilter, systemLocationsFs } from "@/modules/commercial/core.fs";
 import type { EntityAccess } from "@/modules/documents/access";
 import { allocKey, prepareDocAllocations, type AllocLine } from "@/modules/planning/allocation.fs";
 import { startOfToday } from "@/modules/tasks/rules";
@@ -54,11 +54,15 @@ export async function createRfqWith(actor: Actor, input: unknown, hook?: (ctx: P
   const orgId = actor.organizationId;
   if (data.projectId) await assertProjectUsableFs(actor, data.projectId);
   if (data.prId) throw new ValidationError("Requisitions are retired; raise the enquiry from material planning.", { prId: "Invalid requisition." });
-  const [locs, names, parties] = await Promise.all([locationsById(orgId), itemBrandsById(orgId), partiesById(orgId)]);
   if (data.deliveryLocationId) {
-    const l = locs.get(data.deliveryLocationId);
+    const l = (await locationsById(orgId)).get(data.deliveryLocationId);
     if (!l || l.status !== "ACTIVE" || !["WAREHOUSE", "SITE"].includes(l.type) || (l.type === "SITE" && l.projectId !== data.projectId)) throw new ValidationError("Choose an active delivery location for this project.", { deliveryLocationId: "Invalid location." });
+  } else {
+    // Same default as a PO: the project's site store, else the main warehouse.
+    data.deliveryLocationId = data.projectId ? await ensureSiteLocationFs(orgId, data.projectId) : (await systemLocationsFs(orgId)).WAREHOUSE;
   }
+  const [locs, names, parties] = await Promise.all([locationsById(orgId), itemBrandsById(orgId), partiesById(orgId)]);
+  if (!data.deliveryAddress) data.deliveryAddress = locs.get(data.deliveryLocationId)?.address ?? null;
   const items = new Map([...names.values()].map((v) => [v.itemId, v.item]));
   data.lines.forEach((line, i) => {
     if (line.itemBrandId && names.get(line.itemBrandId)?.itemId !== line.itemId) throw new ValidationError("The brand must belong to the selected item.", { [`lines.${i}.itemBrandId`]: "Invalid item brand." });
@@ -215,6 +219,7 @@ async function prepareQuotation(tx: Transaction, p: { orgId: string; rfqId: stri
     const ib = names.get(l.itemBrandId);
     if (!rl) throw new ValidationError("Line does not belong to this enquiry.", { [`lines.${i}.rfqLineId`]: "Invalid line." });
     if (!ib || ib.itemId !== rl.itemId) throw new ValidationError("The offered brand must be for the enquired item.", { [`lines.${i}.itemBrandId`]: "Brand of a different item." });
+    if (enc.qty(l.quantity) > (rl.quantity ?? 0)) throw new ValidationError(`Quoted quantity for line ${rl.lineNo} cannot exceed the enquired quantity (${dec.qty(rl.quantity ?? 0)}).`, { [`lines.${i}.quantity`]: `Maximum ${dec.qty(rl.quantity ?? 0)}.` });
   });
   const existing = await tx.get(col(orgId, COL.supplierQuotations).where("rfqId", "==", p.rfqId).where("partyId", "==", data.partyId));
   let revision = 1;
@@ -349,7 +354,7 @@ export const getRfq: Api["getRfq"] = async (actor, id) => {
     return { line: plain, quotes, awarded };
   });
 
-  const pos = poSnap.docs.map((d) => ({ id: d.id, number: d.get("number") as string, status: d.get("status") as string, total: dec.money(d.get("total")), party: { name: parties.get(d.get("partyId"))?.name ?? d.get("partyName") ?? "" } }));
+  const pos = poSnap.docs.map((d) => ({ id: d.id, version: (d.get("version") ?? 1) as number, number: d.get("number") as string, status: d.get("status") as string, total: dec.money(d.get("total")), party: { name: parties.get(d.get("partyId"))?.name ?? d.get("partyName") ?? "" } }));
   const awardedSuppliers = new Set(quotations.filter((q) => q.lines.some((l) => cmpQty(dec3(l.awardedQty), "0") > 0)).map((q) => q.partyId));
   const openQty = new Map(rfqLines.map((l) => [l.id, cmpQty(l.quantity, dec.qty(l.orderedRaw)) > 0 ? subQty(l.quantity, dec.qty(l.orderedRaw)) : "0"]));
   const canConvert = can(actor, "po.create") && ["DRAFT", "SENT", "RESPONSES_IN", "AWARDED"].includes(r.status);
@@ -474,7 +479,7 @@ function poInputFrom(rfq: DocumentData, q: DocumentData, picks: { ql: DocumentDa
   });
 }
 
-/** After the award: one finalized PO per awarded supplier, all in one transaction. */
+/** After the award: one DRAFT PO per awarded supplier (all in one transaction), to check / edit and then finalize. */
 export const createPosFromAward: Api["createPosFromAward"] = async (actor, rfqId) => {
   requirePermission(actor, "po.create");
   const orgId = actor.organizationId;
@@ -494,21 +499,16 @@ export const createPosFromAward: Api["createPosFromAward"] = async (actor, rfqId
     const existing = await tx.get(col(orgId, COL.purchaseOrders).where("rfqId", "==", rfqId));
     if (existing.docs.some((p) => p.get("status") !== "CANCELLED")) throw new ValidationError("Purchase orders were already created from this award.");
     const ctx = new PoTxContext(tx, orgId);
-    const now = nowTs();
-    const approved = snap.get("awardApprovedById") ? { status: "APPROVED", submittedById: snap.get("awardProposedById") ?? actor.id, submittedAt: snap.get("awardProposedAt") ?? now, approvedById: snap.get("awardApprovedById"), approvedAt: snap.get("awardApprovedAt") ?? now, statusNote: `Approved with the award of ${snap.get("number")}` } : undefined;
     const prepared = [];
-    for (const b of builts) prepared.push(await preparePoCreate(ctx, actor, b, { status: approved }));
-    const activate = approved ? await prepareProjectActivation(tx, orgId, actor.id, snap.get("projectId") ?? null) : () => undefined;
+    // Drafts: rates and quantities can still be checked and edited; Finalize on each PO makes it final.
+    for (const b of builts) prepared.push(await preparePoCreate(ctx, actor, b));
     const nums = await docNumbers(tx, orgId, "PO", startOfToday(), prepared.length);
     nums.write();
     ctx.commit();
-    const created = prepared.map((p, i) => {
+    return prepared.map((p, i) => {
       p.write(nums.numbers[i]!);
-      if (approved) auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "po.approve", entityType: "purchase_order", entityId: p.id, projectId: snap.get("projectId") ?? null, summary: `PO ${nums.numbers[i]} approved with the supplier award of ${snap.get("number")} (no second approval)` });
       return { id: p.id, number: nums.numbers[i]! };
     });
-    activate();
-    return created;
   });
 };
 

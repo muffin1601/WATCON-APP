@@ -8,7 +8,7 @@ export function StatCard({ label, value, icon: Icon, href, tone = "default", hin
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-medium text-muted-foreground">{label}</span>
         {Icon && (
-          <span className={cn("flex size-7 items-center justify-center rounded-md", tone === "danger" ? "bg-red-50 text-red-600" : tone === "success" ? "bg-emerald-50 text-emerald-600" : tone === "info" ? "bg-blue-50 text-blue-600" : "bg-muted text-muted-foreground")}>
+          <span className={cn("flex size-7 items-center justify-center rounded-md", tone === "danger" ? "bg-red-50 text-red-600 dark:bg-red-950/40" : tone === "success" ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40" : tone === "info" ? "bg-blue-50 text-blue-600 dark:bg-blue-950/40" : "bg-muted text-muted-foreground")}>
             <Icon className="size-4" aria-hidden />
           </span>
         )}

@@ -129,7 +129,7 @@ export const createRfqFromPlanning: Api["createRfqFromPlanning"] = async (actor,
   let commitGeneral: () => void = () => undefined;
   const rfq = await createRfqWith(
     actor,
-    { projectId, title: data.title ?? `Materials for ${label}`.slice(0, 200), requiredBy: earliest(items), responseDue: data.responseDue, supplierIds: data.supplierIds, lines: items.map(({ line, row }) => ({ itemId: row.item.id, itemBrandId: row.itemBrandId, quantity: line.quantity, specifications: lineNote(row), requirementId: line.requirementId })), deliveryAddress: siteAddress },
+    { projectId, title: data.title ?? `Materials for ${label}`.slice(0, 200), requiredBy: data.requiredBy ?? earliest(items), responseDue: data.responseDue, deliveryLocationId: data.deliveryLocationId, paymentTerms: data.paymentTerms, freightTerms: data.freightTerms, taxTerms: data.taxTerms, supplierIds: data.supplierIds, lines: items.map(({ line, row }) => ({ itemId: row.item.id, itemBrandId: row.itemBrandId, quantity: line.quantity, specifications: lineNote(row), requirementId: line.requirementId })), deliveryAddress: siteAddress },
     async (ctx, lines) => {
       const general = items.map((it, i) => ({ it, i })).filter(({ it }) => it.row.scope === "GENERAL");
       const writes = await ensureGeneral(ctx, actor, general.map(({ it, i }) => ({ itemBrandId: it.row.itemBrandId, quantity: enc.qty(it.line.quantity), setRequirementId: (id: string) => (lines[i]!.requirementId = id) })));

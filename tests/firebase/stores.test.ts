@@ -210,7 +210,9 @@ describe.skipIf(!hasEmulators)("Firestore stores & inventory (emulator)", async 
     await locations.recordConsumption(admin, { projectId: c.projectA.id, itemBrandId: c.ib.cablePolycab, quantity: "3", txnDate: today(), idempotencyKey: randomUUID() });
     expect((await balanceOf(orgId, c.ib.cablePolycab, site)).onHand).toBe("5");
     const ov = await stockOverview(admin, {});
-    expect(ov.rows.find((r) => r.itemBrandId === c.ib.cablePolycab)).toMatchObject({ physical: "46", site: "5", damaged: "1", reserved: "2" });
+    expect(ov.rows.find((r) => r.itemBrandId === c.ib.cablePolycab)).toMatchObject({ physical: "41", site: "5", damaged: "1", reserved: "2" });
+    // Inventory views are warehouse-only: the site store appears only with a project / location filter.
+    expect((await locations.listLocationBalances(admin, {})).rows.some((r) => r.location.id === site)).toBe(false);
     const bal = await locations.listLocationBalances(admin, { projectId: c.projectA.id });
     expect(bal.rows.map((r) => r.onHand)).toEqual(["5"]);
     expect((await inventory.getLedger(admin, { itemId: c.items.cable.id })).total).toBeGreaterThan(5);

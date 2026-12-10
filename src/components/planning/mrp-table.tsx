@@ -1,6 +1,6 @@
 "use client";
 
-import { History, ImageOff, MessageSquareQuote, MoreHorizontal, PackageSearch, Pencil, ShoppingCart, SlidersHorizontal, Truck, XCircle } from "lucide-react";
+import { History, ImageOff, MessageSquareQuote, MoreHorizontal, PackageSearch, Pencil, ShoppingCart, SlidersHorizontal, Trash2, Truck, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -8,7 +8,9 @@ import { toast } from "sonner";
 import { DocStatusBadge, ToneBadge } from "@/components/commercial/ui";
 import { MultiSelect, SingleSelect } from "@/components/forms/combobox";
 import { Field } from "@/components/forms/field";
-import { StockBreakdownButton } from "@/components/planning/stock-breakdown";
+import { IssueToSiteButton, StockBreakdownButton } from "@/components/planning/stock-breakdown";
+import { ItemInsightButton } from "@/components/planning/item-insight-panel";
+import { QuickAddWarehouseDialog } from "@/components/inventory/quick-add-warehouse";
 import { ReserveStockButton, type LocationOpt, type PositionOpt, type ProjectOpt } from "@/components/inventory/location-ui";
 import { FormDialog } from "@/components/shared/dialogs";
 import { EmptyState } from "@/components/shared/states";
@@ -22,6 +24,7 @@ import { callAction } from "@/lib/call-action";
 import { formatDate, formatQty, PRIORITY_LABELS } from "@/lib/format";
 import { formatINR } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { QuickAddSupplierDialog } from "@/components/parties/quick-add-supplier";
 import { addRequirementsFromSalesOrderAction, createPoFromPlanningAction, createRfqFromPlanningAction, saveRequirementAction, setGeneralPurchaseQtyAction, setPlanningAttributesAction, setRequirementStatusAction } from "@/modules/procurement/actions";
 import type { MrpRow } from "@/modules/planning/service";
 
@@ -39,11 +42,17 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
   const [selected, setSelected] = useState<string[]>([]);
   const [detail, setDetail] = useState(false);
   const [dialog, setDialog] = useState<"po" | "rfq" | null>(null);
+  // One row ordered from its "Rates & orders" panel (supplier pre-selected).
+  const [focus, setFocus] = useState<{ row: MrpRow; mode: "po" | "rfq"; partyId: string | null } | null>(null);
   const canSelect = caps.canPo || caps.canRfq;
   const orderable = rows.filter((r) => pos(r.toOrder));
   const selectedRows = rows.filter((r) => selected.includes(r.rowKey));
   const general = mode === "general";
   const toggle = (key: string, on: boolean) => setSelected((s) => (on ? [...s, key] : s.filter((x) => x !== key)));
+  // Items of ONE project that have warehouse stock this project can use and still need to go to site.
+  const projectIds = [...new Set(rows.map((r) => r.project?.id).filter(Boolean))];
+  const issueProjectId = mode === "project" && projectIds.length === 1 ? projectIds[0]! : null;
+  const issuable = issueProjectId ? rows.filter((r) => r.project && Number(r.reservedStock) + Number(r.availableStock) > 0 && Number(r.requiredQty) - Number(r.issuedQty) > 0).length : 0;
 
   if (!rows.length)
     return general ? (
@@ -73,6 +82,14 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
         {selected.length > 0 && (
           <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
             Clear
+          </Button>
+        )}
+        {/* Project planning: warehouse stock ready for this project's site → one challan for all of it. */}
+        {caps.canTransfer && issueProjectId && issuable > 0 && (
+          <Button asChild size="sm" variant="outline" className="border-emerald-300 text-emerald-800 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/40">
+            <Link href={`/projects/${issueProjectId}/issue`}>
+              <Truck /> Issue to site ({issuable})
+            </Link>
           </Button>
         )}
         <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
@@ -129,7 +146,21 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
                     {r.brand.name} · {r.item.code}
                     {r.preferredSupplier ? ` · ${r.preferredSupplier.name}` : ""}
                   </div>
-                  {r.salesOrder && <Link href={`/sales-orders/${r.salesOrder.id}`} className="text-xs text-primary hover:underline">From sales order {r.salesOrder.number}</Link>}
+                  {r.salesOrder && <Link href={`/sales-orders/${r.salesOrder.id}`} className="block text-xs text-primary hover:underline">From sales order {r.salesOrder.number}</Link>}
+                  <ItemInsightButton
+                    itemBrandId={r.itemBrandId}
+                    label={`${r.item.name} — ${r.brand.name}${r.project ? ` · ${r.project.code}` : ""}`}
+                    toOrder={r.toOrder}
+                    unit={r.item.unit}
+                    onOrder={caps.canPo ? (partyId) => setFocus({ row: r, mode: "po", partyId }) : undefined}
+                    onRequestRates={caps.canRfq ? () => setFocus({ row: r, mode: "rfq", partyId: null }) : undefined}
+                  />
+                  {r.project && caps.canTransfer && pos(String(Number(r.reservedStock) + Number(r.availableStock))) && pos(String(Number(r.requiredQty) - Number(r.issuedQty))) && (
+                    <div>
+                      <IssueToSiteButton itemBrandId={r.itemBrandId} projectId={r.project.id} remaining={String(Math.round((Number(r.requiredQty) - Number(r.issuedQty)) * 1000) / 1000)} unit={r.item.unit} />
+                      <span className="ml-1 text-[11px] text-muted-foreground">{formatQty(String(Number(r.reservedStock) + Number(r.availableStock)))} {r.item.unit} in warehouse</span>
+                    </div>
+                  )}
                   {r.flags.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {r.flags.map((f) => <ToneBadge key={f} tone={FLAG_LABEL[f]!.tone} className="px-1.5 py-0 text-[10px]">{FLAG_LABEL[f]!.label}</ToneBadge>)}
@@ -153,13 +184,13 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
                 {!general && <td className={num}><StockBreakdownButton itemBrandId={r.itemBrandId} projectId={r.project?.id ?? null} value={z(r.reservedForOthers)} /></td>}
                 <td className={num}>
                   {z(r.incoming)}
-                  {r.expectedDate && <div className={cn("text-xs", r.status === "DELAYED" ? "text-rose-700" : "text-muted-foreground")}>exp {formatDate(r.expectedDate)}</div>}
+                  {r.expectedDate && <div className={cn("text-xs", r.status === "DELAYED" ? "text-rose-700 dark:text-rose-300" : "text-muted-foreground")}>exp {formatDate(r.expectedDate)}</div>}
                 </td>
                 <td className={num}>{z(onOrder(r))}</td>
                 {general && <td className={num}>{z(r.suggestedQty)}</td>}
                 {detail && !general && <td className={num}>{z(r.siteStock)}</td>}
                 {detail && !general && <td className={num}>{z(r.consumed)}</td>}
-                {detail && !general && <td className={cn(num, pos(r.shortage) && "text-rose-700")}>{z(r.shortage)}</td>}
+                {detail && !general && <td className={cn(num, pos(r.shortage) && "text-rose-700 dark:text-rose-300")}>{z(r.shortage)}</td>}
                 {detail && <td className={num}>{z(r.openRfq)}</td>}
                 {detail && <td className={num}>{z(r.totalPhysical)}</td>}
                 <td className={cn(num, pos(r.toOrder) && "font-semibold")}>
@@ -184,6 +215,7 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
           : "To order = required − issued − reserved − incoming − on order (POs, requisitions, rate enquiries) − free warehouse stock. Each order line stays linked to its requirement, so a combined order for several projects and general stock never orders the same need twice."}
       </p>
       {dialog && <OrderDialog mode={dialog} rows={selectedRows} suppliers={suppliers} locations={locations} onClose={(done) => { setDialog(null); if (done) setSelected([]); }} />}
+      {focus && <OrderDialog mode={focus.mode} rows={[focus.row]} suppliers={suppliers} locations={locations} presetPartyId={focus.partyId} onClose={() => setFocus(null)} />}
     </div>
   );
 }
@@ -258,9 +290,10 @@ function RowMenu({ r, caps, projects, positions, locations, suppliers }: { r: Mr
 
 // ─────────────────────────── Order dialog (PO / RFQ from selected lines) ───────────────────────────
 
-type OrderLine = { key: string; requirementId: string | null; itemBrandId: string; label: string; sub: string; unit: string; max: string | null; quantity: string; rate: string; included: boolean };
+/** `supplierIds`: rate enquiries only — who is asked for this item. Items with the same suppliers share one enquiry. */
+type OrderLine = { key: string; requirementId: string | null; itemBrandId: string; label: string; sub: string; unit: string; max: string | null; quantity: string; rate: string; included: boolean; supplierIds: string[] };
 
-export function OrderDialog({ mode, rows, suppliers, locations = [], onClose }: { mode: "po" | "rfq"; rows: MrpRow[]; suppliers: SupplierOpt[]; locations?: LocationOpt[]; onClose: (done: boolean) => void }) {
+export function OrderDialog({ mode, rows, suppliers, locations = [], presetPartyId = null, onClose }: { mode: "po" | "rfq"; rows: MrpRow[]; suppliers: SupplierOpt[]; locations?: LocationOpt[]; presetPartyId?: string | null; onClose: (done: boolean) => void }) {
   const router = useRouter();
   const preferred = [...new Set(rows.map((r) => r.preferredSupplier?.id).filter(Boolean) as string[])];
   const [lines, setLines] = useState<OrderLine[]>(
@@ -271,16 +304,21 @@ export function OrderDialog({ mode, rows, suppliers, locations = [], onClose }: 
       label: `${r.item.name} — ${r.brand.name}`,
       sub: r.project ? r.project.code : "General stock",
       unit: r.item.unit,
-      max: r.maxOrderQty,
+      // Project lines: no more than the Sales Order still needs ("to order" — the same limit the server applies).
+      max: r.project ? r.toOrder : r.maxOrderQty,
       quantity: pos(r.toOrder) ? r.toOrder : "",
       rate: r.lastPurchaseRate ? String(Number(r.lastPurchaseRate)) : "",
       included: true,
+      supplierIds: preferred,
     })),
   );
-  const [partyId, setPartyId] = useState<string | null>(preferred.length === 1 ? preferred[0]! : null);
+  const [partyId, setPartyId] = useState<string | null>(presetPartyId ?? (preferred.length === 1 ? preferred[0]! : null));
   const [supplierIds, setSupplierIds] = useState<string[]>(preferred);
   const [date, setDate] = useState("");
   const [locationId, setLocationId] = useState<string | null>(null);
+  const [neededBy, setNeededBy] = useState("");
+  const [terms, setTerms] = useState({ paymentTerms: "", freightTerms: "", taxTerms: "" });
+  const [showTerms, setShowTerms] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [createdAny, setCreatedAny] = useState(false);
@@ -290,63 +328,135 @@ export function OrderDialog({ mode, rows, suppliers, locations = [], onClose }: 
   const combined = projects.length > 1 || chosenRows.some((r) => !r.project);
   // A single-project order may go to that project's site store or a warehouse; combined / general orders go to a warehouse.
   const orderProjectId = !combined ? chosenRows[0]?.project?.id ?? null : null;
-  const locOptions = locations.filter((l) => l.status === "ACTIVE" && (l.type === "WAREHOUSE" || (l.type === "SITE" && l.projectId === orderProjectId)));
+  const [newWarehouses, setNewWarehouses] = useState<LocationOpt[]>([]);
+  const [addWarehouse, setAddWarehouse] = useState<string | null>(null);
+  const locOptions = [...locations, ...newWarehouses.filter((w) => !locations.some((l) => l.id === w.id))].filter((l) => l.status === "ACTIVE" && (l.type === "WAREHOUSE" || (l.type === "SITE" && l.projectId === orderProjectId)));
   const activeLines = lines.filter((l) => Number(l.quantity) > 0 && (mode !== "po" || l.included));
   const over = (l: OrderLine) => l.max !== null && Number(l.quantity) > Number(l.max);
   const anyOver = activeLines.some(over);
   const set = (i: number, p: Partial<OrderLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l)));
+  // Suppliers added from this dialog join the list at once; `addFor` = where the new supplier goes ("all" or a line key).
+  const [newSuppliers, setNewSuppliers] = useState<SupplierOpt[]>([]);
+  const [addSupplier, setAddSupplier] = useState<{ name: string; addFor: string } | null>(null);
+  // The page may refresh and already include a just-added supplier: keep one entry per id.
+  const supplierOptions = [...new Map([...suppliers, ...newSuppliers].map((s) => [s.id, s])).values()].map((s) => ({ value: s.id, label: s.name, hint: preferred.includes(s.id) ? "preferred" : s.code || "new" }));
+  const onSupplierAdded = (s: SupplierOpt) => {
+    setNewSuppliers((x) => [...x, s]);
+    const target = addSupplier?.addFor;
+    if (mode === "po") return setPartyId(s.id);
+    if (target === "all") {
+      const ids = [...supplierIds, s.id];
+      setSupplierIds(ids);
+      setLines((ls) => ls.map((l) => ({ ...l, supplierIds: [...new Set([...l.supplierIds, s.id])] })));
+    } else setLines((ls) => ls.map((l) => (l.key === target ? { ...l, supplierIds: [...l.supplierIds, s.id] } : l)));
+  };
 
-  async function submit(finalize = false) {
-    if (anyOver) return;
+  /** Items grouped by their (same) set of suppliers → one enquiry per group. */
+  const rfqGroups = (() => {
+    const m = new Map<string, { supplierIds: string[]; lines: OrderLine[] }>();
+    for (const l of activeLines) {
+      const ids = [...new Set(l.supplierIds)].sort();
+      const k = ids.join(",");
+      if (!m.has(k)) m.set(k, { supplierIds: ids, lines: [] });
+      m.get(k)!.lines.push(l);
+    }
+    return [...m.values()];
+  })();
+  const rfqMissing = mode === "rfq" && activeLines.some((l) => !l.supplierIds.length);
+
+  async function submitRfqs() {
+    if (anyOver || rfqMissing) return;
     setBusy(true);
-    const payloadLines = activeLines.map((l) => ({ requirementId: l.requirementId, itemBrandId: l.itemBrandId, quantity: l.quantity, rate: mode === "po" ? l.rate : null }));
-    const res = mode === "po" ? await callAction(createPoFromPlanningAction, { partyId, expectedDate: date, deliveryLocationId: locationId, lines: payloadLines }, { finalize }) : await callAction(createRfqFromPlanningAction, { supplierIds, responseDue: date, lines: payloadLines });
+    setErrors({});
+    const made: { id: string; number: string }[] = [];
+    const done = new Set<string>();
+    for (const g of rfqGroups) {
+      const res = await callAction(createRfqFromPlanningAction, { supplierIds: g.supplierIds, responseDue: date, requiredBy: neededBy, deliveryLocationId: locationId, ...terms, lines: g.lines.map((l) => ({ requirementId: l.requirementId, itemBrandId: l.itemBrandId, quantity: l.quantity, rate: null })) });
+      if (!res.ok) {
+        // Keep what is not created yet so it can be fixed and sent again.
+        setBusy(false);
+        setLines((ls) => ls.filter((l) => !done.has(l.key)));
+        if (made.length) {
+          setCreatedAny(true);
+          router.refresh();
+        }
+        toast.error(`${g.lines.map((l) => l.label).join(", ")}: ${res.error}${made.length ? ` (${made.map((x) => x.number).join(", ")} already created)` : ""}`);
+        return;
+      }
+      made.push(res.data);
+      for (const l of g.lines) done.add(l.key);
+    }
+    setBusy(false);
+    toast.success(made.length === 1 ? `Rate enquiry ${made[0]!.number} created — share it with the suppliers.` : `${made.length} rate enquiries created (${made.map((x) => x.number).join(", ")}) — share each with its suppliers.`);
+    onClose(true);
+    router.push(made.length === 1 && !createdAny ? `/rate-enquiries/${made[0]!.id}` : `/rate-enquiries${orderProjectId ? `?projectId=${orderProjectId}` : ""}`);
+  }
+
+  async function submit() {
+    if (anyOver) return;
+    if (mode === "rfq") return submitRfqs();
+    setBusy(true);
+    const payloadLines = activeLines.map((l) => ({ requirementId: l.requirementId, itemBrandId: l.itemBrandId, quantity: l.quantity, rate: l.rate }));
+    const res = await callAction(createPoFromPlanningAction, { partyId, expectedDate: date, deliveryLocationId: locationId, lines: payloadLines });
     setBusy(false);
     if (!res.ok) {
       setErrors(res.fieldErrors ?? {});
       toast.error(res.error);
       return;
     }
-    const fin = res.data as { finalized?: boolean; finalizeError?: string | null };
-    if (finalize && fin.finalizeError) toast.warning(`PO ${res.data.number} saved as draft, but not finalized: ${fin.finalizeError}`);
-    else toast.success(mode === "po" ? (fin.finalized ? `Purchase order ${res.data.number} finalized — share it with the supplier.` : `Purchase order ${res.data.number} saved as draft — check rates and finalize it.`) : `Rate enquiry ${res.data.number} created — share it with the suppliers.`);
-    if (mode === "po") {
-      // One PO per supplier: keep the remaining items so the next supplier's PO can be made straight away.
-      const done = new Set(activeLines.map((l) => l.key));
-      const left = lines.filter((l) => !done.has(l.key)).map((l) => ({ ...l, included: false }));
-      if (left.length) {
-        setLines(left);
-        setPartyId(null);
-        setErrors({});
-        setCreatedAny(true);
-        toast.info(`${left.length} item${left.length === 1 ? "" : "s"} still to order — tick the items for the next supplier.`);
-        router.refresh();
-        return;
-      }
-      onClose(true);
-      router.push(createdAny ? "/purchase-orders" : `/purchase-orders/${res.data.id}`);
+    toast.success(`Draft purchase order ${res.data.number} created — check or edit it, then Finalize.`);
+    // One PO per supplier: keep the remaining items so the next supplier's PO can be made straight away.
+    const done = new Set(activeLines.map((l) => l.key));
+    const left = lines.filter((l) => !done.has(l.key)).map((l) => ({ ...l, included: false }));
+    if (left.length) {
+      setLines(left);
+      setPartyId(null);
+      setErrors({});
+      setCreatedAny(true);
+      toast.info(`${left.length} item${left.length === 1 ? "" : "s"} still to order — tick the items for the next supplier.`);
+      router.refresh();
       return;
     }
     onClose(true);
-    router.push(`/rate-enquiries/${res.data.id}`);
+    router.push(createdAny ? "/purchase-orders" : `/purchase-orders/${res.data.id}`);
   }
 
   return (
-    <FormDialog open onOpenChange={(o) => !o && onClose(createdAny)} title={mode === "po" ? "Create purchase order" : "Create rate enquiry"} description={!projects.length ? "Tick the items for this purchase order." : combined ? `Combined for ${projects.join(", ")} — delivered to the main warehouse; each line stays allocated to its project or general stock.` : `For ${projects[0]} — delivered to the project site.`}>
+    <FormDialog open onOpenChange={(o) => !o && onClose(createdAny)} title={mode === "po" ? "Create purchase order" : "Create rate enquiry"} description={!projects.length ? "Tick the items for this purchase order." : combined ? `Combined for ${projects.join(", ")} — each line stays allocated to its project or general stock.` : `For ${projects[0]}.`}>
       {() => (
         <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <Field id="pl-loc" label="Receive material at" error={errors.deliveryLocationId} help={`${orderProjectId ? "Leave empty for the project's site store" : "Leave empty for the main warehouse"}. Type a new name to add a warehouse.`}>
+            <SingleSelect
+              id="pl-loc"
+              options={locOptions.map((l) => ({ value: l.id, label: l.name, hint: l.type === "SITE" ? "Project site store" : "Warehouse" }))}
+              value={locationId}
+              onChange={setLocationId}
+              placeholder={orderProjectId ? "Project site store" : "Main warehouse"}
+              searchPlaceholder="Search or add a warehouse…"
+              onCreate={(name) => setAddWarehouse(name)}
+              createLabel="Add new warehouse"
+            />
+          </Field>
           {mode === "po" ? (
             <Field id="pl-party" label="Supplier" required error={errors.partyId} help="One PO goes to one supplier. Tick only that supplier's items below; the rest stay here for the next PO.">
-              <SingleSelect id="pl-party" options={suppliers.map((s) => ({ value: s.id, label: s.name, hint: preferred.includes(s.id) ? "preferred" : s.code }))} value={partyId} onChange={setPartyId} placeholder="Select supplier" invalid={!!errors.partyId} />
+              <SingleSelect id="pl-party" options={supplierOptions} value={partyId} onChange={setPartyId} placeholder="Select supplier" searchPlaceholder="Search or add a supplier…" onCreate={(name) => setAddSupplier({ name, addFor: "po" })} createLabel="Add new supplier" invalid={!!errors.partyId} />
             </Field>
           ) : (
-            <Field id="pl-sup" label="Suppliers to ask" required error={errors.supplierIds}>
-              <MultiSelect id="pl-sup" options={suppliers.map((s) => ({ value: s.id, label: s.name, hint: preferred.includes(s.id) ? "preferred" : s.code }))} value={supplierIds} onChange={setSupplierIds} placeholder="Select suppliers" invalid={!!errors.supplierIds} />
-            </Field>
-          )}
-          {mode === "po" && locOptions.length > 0 && (
-            <Field id="pl-loc" label="Deliver to" error={errors.deliveryLocationId} help={orderProjectId ? "Defaults to the project's site store." : "Defaults to the main warehouse."}>
-              <SingleSelect id="pl-loc" options={locOptions.map((l) => ({ value: l.id, label: l.name, hint: l.type === "SITE" ? "Site store" : "Warehouse" }))} value={locationId} onChange={setLocationId} placeholder={orderProjectId ? "Project site store" : "Main warehouse"} />
+            <Field id="pl-sup" label="Suppliers for all items" error={errors.supplierIds} help="Sets the suppliers on every item below. To ask different suppliers for different items, change them on each item — a separate enquiry is made for each group, all under this project.">
+              <MultiSelect
+                id="pl-sup"
+                options={supplierOptions}
+                value={supplierIds}
+                onChange={(ids) => {
+                  setSupplierIds(ids);
+                  setLines((ls) => ls.map((l) => ({ ...l, supplierIds: ids })));
+                }}
+                placeholder="Select suppliers"
+                searchPlaceholder="Search or add a supplier…"
+                onCreate={(name) => setAddSupplier({ name, addFor: "all" })}
+                createLabel="Add new supplier"
+                invalid={!!errors.supplierIds}
+              />
             </Field>
           )}
           <div className="max-h-[45vh] space-y-2 overflow-y-auto">
@@ -354,30 +464,84 @@ export function OrderDialog({ mode, rows, suppliers, locations = [], onClose }: 
               <div key={l.key} className={cn("grid grid-cols-[1fr_7rem] gap-2 rounded-lg border p-2", mode === "po" ? "sm:grid-cols-[auto_1fr_7rem_8rem]" : "sm:grid-cols-[1fr_7rem]", mode === "po" && !l.included && "opacity-50")}>
                 {mode === "po" && <input type="checkbox" aria-label={`Include ${l.label} in this PO`} className="mt-1 size-4 accent-primary" checked={l.included} onChange={(e) => set(i, { included: e.target.checked })} />}
                 <div className="min-w-0 text-sm">
-                  <div className="truncate font-medium">{l.label}</div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="truncate font-medium">{l.label}</div>
+                    {lines.length > 1 && (
+                      <Button type="button" variant="ghost" size="icon-sm" className="-mt-1 shrink-0" aria-label={`Remove ${l.label}`} title="Remove from this order" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
+                        <Trash2 />
+                      </Button>
+                    )}
+                  </div>
                   <div className="text-xs text-muted-foreground">{l.sub}{l.max !== null ? ` · max ${formatQty(l.max)} ${l.unit}` : ""}</div>
                   {over(l) ? <p className="text-xs text-destructive">Cannot exceed {formatQty(l.max!)} {l.unit} — a project can only buy what its sales order still needs. Buy extra for the warehouse or office on a separate PO.</p> : (errors[`lines.${i}.quantity`] || errors[`lines.${i}.rate`]) && <p className="text-xs text-destructive">{errors[`lines.${i}.quantity`] ?? errors[`lines.${i}.rate`]}</p>}
                 </div>
-                <Input aria-label={`Quantity for ${l.label}`} inputMode="decimal" className="text-right" placeholder={`Qty (${l.unit})`} value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value })} />
+                <Input aria-label={`Quantity for ${l.label}`} inputMode="decimal" className="text-right" placeholder={`Qty (${l.unit})`} value={l.quantity}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    set(i, { quantity: l.max !== null && q !== "" && Number(q) > Number(l.max) ? l.max : q });
+                  }}
+                />
                 {mode === "po" && <Input aria-label={`Rate for ${l.label}`} inputMode="decimal" className="col-span-2 text-right sm:col-span-1" placeholder="Rate ₹" value={l.rate} onChange={(e) => set(i, { rate: e.target.value })} />}
+                {mode === "rfq" && (
+                  <div className="col-span-2 sm:col-span-2">
+                    <MultiSelect ariaLabel={`Suppliers for ${l.label}`} options={supplierOptions} value={l.supplierIds} onChange={(ids) => set(i, { supplierIds: ids })} placeholder="Ask which suppliers?" searchPlaceholder="Search or add a supplier…" onCreate={(name) => setAddSupplier({ name, addFor: l.key })} createLabel="Add new supplier" invalid={Number(l.quantity) > 0 && !l.supplierIds.length} />
+                  </div>
+                )}
               </div>
             ))}
           </div>
           {errors.lines && <p className="text-xs text-destructive">{errors.lines}</p>}
+          {mode === "rfq" && activeLines.length > 0 && (
+            <p className={cn("text-xs", rfqMissing ? "text-destructive" : "text-muted-foreground")}>
+              {rfqMissing ? "Choose suppliers for every item (or clear its quantity to leave it out)." : rfqGroups.length === 1 ? "One enquiry will be created." : `${rfqGroups.length} separate enquiries will be created — items with the same suppliers go together.`}
+            </p>
+          )}
           <Field id="pl-date" label={mode === "po" ? "Expected delivery" : "Quotes due by"} help={mode === "po" ? "Defaults to the earliest required-by date, or today if that has passed." : undefined}>
             <Input id="pl-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </Field>
+          {mode === "rfq" && (
+            <Field id="pl-needed" label="Material needed at site by" help="Defaults to the earliest required-by date of these items.">
+              <Input id="pl-needed" type="date" value={neededBy} onChange={(e) => setNeededBy(e.target.value)} />
+            </Field>
+          )}
+          {mode === "rfq" &&
+            (!showTerms ? (
+              <Button type="button" variant="link" className="h-auto px-0" onClick={() => setShowTerms(true)}>
+                + Add terms (payment, freight, tax)
+              </Button>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field id="pl-pay" label="Payment terms">
+                  <Input id="pl-pay" placeholder="e.g. 30 days from receipt" value={terms.paymentTerms} onChange={(e) => setTerms({ ...terms, paymentTerms: e.target.value })} />
+                </Field>
+                <Field id="pl-freight" label="Freight terms">
+                  <Input id="pl-freight" placeholder="e.g. Delivered to site" value={terms.freightTerms} onChange={(e) => setTerms({ ...terms, freightTerms: e.target.value })} />
+                </Field>
+                <Field id="pl-tax" label="Tax terms">
+                  <Input id="pl-tax" placeholder="e.g. GST extra" value={terms.taxTerms} onChange={(e) => setTerms({ ...terms, taxTerms: e.target.value })} />
+                </Field>
+              </div>
+            ))}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => onClose(createdAny)}>{createdAny ? "Done" : "Cancel"}</Button>
             {mode === "po" ? (
               <>
-                <Button type="submit" variant="outline" disabled={busy || anyOver || !partyId || !activeLines.length}>Save draft</Button>
-                <Button type="button" disabled={busy || anyOver || !partyId || !activeLines.length || activeLines.some((l) => !(Number(l.rate) > 0))} onClick={() => submit(true)} title="Creates the PO and finalizes it — enter a rate on every line.">Create &amp; finalize PO</Button>
+                <Button type="submit" disabled={busy || anyOver || !partyId || !activeLines.length} title="Creates a draft PO — check or edit it, then Finalize it on the PO page.">Create draft PO</Button>
               </>
             ) : (
-              <Button type="submit" disabled={busy || !supplierIds.length}>Create enquiry</Button>
+              <Button type="submit" disabled={busy || rfqMissing || !activeLines.length}>{rfqGroups.length > 1 ? `Create ${rfqGroups.length} enquiries` : "Create enquiry"}</Button>
             )}
           </div>
+          <QuickAddWarehouseDialog
+            open={addWarehouse !== null}
+            onOpenChange={(o) => !o && setAddWarehouse(null)}
+            initialName={addWarehouse ?? ""}
+            onAdded={(w) => {
+              setNewWarehouses((x) => [...x, w]);
+              setLocationId(w.id);
+            }}
+          />
+          <QuickAddSupplierDialog open={!!addSupplier} onOpenChange={(o) => !o && setAddSupplier(null)} initialName={addSupplier?.name ?? ""} onAdded={onSupplierAdded} />
         </form>
       )}
     </FormDialog>

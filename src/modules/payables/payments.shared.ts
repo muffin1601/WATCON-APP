@@ -23,6 +23,8 @@ export const paymentSchema = z.object({
   amount: optMoney,
   tdsAmount: optMoney,
   remarks: optionalText("Remarks", 1000),
+  /** Client receipts: an advance is not applied to bills; running bills recover it (a % of each bill). */
+  isAdvance: z.boolean().default(false),
   idempotencyKey: z.string().trim().min(8).max(100),
   allocations: z.array(allocationSchema).max(200).default([]),
 });

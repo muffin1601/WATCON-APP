@@ -71,6 +71,7 @@ export interface Api {
         retentionPct: string;
         retentionAmount: string;
         advanceRecovery: string;
+        advanceRecoveryPct: string | null;
         otherDeductions: string;
         shortageCredit: string;
         gstAmount: string;

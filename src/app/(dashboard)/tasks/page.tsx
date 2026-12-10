@@ -5,7 +5,7 @@ import { ReportActions } from "@/components/reports/report-actions";
 import { PageHeader } from "@/components/shared/page-header";
 import { DateRangeFilter, FilterBar, FilterSelect, SearchInput } from "@/components/tables/filters";
 import { Pagination } from "@/components/tables/pagination";
-import { DueThisMonthToggle, FlagToggle } from "@/components/tasks/task-filter-toggles";
+import { DueToggle, FlagToggle } from "@/components/tasks/task-filter-toggles";
 import { TaskTable } from "@/components/tasks/task-table";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -79,7 +79,9 @@ export default async function TasksPage({ searchParams }: PageProps<"/tasks">) {
         />
         <DateRangeFilter fromParam="createdFrom" toParam="createdTo" label="Created" />
         <DateRangeFilter fromParam="dueFrom" toParam="dueTo" label="Due" />
-        <DueThisMonthToggle />
+        <DueToggle range="today" />
+        <DueToggle range="week" />
+        <DueToggle range="month" />
         <FlagToggle param="overdue" label="Overdue" icon="overdue" />
         <FlagToggle param="mine" label="My tasks" icon="mine" />
       </FilterBar>

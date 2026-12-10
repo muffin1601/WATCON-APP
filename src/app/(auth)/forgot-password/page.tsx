@@ -30,7 +30,7 @@ export default function ForgotPasswordPage() {
       <h1 className="text-lg font-semibold">Reset your password</h1>
       {sent ? (
         <div className="mt-4 space-y-4">
-          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">If an active account exists for that email, a reset link has been sent. It expires in 30 minutes.</p>
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">If an active account exists for that email, a reset link has been sent. It expires in 30 minutes.</p>
           <Button asChild variant="outline" className="w-full">
             <Link href="/login">Back to sign in</Link>
           </Button>

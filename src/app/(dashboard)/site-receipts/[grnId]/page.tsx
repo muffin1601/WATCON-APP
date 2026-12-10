@@ -145,10 +145,10 @@ export default async function GrnPage({ params }: PageProps<"/site-receipts/[grn
                         {formatQty(l.expectedQty)} {l.itemBrand.item.unit}
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.receivedQty)}</td>
-                      <td className="px-3 py-2 text-right font-medium tabular-nums text-emerald-700">{formatQty(l.acceptedQty)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-rose-700">{l.damagedQty !== "0" ? formatQty(l.damagedQty) : "—"}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-rose-700">{l.rejectedQty !== "0" ? formatQty(l.rejectedQty) : "—"}</td>
-                      <td className="px-3 py-2 text-right tabular-nums text-amber-700">{l.shortQty !== "0" ? formatQty(l.shortQty) : "—"}</td>
+                      <td className="px-3 py-2 text-right font-medium tabular-nums text-emerald-700 dark:text-emerald-300">{formatQty(l.acceptedQty)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-rose-700 dark:text-rose-300">{l.damagedQty !== "0" ? formatQty(l.damagedQty) : "—"}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-rose-700 dark:text-rose-300">{l.rejectedQty !== "0" ? formatQty(l.rejectedQty) : "—"}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-amber-700 dark:text-amber-300">{l.shortQty !== "0" ? formatQty(l.shortQty) : "—"}</td>
                     </tr>
                   ))}
                 </tbody>

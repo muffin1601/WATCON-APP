@@ -13,6 +13,8 @@ export const soRunningBillSchema = z.object({
   retentionPct: optPct,
   /** Empty = automatic (advance received × share of the order billed now; all of it on the final bill). */
   advanceRecovery: z.union([z.string(), z.number(), z.null()]).optional().transform((v) => (v === null || v === undefined || String(v).trim() === "" ? null : String(v).trim())).pipe(z.union([z.null(), z.string().regex(/^\d{1,14}(\.\d{1,2})?$/, "Amount: up to 2 decimals.")])),
+  /** Advance recovery as a % of this bill's value (before GST); takes precedence over a ₹ amount. Empty = not used. */
+  advanceRecoveryPct: z.union([z.string(), z.number(), z.null()]).optional().transform((v) => (v === null || v === undefined || String(v).trim() === "" ? null : String(v).trim())).pipe(z.union([z.null(), z.string().regex(/^\d{1,3}(\.\d{1,2})?$/, "Percent: up to 2 decimals.").refine((x) => Number(x) <= 100, "At most 100%.")])),
   otherDeductions: optMoney,
   deductionNotes: optionalText("Deduction notes", 1000),
   remarks: optionalText("Remarks", 2000),

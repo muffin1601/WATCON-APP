@@ -29,7 +29,7 @@ export function PrintReportLayout({ report }: { report: ReportData }) {
         </div>
       </header>
 
-      <section className="print-avoid-break mt-3 grid grid-cols-[1fr_auto] gap-4">
+      <section className="print-avoid-break mt-3 grid gap-4 sm:grid-cols-[1fr_auto] print:grid-cols-[1fr_auto]">
         <div>
           <div className="text-sm font-semibold">{report.subject}</div>
           <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
@@ -41,7 +41,7 @@ export function PrintReportLayout({ report }: { report: ReportData }) {
             ))}
           </dl>
         </div>
-        <div className="flex gap-3 text-center">
+        <div className="flex flex-wrap gap-3 text-center">
           {[["Tasks", tasks.length], ["Open", open], ["Completed", done]].map(([l, v]) => (
             <div key={l} className="rounded border border-neutral-300 px-3 py-1">
               <div className="text-base font-bold">{v}</div>
@@ -51,7 +51,9 @@ export function PrintReportLayout({ report }: { report: ReportData }) {
         </div>
       </section>
 
-      <table className="print-table mt-4 w-full border-collapse">
+      {/* On a phone screen the table scrolls sideways; on paper it is full width as before. */}
+      <div className="mt-4 overflow-x-auto print:overflow-visible">
+      <table className="print-table w-full min-w-[640px] border-collapse print:min-w-0">
         <thead>
           <tr className="bg-neutral-100 text-left">
             {["Code", "Task", "Assigned members", "Departments", "Priority", "Status", "Due", "Progress"].map((h) => (
@@ -81,6 +83,7 @@ export function PrintReportLayout({ report }: { report: ReportData }) {
           )}
         </tbody>
       </table>
+      </div>
       {report.truncated && <p className="mt-2 text-[10px] text-neutral-600">Only the first {tasks.length} tasks are included. Narrow the filters to print the rest.</p>}
     </article>
   );

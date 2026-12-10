@@ -6,6 +6,7 @@ import { AttachmentsPanel } from "@/components/documents/attachments-panel";
 import { DocShare } from "@/components/documents/doc-share";
 import { docCrumbs } from "@/components/procurement/crumbs";
 import { NextStep, ProjectTrace } from "@/components/procurement/next-step";
+import { PoEditButton } from "@/components/procurement/po-edit-button";
 import { RfqWorkflow } from "@/components/procurement/rfq-workflow";
 import { PageHeader } from "@/components/shared/page-header";
 import { requirePagePermission } from "@/lib/auth/session";
@@ -19,6 +20,8 @@ import { itemBrandOptions } from "@/modules/inventory/locations";
 import { todayString } from "@/modules/inventory/serialize";
 import { partyOptions } from "@/modules/parties/service";
 import { getRfq } from "@/modules/procurement/rfq";
+import { can as hasPermission } from "@/lib/permissions/definitions";
+import { isSuperAdmin } from "@/modules/commercial/core";
 import { traceSalesOrders } from "@/modules/procurement/trace";
 
 export const metadata: Metadata = { title: "Rate enquiry" };
@@ -52,7 +55,7 @@ export default async function RfqPage({ params }: PageProps<"/rate-enquiries/[rf
       case "AWARD_PENDING":
         return <NextStep title="Confirm the award">{can.approveAward ? "It was waiting under the old approval step — confirm it below, then create the purchase orders." : "A purchase user can confirm it."}</NextStep>;
       case "AWARDED":
-        return can.createPos ? <NextStep title="Awarded — next: create the purchase orders">One finalized purchase order is created per awarded supplier, with the agreed rates.</NextStep> : <NextStep tone="done" title="Awarded">Purchase orders have been created from this enquiry.</NextStep>;
+        return can.createPos ? <NextStep title="Awarded — next: create the purchase orders">One draft purchase order is created per awarded supplier, with the agreed rates. Check or edit each one, then Finalize it.</NextStep> : <NextStep tone="done" title="Awarded">Purchase orders have been created from this enquiry.</NextStep>;
       default:
         return null;
     }
@@ -152,7 +155,9 @@ export default async function RfqPage({ params }: PageProps<"/rate-enquiries/[rf
         <div className="space-y-4">
           <RelatedDocs
             docs={[
-              ...rfq.purchaseOrders.map((p) => ({ type: "Purchase order", id: p.id, number: p.number, status: p.status, href: `/purchase-orders/${p.id}`, meta: `${p.party.name} · ${formatINR(p.total)}` })),
+              ...rfq.purchaseOrders.map((p) => ({ type: "Purchase order", id: p.id, number: p.number, status: p.status, href: `/purchase-orders/${p.id}`, meta: `${p.party.name} · ${formatINR(p.total)}`,
+                action: ["CANCELLED", "CLOSED", "FULLY_RECEIVED"].includes(p.status) ? undefined : <PoEditButton id={p.id} version={p.version} canEdit={hasPermission(user, "po.create") && ["DRAFT", "REJECTED"].includes(p.status)} canAmend={isSuperAdmin(user) && ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED"].includes(p.status)} />,
+              })),
             ]}
           />
           <AttachmentsPanel entityType="rfq" entityId={rfq.id} data={files} currentUserId={user.id} title="Enquiry documents" />

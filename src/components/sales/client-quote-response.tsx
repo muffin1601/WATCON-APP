@@ -74,7 +74,7 @@ export function ClientQuoteResponse({ token, emailOnFile }: { token: string; ema
   return (
     <div className="space-y-3">
       {!emailOnFile ? (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">We have no email address on file for your company, so online acceptance is not available. Please confirm acceptance with our team directly.</p>
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">We have no email address on file for your company, so online acceptance is not available. Please confirm acceptance with our team directly.</p>
       ) : (
         <>
           <p className="text-sm text-muted-foreground">To confirm it is you, we will email a 6-digit code to the address we have on file for your company ({emailOnFile}).</p>

@@ -26,7 +26,7 @@ export default async function ItemsPage({ searchParams }: PageProps<"/items">) {
         actions={
           <>
             <PostMovementButton positions={positions} canPost={caps.canPost} canAdjust={caps.canAdjust} today={todayString()} variant="outline" />
-            {caps.canManage && <AddItemButton categories={categories} defaultOpen={sp.new === "1"} />}
+            {caps.canManage && <AddItemButton />}
           </>
         }
       />
@@ -42,7 +42,7 @@ export default async function ItemsPage({ searchParams }: PageProps<"/items">) {
           ]}
         />
       </FilterBar>
-      <ItemsTable rows={result.rows} canManage={caps.canManage} categories={categories} />
+      <ItemsTable rows={result.rows} canManage={caps.canManage} />
       <Pagination total={result.total} page={result.page} pageSize={result.pageSize} />
     </>
   );

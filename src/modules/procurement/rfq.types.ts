@@ -203,6 +203,7 @@ export interface Api {
             supersedesId: string | null;
         }[];
         purchaseOrders: {
+            version: number;
             total: string;
             number: string;
             id: string;

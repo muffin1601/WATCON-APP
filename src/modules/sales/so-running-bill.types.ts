@@ -36,6 +36,8 @@ export interface Api {
         previousOutstanding: string;
         receivedToDate: string;
         advanceAvailable: string;
+        /** Recovery % of this order's latest bill (default for the next one); null = none yet. */
+        advanceRecoveryPct: string | null;
         hasFinal: boolean;
         finalShortageCredit: string;
         finalShortageNote: string | null;

@@ -19,6 +19,12 @@ const soLineSchema = z.object({
   rate: rateField,
   discountPct: optPct,
   gstRate: gstRateField,
+  /**
+   * INSTALLATION lines added from a material line remember how the charge was entered (shown again on edit):
+   * PERCENT of the material line's net rate, or ₹ PER_UNIT. Quantity / rate stay the billed truth.
+   */
+  installBasis: z.enum(["PERCENT", "PER_UNIT"]).nullable().optional(),
+  installValue: z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, "Enter a valid installation value.").nullable().optional(),
 });
 
 const headerFields = {

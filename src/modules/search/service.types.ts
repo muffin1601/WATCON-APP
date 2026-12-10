@@ -1,7 +1,8 @@
-// Generated from the former PostgreSQL implementation's signatures. Public contract (types only) of service.
+// Public contract (types only) of the global search service.
 import { type Actor } from "@/lib/permissions/definitions";
+export type SearchHitType = "project" | "task" | "member" | "department" | "document" | "party" | "item";
 export type SearchHit = {
-    type: "project" | "task" | "member" | "department";
+    type: SearchHitType;
     id: string;
     title: string;
     subtitle: string;

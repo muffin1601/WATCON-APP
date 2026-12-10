@@ -1,9 +1,10 @@
 "use client";
 
 import { callAction } from "@/lib/call-action";
-import { Bell, Building2, FolderKanban, KeyRound, ListChecks, LogOut, PanelLeft, Search, User, Users } from "lucide-react";
+import { Bell, Building2, FileText, FolderKanban, Handshake, KeyRound, ListChecks, LogOut, Package, PanelLeft, Plus, Search, User, Users } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import { QUICK_ACTIONS, type QuickActionKey } from "./quick-actions";
 import { useEffect, useRef, useState, useTransition } from "react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -25,7 +26,8 @@ import type { SearchHit } from "@/modules/search/service";
 
 export type HeaderUser = { id: string; fullName: string; email: string; roleLabel: string; employeeCode: string };
 
-const HIT_ICONS = { project: FolderKanban, task: ListChecks, member: Users, department: Building2 } as const;
+const HIT_ICONS = { project: FolderKanban, document: FileText, task: ListChecks, party: Handshake, item: Package, member: Users, department: Building2 } as const;
+const HIT_GROUPS = { project: "Projects", document: "Documents", task: "Tasks", party: "Clients & suppliers", item: "Items", member: "Team members", department: "Departments" } as const;
 
 function GlobalSearch() {
   const router = useRouter();
@@ -50,7 +52,8 @@ function GlobalSearch() {
     const term = q.trim();
     const id = ++seq.current;
     const t = setTimeout(async () => {
-      if (term.length < 2) {
+      // Two characters, or a single digit (a document number).
+      if (term.length < 2 && !/^\d$/.test(term)) {
         if (id === seq.current) setHits([]);
         return;
       }
@@ -70,7 +73,7 @@ function GlobalSearch() {
     return () => clearTimeout(t);
   }, [q]);
 
-  const groups = (["project", "task", "member", "department"] as const).map((type) => ({ type, items: hits.filter((h) => h.type === type) })).filter((g) => g.items.length);
+  const groups = (Object.keys(HIT_GROUPS) as (keyof typeof HIT_GROUPS)[]).map((type) => ({ type, items: hits.filter((h) => h.type === type) })).filter((g) => g.items.length);
 
   return (
     <>
@@ -80,17 +83,17 @@ function GlobalSearch() {
         className="flex h-9 w-full max-w-md items-center gap-2 rounded-lg border bg-background px-3 text-sm text-muted-foreground transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
       >
         <Search className="size-4" aria-hidden />
-        <span className="truncate">Search projects, tasks, people…</span>
+        <span className="truncate">Search projects, orders, bills, parties…</span>
         <kbd className="ml-auto hidden rounded border bg-muted px-1.5 font-mono text-[10px] sm:inline">Ctrl K</kbd>
       </button>
-      <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Search projects, tasks, team members and departments">
+      <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Search projects, documents by number, tasks, clients, suppliers, items, team members and departments">
         {/* Results are server-filtered; disable cmdk's own filtering. */}
         <Command shouldFilter={false}>
-        <CommandInput placeholder="Type at least 2 characters…" value={q} onValueChange={setQ} />
+        <CommandInput placeholder="Name, code or number (e.g. PO/2026-27/0012 or just 12)…" value={q} onValueChange={setQ} />
         <CommandList>
-          <CommandEmpty>{loading ? "Searching…" : q.trim().length < 2 ? "Start typing to search." : "No results found."}</CommandEmpty>
+          <CommandEmpty>{loading ? "Searching…" : q.trim().length < 2 && !/^\d$/.test(q.trim()) ? "Start typing to search." : "No results found."}</CommandEmpty>
           {groups.map((g) => (
-            <CommandGroup key={g.type} heading={{ project: "Projects", task: "Tasks", member: "Team members", department: "Departments" }[g.type]}>
+            <CommandGroup key={g.type} heading={HIT_GROUPS[g.type]}>
               {g.items.map((h) => {
                 const Icon = HIT_ICONS[h.type];
                 return (
@@ -129,7 +132,7 @@ function Notifications({ initialUnread }: { initialUnread: number }) {
   function load() {
     startTransition(async () => {
       try {
-        const res = await callAction(callAction, notificationsAction);
+        const res = await callAction(notificationsAction);
         if (res.ok) {
           setItems(res.data.items);
           setUnread(res.data.unread);
@@ -157,7 +160,7 @@ function Notifications({ initialUnread }: { initialUnread: number }) {
               size="xs"
               onClick={() =>
                 startTransition(async () => {
-                  const res = await callAction(callAction, markNotificationsReadAction).catch(() => null);
+                  const res = await callAction(markNotificationsReadAction).catch(() => null);
                   if (!res?.ok) return;
                   setUnread(0);
                   setItems((list) => list?.map((n) => ({ ...n, read: true })) ?? null);
@@ -191,7 +194,41 @@ function Notifications({ initialUnread }: { initialUnread: number }) {
   );
 }
 
-export function AppHeader({ user, unread, onToggleSidebar }: { user: HeaderUser; unread: number; onToggleSidebar: () => void }) {
+/** "+ New": every create action the user may take, grouped; inside a project the project is passed along. */
+function QuickNewMenu({ allowed }: { allowed: QuickActionKey[] }) {
+  const pathname = usePathname();
+  const projectId = /^\/projects\/([0-9a-f-]{36})/i.exec(pathname)?.[1] ?? null;
+  const actions = QUICK_ACTIONS.filter((a) => allowed.includes(a.key));
+  if (!actions.length) return null;
+  const groups = [...new Set(actions.map((a) => a.group))];
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" className="gap-1 px-2.5" aria-label="Create new">
+          <Plus /> <span className="hidden sm:inline">New</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-[70vh] w-60 overflow-y-auto">
+        {projectId && <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">For this project</DropdownMenuLabel>}
+        {groups.map((g, i) => (
+          <div key={g}>
+            {i > 0 && <DropdownMenuSeparator />}
+            <DropdownMenuLabel className="text-xs text-muted-foreground">{g}</DropdownMenuLabel>
+            {actions
+              .filter((a) => a.group === g)
+              .map((a) => (
+                <DropdownMenuItem key={a.key} asChild>
+                  <Link href={a.href(projectId)}>{a.label}</Link>
+                </DropdownMenuItem>
+              ))}
+          </div>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function AppHeader({ user, unread, quick = [], onToggleSidebar }: { user: HeaderUser; unread: number; quick?: QuickActionKey[]; onToggleSidebar: () => void }) {
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-card/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-card/80 sm:px-4">
       <Button variant="ghost" size="icon" onClick={onToggleSidebar} aria-label="Toggle navigation">
@@ -200,6 +237,7 @@ export function AppHeader({ user, unread, onToggleSidebar }: { user: HeaderUser;
       <div className="flex min-w-0 flex-1 justify-center sm:justify-start">
         <GlobalSearch />
       </div>
+      <QuickNewMenu allowed={quick} />
       <ThemeToggle />
       <Notifications initialUnread={unread} />
       <DropdownMenu>

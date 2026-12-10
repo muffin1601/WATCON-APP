@@ -212,7 +212,7 @@ export const certifyRaBill: Api["certifyRaBill"] = async (actor, id, version, in
       const so: D = { ...soSnap.data()!, id: soSnap.id };
       const bills = await readSoBills(tx, orgId, r.soId);
       const st = await soStatementFs(tx, orgId, so, bills, id);
-      const res = certifySoAmounts({ retentionPct: p2(r.retentionPct), otherDeductions: data.otherDeductions, advanceRecovery: m2(r.advanceRecovery), isFinal: !!r.isFinal }, st, m2(so.taxable), certified, data.otherDeductions);
+      const res = certifySoAmounts({ retentionPct: p2(r.retentionPct), otherDeductions: data.otherDeductions, advanceRecovery: m2(r.advanceRecovery), advanceRecoveryPct: r.advanceRecoveryPct === null || r.advanceRecoveryPct === undefined ? null : p2(r.advanceRecoveryPct), isFinal: !!r.isFinal }, st, m2(so.taxable), certified, data.otherDeductions);
       gross = res.gross;
       gst = res.gst;
       amounts = res.amounts;
@@ -315,6 +315,7 @@ export const getRaBill: Api["getRaBill"] = async (actor, id) => {
     retentionPct: p2(r.retentionPct),
     retentionAmount: m2(r.retentionAmount),
     advanceRecovery: m2(r.advanceRecovery),
+    advanceRecoveryPct: r.advanceRecoveryPct === null || r.advanceRecoveryPct === undefined ? null : p2(r.advanceRecoveryPct),
     otherDeductions: m2(r.otherDeductions),
     shortageCredit: m2(r.shortageCredit),
     previousValue: m2(r.previousValue),

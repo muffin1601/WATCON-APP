@@ -13,7 +13,7 @@ import type { Api as LocApi } from "./locations.types";
 import { locationSchema } from "./locations.shared";
 import type { Api } from "./service.types";
 import { inventoryCapabilities } from "./service.shared";
-import { itemStockFs, postOpeningStock } from "./stock.fs";
+import { itemStockFs, postOpeningStock, siteQtyByItemBrand } from "./stock.fs";
 import { movementDateError } from "./rules";
 import { startOfToday } from "@/modules/tasks/rules";
 import { toDbDate } from "@/lib/validations/common";
@@ -59,6 +59,7 @@ function itemRow(d: Doc) {
     unit: d.unit as string,
     description: str(d.description),
     hsnCode: str(d.hsnCode),
+    gstRate: d.gstRate === null || d.gstRate === undefined || d.gstRate === "" ? null : String(d.gstRate),
     status: d.status as "ACTIVE" | "INACTIVE",
     createdById: str(d.createdById),
     createdAt: toDateReq(d.createdAt),
@@ -74,7 +75,7 @@ function brandRow(d: Doc) {
 export const listItems: Api["listItems"] = async (actor, rawQuery) => {
   requirePermission(actor, "items.view");
   const query = itemListQuerySchema.parse(rawQuery ?? {});
-  const [items, brands, links] = await Promise.all([listAll(actor.organizationId, COL.items), loadAll(actor.organizationId, COL.brands), listAll(actor.organizationId, COL.itemBrands)]);
+  const [items, brands, links, siteQty] = await Promise.all([listAll(actor.organizationId, COL.items), loadAll(actor.organizationId, COL.brands), listAll(actor.organizationId, COL.itemBrands), siteQtyByItemBrand(actor.organizationId)]);
   const linksByItem = new Map<string, Doc[]>();
   for (const l of links) linksByItem.set(l.itemId, [...(linksByItem.get(l.itemId) ?? []), l]);
   let rows = items;
@@ -89,7 +90,8 @@ export const listItems: Api["listItems"] = async (actor, rawQuery) => {
     total: rows.length,
     rows: paginate(rows, query.page, query.pageSize).map((i) => {
       const l = linksByItem.get(i.id) ?? [];
-      const units = l.reduce((n, x) => n + Number(x.currentQty ?? 0), 0);
+      // Warehouse stock only: site-store stock is shown on its project.
+      const units = l.reduce((n, x) => n + Number(x.currentQty ?? 0) - (siteQty.get(x.id) ?? 0), 0);
       return { id: i.id, code: i.code, name: i.name, category: str(i.category), unit: i.unit, description: str(i.description), status: i.status, brandCount: l.length, totalStock: qty(units) };
     }),
     page: query.page,
@@ -117,7 +119,7 @@ export const getItem: Api["getItem"] = async (actor, id, rawLedgerQuery = {}) =>
   const positions = mine
     .map((l) => {
       const b = brands.get(l.brandId)!;
-      return { id: l.id, brand: { id: b.id, code: b.code, name: b.name, status: b.status }, currentQty: qty(l.currentQty), transactionCount: stock.txCount.get(l.id) ?? 0, ...(stock.sums.get(l.id) ?? empty) };
+      return { id: l.id, brand: { id: b.id, code: b.code, name: b.name, status: b.status }, currentQty: qty(Number(l.currentQty ?? 0) - (stock.siteQty.get(l.id) ?? 0)), transactionCount: stock.txCount.get(l.id) ?? 0, ...(stock.sums.get(l.id) ?? empty) };
     })
     .sort((a, b) => a.brand.name.localeCompare(b.brand.name));
   return {
@@ -155,7 +157,7 @@ export const createItem: Api["createItem"] = async (actor, input) => {
       };
     }
     commitCode();
-    tx.create(ref(actor.organizationId, COL.items, id), { organizationId: actor.organizationId, code, name: data.name, nameLower: lower(data.name), category: data.category, unit: data.unit, description: data.description, hsnCode: null, gstRate: null, status: data.status, images: [], createdById: actor.id, createdAt: now, updatedAt: now });
+    tx.create(ref(actor.organizationId, COL.items, id), { organizationId: actor.organizationId, code, name: data.name, nameLower: lower(data.name), category: data.category, unit: data.unit, description: data.description, hsnCode: data.hsnCode, gstRate: data.gstRate, status: data.status, images: [], createdById: actor.id, createdAt: now, updatedAt: now });
     touch(tx, actor.organizationId, COL.items);
     auditTx(tx, { organizationId: actor.organizationId, actorId: actor.id, action: "item.created", entityType: "item", entityId: id, summary: `Created item ${code} – ${data.name}` });
     return code;
@@ -179,7 +181,7 @@ export const updateItem: Api["updateItem"] = async (actor, id, input) => {
     }
     const action = before.status !== data.status ? (data.status === "ACTIVE" ? "item.activated" : "item.deactivated") : "item.updated";
     const now = nowTs();
-    tx.update(r, { code, name: data.name, nameLower: lower(data.name), category: data.category, unit: data.unit, description: data.description, status: data.status, updatedAt: now });
+    tx.update(r, { code, name: data.name, nameLower: lower(data.name), category: data.category, unit: data.unit, description: data.description, hsnCode: data.hsnCode, gstRate: data.gstRate, status: data.status, updatedAt: now });
     touch(tx, actor.organizationId, COL.items);
     auditTx(tx, { organizationId: actor.organizationId, actorId: actor.id, action, entityType: "item", entityId: id, summary: `Updated item ${code}` });
     return itemRow({ ...before, ...data, code, id, updatedAt: now });

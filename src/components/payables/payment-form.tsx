@@ -59,6 +59,8 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
     setAllocRaw({ [pre.id]: cmpMoney(g, pre.outstanding) >= 0 ? pre.outstanding : g });
   };
   const [proof, setProof] = useState<File | null>(null);
+  /** Client receipts: an advance is NOT applied to bills; it is recovered on each running bill as a % of the bill. */
+  const [isAdvance, setIsAdvance] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -86,7 +88,7 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
   const advance = gross && allocated ? subMoney(gross, allocated) : null;
   /** Client receipts: preview of the automatic oldest-first settlement of the open running bills. */
   const preview = (() => {
-    if (out || !gross) return { rows: [] as { id: string; amount: string }[], rest: gross };
+    if (out || !gross || isAdvance) return { rows: [] as { id: string; amount: string }[], rest: gross };
     let left = gross;
     const rows: { id: string; amount: string }[] = [];
     for (const d of openDocs) {
@@ -123,7 +125,7 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
       fd = new FormData();
       fd.set("file", proof);
     }
-    const res = await callAction(createPaymentAction, { direction, partyId, projectId, poId: po?.id ?? null, soId: so?.id ?? null, ...v, tdsAmount: out ? "" : v.tdsAmount, idempotencyKey, allocations }, fd);
+    const res = await callAction(createPaymentAction, { direction, partyId, projectId, poId: po?.id ?? null, soId: so?.id ?? null, ...v, tdsAmount: out ? "" : v.tdsAmount, isAdvance: !out && isAdvance, idempotencyKey, allocations }, fd);
     setBusy(false);
     if (!res.ok) {
       setErrors(res.fieldErrors ?? {});
@@ -188,10 +190,19 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
             <section className="rounded-xl border bg-card">
               <div className="border-b px-4 py-3">
                 <h2 className="text-sm font-semibold">3. Running bills this pays</h2>
-                <p className="text-xs text-muted-foreground">Applied automatically to the unpaid certified running bills, oldest first. Whatever is left is kept as the client&apos;s advance and used on the next certified bill. Invoices are records only and are not settled here.</p>
+                <p className="text-xs text-muted-foreground">Applied automatically to the unpaid certified running bills, oldest first. Whatever is left is used on the next certified bill. Invoices are records only and are not settled here.</p>
+                <label className="mt-2 flex items-start gap-2 text-sm">
+                  <Checkbox className="mt-0.5" checked={isAdvance} onCheckedChange={(c) => { setDirty(true); setIsAdvance(c === true); }} />
+                  <span>
+                    <span className="font-medium">This is an advance</span>
+                    <span className="block text-xs text-muted-foreground">It does not pay bills. Each running bill recovers it as a % of the bill value until it is fully recovered.</span>
+                  </span>
+                </label>
               </div>
-              {openDocs.length === 0 ? (
-                <p className="px-4 py-6 text-center text-sm text-muted-foreground">No unpaid certified running bills{so ? " on this sales order" : " on this project"}. The whole amount is kept as an advance.</p>
+              {isAdvance ? (
+                <p className="px-4 py-6 text-center text-sm text-muted-foreground">Kept as the client&apos;s advance and recovered on the running bills.</p>
+              ) : openDocs.length === 0 ? (
+                <p className="px-4 py-6 text-center text-sm text-muted-foreground">No unpaid certified running bills{so ? " on this sales order" : " on this project"}. The whole amount pays the next certified bill (tick “advance” above if it is an advance).</p>
               ) : (
                 <ul className="divide-y">
                   {openDocs.map((d) => {
@@ -219,7 +230,7 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
                   <span className="tabular-nums">{formatINR(gross)}</span>
                 </div>
                 <div className="flex justify-between font-semibold">
-                  <span>Kept as advance</span>
+                  <span>{isAdvance ? "Advance — recovered on running bills" : "Left over — pays the next certified bill"}</span>
                   <span className="tabular-nums">{formatINR(preview.rest)}</span>
                 </div>
               </div>
@@ -264,7 +275,7 @@ export function PaymentForm({ direction, partyId, projectId, parties, projects, 
                           {d.number}
                           {d.ref ? <span className="ml-1 text-xs font-normal text-muted-foreground">{out ? `inv ${d.ref}` : d.ref}</span> : null}
                         </div>
-                        <div className={cn("text-xs text-muted-foreground", overdue && "text-rose-700")}>
+                        <div className={cn("text-xs text-muted-foreground", overdue && "text-rose-700 dark:text-rose-300")}>
                           {formatDate(d.date)} · due {formatDate(d.dueDate)}
                           {overdue ? " · overdue" : ""} · outstanding {formatINR(d.outstanding)}
                         </div>

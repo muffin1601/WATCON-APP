@@ -3,7 +3,7 @@
 import { Loader2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { LinesEditor, TotalsPanel, emptyLine, safeTotals, type EditableLine, type ItemBrandOpt } from "@/components/commercial/lines-editor";
 import { SingleSelect } from "@/components/forms/combobox";
@@ -12,10 +12,11 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { PlanSkipped } from "./plan-skipped";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { callAction } from "@/lib/call-action";
 import { taxModeFor } from "@/lib/money";
-import { createPoAction, updatePoAction } from "@/modules/procurement/actions";
+import { createPoAction, projectPurchaseLinesAction, updatePoAction } from "@/modules/procurement/actions";
 
 export type PartyOpt = { id: string; code: string; name: string; gstin: string | null; stateCode: string | null; paymentTermsDays: number | null; status: string };
 export type ProjectOpt = { id: string; code: string; name: string };
@@ -59,14 +60,42 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
   const totals = useMemo(() => safeTotals(v.lines, mode, { charges: v.charges, chargesGstRate: v.chargesGstRate, roundToRupee: v.roundToRupee }), [v.lines, mode, v.charges, v.chargesGstRate, v.roundToRupee]);
   const locs = locations.filter((l) => l.status === "ACTIVE" && (l.type === "WAREHOUSE" || (l.type === "SITE" && l.projectId === v.projectId)));
 
-  async function save(finalize = false) {
+  // A new project PO starts from what the project's Sales Order still needs: lines are filled in, can be removed,
+  // and no line can go above its "to order" quantity (the server enforces the same limit).
+  const isNew = !poId && !amendment && !v.rfqId;
+  type PlanLine = { itemBrandId: string; toOrder: string; rate: string; gstRate: string; note: string | null };
+  const [plan, setPlan] = useState<{ projectId: string; lines: PlanLine[]; skipped: { itemBrandId: string; label: string; reason: string }[] } | null>(null);
+  const [planBusy, setPlanBusy] = useState(isNew && !!initial.projectId);
+  const planLines = (rows: PlanLine[]): EditableLine[] => rows.map((r) => ({ ...emptyLine(r.gstRate), itemBrandId: r.itemBrandId, quantity: r.toOrder, rate: r.rate || options.find((o) => o.id === r.itemBrandId)?.lastRate || "", note: r.note ?? undefined }));
+  async function loadPlan(projectId: string | null, fill: boolean) {
+    if (!isNew || !projectId) return setPlan(null);
+    setPlanBusy(true);
+    await applyPlan(projectId, fill);
+  }
+  async function applyPlan(projectId: string, fill: boolean) {
+    const res = await callAction(projectPurchaseLinesAction, projectId);
+    setPlanBusy(false);
+    if (!res.ok) return toast.error(res.error);
+    setPlan({ projectId, lines: res.data.lines, skipped: res.data.skipped });
+    if (fill) setV((s) => (s.projectId === projectId ? { ...s, lines: res.data.lines.length ? planLines(res.data.lines) : [emptyLine()] } : s));
+  }
+  useEffect(() => {
+    // Opened for a project (e.g. from the project page): fill unless lines were passed in.
+    if (isNew && initial.projectId) void applyPlan(initial.projectId, !initial.lines.length);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const activePlan = plan && plan.projectId === v.projectId ? plan : null;
+  const maxQty = activePlan ? (l: EditableLine) => activePlan.lines.find((p) => p.itemBrandId === l.itemBrandId)?.toOrder ?? null : undefined;
+  const lineOptions = activePlan ? options.filter((o) => activePlan.lines.some((p) => p.itemBrandId === o.id)) : options;
+
+  async function save() {
     setBusy(true);
     const payload = {
       ...v,
       purpose: v.projectId ? null : (v.purpose ?? "WAREHOUSE"),
       lines: v.lines.map((l) => ({ id: l.id ?? null, itemBrandId: l.itemBrandId, description: l.description, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, prLineId: l.links?.prLineId ?? null, quotationLineId: l.links?.quotationLineId ?? null })),
     };
-    const res = poId ? await callAction(updatePoAction, poId, version!, payload, { finalize }) : await callAction(createPoAction, payload, { finalize });
+    const res = poId ? await callAction(updatePoAction, poId, version!, payload) : await callAction(createPoAction, payload);
     setBusy(false);
     if (!res.ok) {
       setErrors(res.fieldErrors ?? {});
@@ -74,8 +103,7 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
       return;
     }
     setDirty(false);
-    if (finalize && res.data.finalizeError) toast.warning(`Saved as draft, but not finalized: ${res.data.finalizeError}`);
-    else toast.success(res.data.finalized ? "Purchase order finalized — share it with the supplier." : poId ? "Purchase order saved." : "Purchase order saved as draft.");
+    toast.success(poId ? "Purchase order saved — Finalize it on the PO page when ready." : "Purchase order saved as draft — check it, then Finalize.");
     router.push(`/purchase-orders/${res.data.id}`);
   }
 
@@ -88,7 +116,7 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
         save();
       }}
     >
-      {amendment ? <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Amendment {amendment}: received and billed quantities are protected — a line cannot go below them. Finalize the amended order again when done.</p> : null}
+      {amendment ? <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">Amendment {amendment}: received and billed quantities are protected — a line cannot go below them. Finalize the amended order again when done.</p> : null}
       <FormSection title="Project & supplier" description="Delivery defaults to the project's site store. Leave the project empty for general stock or a combined order (delivered to the main warehouse).">
         <Field id="po-project" label="Project" error={errors.projectId}>
           {(lockProject || amendment) && projects.find((p) => p.id === v.projectId) ? (
@@ -96,7 +124,10 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
               {projects.find((p) => p.id === v.projectId)!.code} – {projects.find((p) => p.id === v.projectId)!.name}
             </p>
           ) : (
-            <SingleSelect id="po-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => set({ projectId: x, deliveryLocationId: siteOf(x) })} placeholder="General stock (no project)" invalid={!!errors.projectId} />
+            <SingleSelect id="po-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => {
+                set({ projectId: x, deliveryLocationId: siteOf(x), ...(isNew ? { lines: [emptyLine()] } : {}) });
+                void loadPlan(x, true);
+              }} placeholder="General stock (no project)" invalid={!!errors.projectId} />
           )}
         </Field>
         {!v.projectId && (
@@ -128,8 +159,22 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
       </FormSection>
 
       <section className="space-y-2">
-        <h2 className="text-sm font-semibold">Items</h2>
-        <LinesEditor lines={v.lines} onChange={(lines) => set({ lines })} options={options} mode={mode} errors={errors} lockItems={!!amendment} />
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold">Items</h2>
+          {planBusy && <span className="text-xs text-muted-foreground">Loading the project&apos;s Sales Order material…</span>}
+          {activePlan && !planBusy && (
+            <span className="text-xs text-muted-foreground">
+              {activePlan.lines.length ? "Filled from the project's Sales Order — remove what you don't buy from this supplier. Quantities cannot exceed what is still to order." : "Nothing left to order for this project's Sales Order."}
+            </span>
+          )}
+        </div>
+        <LinesEditor lines={v.lines} onChange={(lines) => set({ lines })} options={lineOptions} mode={mode} errors={errors} lockItems={!!amendment} maxQty={maxQty} />
+        {activePlan && activePlan.lines.length > 0 && activePlan.lines.some((p) => !v.lines.some((l) => l.itemBrandId === p.itemBrandId)) && (
+          <Button type="button" size="sm" variant="link" className="h-auto px-0" onClick={() => set({ lines: [...v.lines.filter((l) => l.itemBrandId), ...planLines(activePlan.lines.filter((p) => !v.lines.some((l) => l.itemBrandId === p.itemBrandId)))] })}>
+            Add back removed Sales Order items
+          </Button>
+        )}
+        {activePlan && <PlanSkipped items={activePlan.skipped} projectId={activePlan.projectId} />}
       </section>
 
       <FormSection title="Charges & terms">
@@ -167,12 +212,9 @@ export function PoForm({ initial, poId, version, amendment, lockProject = false,
           <Button type="button" variant="outline" onClick={() => router.back()}>
             Cancel
           </Button>
-          <Button type="submit" variant="outline" disabled={busy}>
-            Save draft
-          </Button>
-          <Button type="button" disabled={busy} onClick={() => save(true)} title="Saves and finalizes the PO in one step — then share it with the supplier.">
+          <Button type="submit" disabled={busy} title="Saves the PO as a draft — check it on the PO page, then Finalize it there.">
             {busy && <Loader2 className="animate-spin" />}
-            Save &amp; finalize PO
+            {poId ? "Save" : "Save draft"}
           </Button>
         </div>
       </div>

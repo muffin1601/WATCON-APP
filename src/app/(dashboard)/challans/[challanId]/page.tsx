@@ -127,10 +127,10 @@ export default async function ChallanPage({ params }: PageProps<"/challans/[chal
                       <td className="px-3 py-2 text-right tabular-nums">
                         {formatQty(l.quantity)} {l.itemBrand.item.unit}
                       </td>
-                      {internal && <td className="px-3 py-2 text-right tabular-nums text-emerald-700">{formatQty(l.receivedQty)}</td>}
-                      {internal && <td className="px-3 py-2 text-right tabular-nums text-rose-700">{l.damagedQty !== "0" ? formatQty(l.damagedQty) : "—"}</td>}
+                      {internal && <td className="px-3 py-2 text-right tabular-nums text-emerald-700 dark:text-emerald-300">{formatQty(l.receivedQty)}</td>}
+                      {internal && <td className="px-3 py-2 text-right tabular-nums text-rose-700 dark:text-rose-300">{l.damagedQty !== "0" ? formatQty(l.damagedQty) : "—"}</td>}
                       {internal && <td className="px-3 py-2 text-right tabular-nums">{l.writtenOffQty !== "0" ? formatQty(l.writtenOffQty) : "—"}</td>}
-                      {internal && <td className="px-3 py-2 text-right font-medium tabular-nums text-amber-700">{l.inTransit !== "0" && c.status !== "DRAFT" ? formatQty(l.inTransit) : "—"}</td>}
+                      {internal && <td className="px-3 py-2 text-right font-medium tabular-nums text-amber-700 dark:text-amber-300">{l.inTransit !== "0" && c.status !== "DRAFT" ? formatQty(l.inTransit) : "—"}</td>}
                     </tr>
                   ))}
                 </tbody>

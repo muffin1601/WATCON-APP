@@ -54,7 +54,7 @@ export function safeTotals(lines: EditableLine[], mode: TaxMode, opts: { charges
  * `variant="text"` uses free-text work items (BOQ / services). Totals are a preview only — the
  * server recomputes and stores its own figures.
  */
-export function LinesEditor({ lines, onChange, variant = "item", options = [], mode, priced = true, errors = {}, allowAdd = true, lockItems = false, onPick }: { lines: EditableLine[]; onChange: (l: EditableLine[]) => void; variant?: "item" | "text"; options?: ItemBrandOpt[]; mode: TaxMode; priced?: boolean; errors?: Record<string, string>; allowAdd?: boolean; lockItems?: boolean; onPick?: (line: EditableLine, opt: ItemBrandOpt) => EditableLine }) {
+export function LinesEditor({ lines, onChange, variant = "item", options = [], mode, priced = true, errors = {}, allowAdd = true, lockItems = false, onPick, maxQty }: { lines: EditableLine[]; onChange: (l: EditableLine[]) => void; variant?: "item" | "text"; options?: ItemBrandOpt[]; mode: TaxMode; priced?: boolean; errors?: Record<string, string>; allowAdd?: boolean; lockItems?: boolean; onPick?: (line: EditableLine, opt: ItemBrandOpt) => EditableLine; /** Upper limit per line (e.g. what a project's Sales Order still needs); typing more is capped. */ maxQty?: (line: EditableLine) => string | null }) {
   const optMap = new Map(options.map((o) => [o.id, o]));
   const set = (i: number, patch: Partial<EditableLine>) => onChange(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const err = (i: number, f: string) => errors[`lines.${i}.${f}`];
@@ -123,8 +123,19 @@ export function LinesEditor({ lines, onChange, variant = "item", options = [], m
                     </td>
                   )}
                   <td className="px-2 py-2">
-                    <Input aria-label={`Line ${i + 1} quantity`} inputMode="decimal" className="text-right" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value })} aria-invalid={!!err(i, "quantity")} />
-                    {opt && <p className="mt-1 text-right text-[11px] text-muted-foreground">{opt.unit}</p>}
+                    <Input
+                      aria-label={`Line ${i + 1} quantity`}
+                      inputMode="decimal"
+                      className="text-right"
+                      value={l.quantity}
+                      onChange={(e) => {
+                        const q = e.target.value;
+                        const max = maxQty?.(l);
+                        set(i, { quantity: max != null && q !== "" && Number(q) > Number(max) ? max : q });
+                      }}
+                      aria-invalid={!!err(i, "quantity")}
+                    />
+                    {opt && <p className="mt-1 text-right text-[11px] text-muted-foreground">{opt.unit}{maxQty?.(l) != null ? ` · max ${maxQty(l)}` : ""}</p>}
                     {err(i, "quantity") && <p className="mt-1 text-right text-xs text-destructive">{err(i, "quantity")}</p>}
                   </td>
                   {priced && (

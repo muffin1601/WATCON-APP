@@ -196,7 +196,27 @@ export async function stockBreakdown(actor: Actor, opts: { itemBrandId: string; 
   const mine = rows.find((r) => r.projectId === opts.projectId) ?? null;
   const others = rows.filter((r) => r.projectId !== opts.projectId && enc.qty(r.quantity) > 0).sort((a, b) => a.code.localeCompare(b.code));
   const reservedAll = [...byProject.values()].reduce((a, b) => a + b, 0);
+  // Per warehouse: what this project can take from it (its own reservation there + unreserved stock).
+  const whRes = new Map<string, { mine: number; others: number }>();
+  for (const r of resSnap.docs) {
+    const loc = r.get("locationId") as string;
+    if (typeOf(loc) !== "WAREHOUSE") continue;
+    const e = whRes.get(loc) ?? { mine: 0, others: 0 };
+    if (r.get("projectId") === opts.projectId) e.mine += openOf(r.data());
+    else e.others += openOf(r.data());
+    whRes.set(loc, e);
+  }
+  const byWarehouse = balances
+    .filter((b) => typeOf(b.locationId) === "WAREHOUSE" && (b.onHand ?? 0) > 0)
+    .map((b) => {
+      const e = whRes.get(b.locationId) ?? { mine: 0, others: 0 };
+      const free = Math.max(0, (b.onHand ?? 0) - e.mine - e.others);
+      const mine = Math.min(e.mine, b.onHand ?? 0);
+      return { locationId: b.locationId as string, name: locs.get(b.locationId)?.name ?? "Warehouse", onHand: dec.qty(b.onHand ?? 0), reservedForThisProject: dec.qty(mine), reservedForOthers: dec.qty(e.others), free: dec.qty(free), usableForThisProject: dec.qty(mine + free) };
+    })
+    .sort((a, b) => Number(b.usableForThisProject) - Number(a.usableForThisProject));
   return {
+    byWarehouse,
     item: ib?.label ?? "Item",
     unit: ib?.item.unit ?? "",
     warehouseOnHand: dec.qty(wh),

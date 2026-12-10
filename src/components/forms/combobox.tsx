@@ -9,9 +9,12 @@ import { cn } from "@/lib/utils";
 
 export type ComboOption = { value: string; label: string; hint?: string; disabled?: boolean };
 
-/** Searchable multi-select (chips). */
-export function MultiSelect({ options, value, onChange, placeholder = "Select…", searchPlaceholder = "Search…", emptyText = "No matches.", id, invalid, disabled }: { options: ComboOption[]; value: string[]; onChange: (v: string[]) => void; placeholder?: string; searchPlaceholder?: string; emptyText?: string; id?: string; invalid?: boolean; disabled?: boolean }) {
+/** Searchable multi-select (chips). With `onCreate`, typed text without an exact match offers "Add …". */
+export function MultiSelect({ options, value, onChange, placeholder = "Select…", searchPlaceholder = "Search…", emptyText = "No matches.", id, ariaLabel, invalid, disabled, onCreate, createLabel = "Add" }: { options: ComboOption[]; value: string[]; onChange: (v: string[]) => void; placeholder?: string; searchPlaceholder?: string; emptyText?: string; id?: string; ariaLabel?: string; invalid?: boolean; disabled?: boolean; onCreate?: (text: string) => void; createLabel?: string }) {
   const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const typed = search.trim();
+  const exact = typed && options.some((o) => o.label.trim().toLowerCase() === typed.toLowerCase());
   const selected = value.map((v) => options.find((o) => o.value === v) ?? { value: v, label: "Unknown" });
   const toggle = (v: string) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
 
@@ -19,17 +22,25 @@ export function MultiSelect({ options, value, onChange, placeholder = "Select…
     <div className="space-y-2">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button id={id} type="button" variant="outline" role="combobox" aria-expanded={open} aria-invalid={invalid || undefined} disabled={disabled} className="h-9 w-full justify-between bg-card font-normal">
+          <Button id={id} type="button" variant="outline" role="combobox" aria-label={ariaLabel} aria-expanded={open} aria-invalid={invalid || undefined} disabled={disabled} className="h-9 w-full justify-between bg-card font-normal">
             <span className={cn("truncate", !value.length && "text-muted-foreground")}>{value.length ? `${value.length} selected` : placeholder}</span>
             <ChevronsUpDown className="opacity-50" />
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64 p-0" align="start">
-          <Command filter={(itemValue, search) => (itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}>
-            <CommandInput placeholder={searchPlaceholder} />
+          <Command filter={(itemValue, search) => (itemValue.startsWith("__create__") ? 1 : itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}>
+            <CommandInput placeholder={searchPlaceholder} value={search} onValueChange={setSearch} />
             <CommandList>
               <CommandEmpty>{emptyText}</CommandEmpty>
               <CommandGroup>
+                {onCreate && typed && !exact && (
+                  <CommandItem value={`__create__ ${typed}`} onSelect={() => { onCreate(typed); setSearch(""); setOpen(false); }}>
+                    <Plus className="size-4" />
+                    <span className="truncate">
+                      {createLabel} “{typed}”
+                    </span>
+                  </CommandItem>
+                )}
                 {options.map((o) => (
                   <CommandItem key={o.value} value={`${o.label} ${o.hint ?? ""} ${o.value}`} disabled={o.disabled && !value.includes(o.value)} onSelect={() => toggle(o.value)}>
                     <Check className={cn("size-4", value.includes(o.value) ? "opacity-100" : "opacity-0")} />
@@ -58,16 +69,27 @@ export function MultiSelect({ options, value, onChange, placeholder = "Select…
   );
 }
 
+/** Every typed word must appear in the label / hint (any order, case-insensitive). */
+const matchesAll = (o: ComboOption, words: string[]) => {
+  const hay = `${o.label} ${o.hint ?? ""}`.toLowerCase();
+  return words.every((w) => hay.includes(w));
+};
+
 /**
  * Searchable single-select. With `onCreate`, typing a value that has no case-insensitive
  * exact match offers "Add …" (the server still enforces uniqueness).
+ * `searchOnly` (large lists, e.g. 500+ items): nothing is listed until the user types, and at most
+ * `maxResults` matches are shown.
  */
-export function SingleSelect({ options, value, onChange, placeholder = "Select…", searchPlaceholder = "Search…", emptyText = "No matches.", id, ariaLabel, invalid, disabled, allowClear = true, onCreate, createLabel = "Add" }: { options: ComboOption[]; value: string | null; onChange: (v: string | null) => void; placeholder?: string; searchPlaceholder?: string; emptyText?: string; id?: string; ariaLabel?: string; invalid?: boolean; disabled?: boolean; allowClear?: boolean; onCreate?: (text: string) => void; createLabel?: string }) {
+export function SingleSelect({ options, value, onChange, placeholder = "Select…", searchPlaceholder = "Search…", emptyText = "No matches.", id, ariaLabel, invalid, disabled, allowClear = true, onCreate, createLabel = "Add", searchOnly = false, maxResults = 50 }: { options: ComboOption[]; value: string | null; onChange: (v: string | null) => void; placeholder?: string; searchPlaceholder?: string; emptyText?: string; id?: string; ariaLabel?: string; invalid?: boolean; disabled?: boolean; allowClear?: boolean; onCreate?: (text: string) => void; createLabel?: string; searchOnly?: boolean; maxResults?: number }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const current = options.find((o) => o.value === value);
   const typed = search.trim();
   const exact = typed && options.some((o) => o.label.trim().toLowerCase() === typed.toLowerCase());
+  const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  const matched = searchOnly && words.length ? options.filter((o) => matchesAll(o, words)) : [];
+  const shown = searchOnly ? matched.slice(0, maxResults) : options;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -77,10 +99,19 @@ export function SingleSelect({ options, value, onChange, placeholder = "Select�
         </Button>
       </PopoverTrigger>
       <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64 p-0" align="start">
-        <Command filter={(itemValue, search) => (itemValue.startsWith("__create__") ? 1 : itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}>
+        <Command shouldFilter={!searchOnly} filter={(itemValue, search) => (itemValue.startsWith("__create__") ? 1 : itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}>
           <CommandInput placeholder={searchPlaceholder} value={search} onValueChange={setSearch} />
           <CommandList>
-            <CommandEmpty>{emptyText}</CommandEmpty>
+            {searchOnly ? (
+              !typed ? (
+                <p className="py-6 text-center text-sm text-muted-foreground">Type to search{options.length ? ` ${options.length} entries` : ""}…</p>
+              ) : (
+                !matched.length && !onCreate && <p className="py-6 text-center text-sm">{emptyText}</p>
+              )
+            ) : (
+              <CommandEmpty>{emptyText}</CommandEmpty>
+            )}
+            {searchOnly && matched.length > maxResults && <p className="px-3 pt-2 text-xs text-muted-foreground">Showing {maxResults} of {matched.length} — type more to narrow down.</p>}
             <CommandGroup>
               {onCreate && typed && !exact && (
                 <CommandItem value={`__create__ ${typed}`} onSelect={() => { onCreate(typed); setSearch(""); setOpen(false); }}>
@@ -96,8 +127,8 @@ export function SingleSelect({ options, value, onChange, placeholder = "Select�
                   <span className="text-muted-foreground">Clear selection</span>
                 </CommandItem>
               )}
-              {options.map((o) => (
-                <CommandItem key={o.value} value={`${o.label} ${o.hint ?? ""} ${o.value}`} disabled={o.disabled} onSelect={() => { onChange(o.value); setOpen(false); }}>
+              {shown.map((o) => (
+                <CommandItem key={o.value} value={`${o.label} ${o.hint ?? ""} ${o.value}`} disabled={o.disabled} onSelect={() => { onChange(o.value); setSearch(""); setOpen(false); }}>
                   <Check className={cn("size-4", value === o.value ? "opacity-100" : "opacity-0")} />
                   <span className="truncate">{o.label}</span>
                   {o.hint && <span className="ml-auto truncate pl-2 text-xs text-muted-foreground">{o.hint}</span>}

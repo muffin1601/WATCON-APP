@@ -313,7 +313,7 @@ function safe<T>(f: () => T): T | null {
 export function MatchPreview({ result, refs }: { result: ReturnType<typeof matchBill>; refs: MatchRefs }) {
   const ok = result.exceptions.length === 0;
   return (
-    <div role="status" className={cn("rounded-xl border p-4", ok ? "border-emerald-200 bg-emerald-50/60" : "border-amber-200 bg-amber-50/60")}>
+    <div role="status" className={cn("rounded-xl border p-4", ok ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/60 dark:bg-emerald-950/30" : "border-amber-200 bg-amber-50/60 dark:border-amber-900/60 dark:bg-amber-950/30")}>
       <div className="flex items-center gap-2 font-medium">
         {ok ? <CheckCircle2 className="size-5 text-emerald-600" /> : <AlertTriangle className="size-5 text-amber-600" />}
         {ok ? `Matches ${refs.poNumber}` : `${result.exceptions.length} difference${result.exceptions.length > 1 ? "s" : ""} from ${refs.poNumber}`}

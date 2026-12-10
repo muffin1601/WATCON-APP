@@ -242,7 +242,8 @@ export function poFinancialFromDocs(po: D, bills: D[], payments: D[]) {
   };
 }
 
-export async function projectAccountsDashboardFs(actor: Actor, projectId: string) {
+/** `estimate: false` skips the remaining-cost estimate (a full material-planning run) — used by the company overview. */
+export async function projectAccountsDashboardFs(actor: Actor, projectId: string, opts: { estimate?: boolean } = {}) {
   requirePermission(actor, "accounts.view");
   await assertProjectVisibleFs(actor, projectId);
   const orgId = actor.organizationId;
@@ -273,7 +274,7 @@ export async function projectAccountsDashboardFs(actor: Actor, projectId: string
   };
   let estRemaining = ZERO;
   let unpricedLines = 0;
-  if (can(actor, "mrp.view")) {
+  if (opts.estimate !== false && can(actor, "mrp.view")) {
     const plan = await getMrp(actor, { projectId, view: "open" });
     for (const r of plan.rows) {
       const left = Number(r.requiredQty) - Number(r.issuedQty);
@@ -309,7 +310,73 @@ export async function projectAccountsDashboardFs(actor: Actor, projectId: string
     supplierAdvances: supplier.advances,
     advanceInvoicedNotReceived: tally.advanceNotReceived,
   };
-  return { client, supplier, summary, tally, figures };
+  // The project's clients: parties of its live sales orders, plus anyone who paid (the client account lists payers only).
+  const partyNames = await partiesById(orgId);
+  const clientIds = new Set<string>([...sos.docs.filter((s) => SO_ACTIVE.includes(s.get("status"))).map((s) => s.get("partyId") as string), ...(client?.clients ?? []).map((x) => x.id)]);
+  const clients = [...clientIds].filter(Boolean).map((id) => ({ id, name: partyNames.get(id)?.name ?? "—" }));
+  return { client, supplier, summary, tally, figures, clients };
+}
+
+// ─────────────────────────── Company accounts overview ───────────────────────────
+
+export type ProjectMoneyFigures = Awaited<ReturnType<typeof projectAccountsDashboardFs>>["figures"] & {
+  creditNotes: string;
+  clientOutstanding: string;
+  poValue: string;
+  /** Material delivered at sales-order rates minus running bills raised (both excl. GST): ready to bill. */
+  deliveredNotBilled: string;
+};
+export type AccountsOverview = {
+  totals: ProjectMoneyFigures;
+  rows: { project: { id: string; code: string; name: string }; clients: { id: string; name: string }[]; figures: ProjectMoneyFigures }[];
+  /** Purchases with no project (warehouse / office): shown apart, never added to project figures. */
+  general: { poValue: string; supplierBills: string; supplierPayments: string; supplierOutstanding: string };
+  projectCount: number;
+};
+
+/**
+ * Company-wide accounts: the SAME per-project figures as each project's Accounts tab (projectAccountsDashboardFs,
+ * so the two never disagree), summed over the projects the user may see, optionally narrowed to one project or one
+ * client. Balances (outstanding, advances) are as of today. Warehouse / office purchases are reported separately.
+ */
+export async function accountsOverviewFs(actor: Actor, q: { projectId?: string; clientId?: string } = {}): Promise<AccountsOverview> {
+  requirePermission(actor, "accounts.view");
+  const orgId = actor.organizationId;
+  const projects = [...(await projectsById(orgId)).values()].filter((p) => projectVisible(actor, p) && !p.archivedAt && (!q.projectId || p.id === q.projectId)).sort((a, b) => a.code.localeCompare(b.code));
+  const rows: AccountsOverview["rows"] = [];
+  // Bounded parallelism: each project is a handful of indexed queries.
+  for (let i = 0; i < projects.length; i += 6) {
+    const batch = projects.slice(i, i + 6);
+    const dash = await Promise.all(batch.map((p) => projectAccountsDashboardFs(actor, p.id, { estimate: false })));
+    batch.forEach((p, k) => {
+      const d = dash[k]!;
+      const clients = d.clients;
+      if (q.clientId && !clients.some((c) => c.id === q.clientId)) return;
+      rows.push({ project: { id: p.id, code: p.code, name: p.name }, clients, figures: { ...d.figures, creditNotes: d.tally.creditNotes, clientOutstanding: d.client?.outstandingBilled ?? ZERO, poValue: d.supplier.poValue, deliveredNotBilled: max0(subMoney(d.client?.deliveredValue ?? ZERO, d.client?.runningBillValue ?? ZERO)) } });
+    });
+  }
+  const keys = Object.keys(rows[0]?.figures ?? {}) as (keyof ProjectMoneyFigures)[];
+  const totals = Object.fromEntries(keys.map((k) => [k, addMoney(ZERO, ...rows.map((r) => r.figures[k]))])) as ProjectMoneyFigures;
+
+  // Warehouse / office purchasing (no project) — only on the unfiltered, company-wide view.
+  let general: AccountsOverview["general"] = { poValue: ZERO, supplierBills: ZERO, supplierPayments: ZERO, supplierOutstanding: ZERO };
+  if (!q.projectId && !q.clientId) {
+    const [pos, bills, pays] = await Promise.all([
+      col(orgId, COL.purchaseOrders).where("projectId", "==", null).get(),
+      col(orgId, COL.supplierBills).where("projectId", "==", null).get(),
+      col(orgId, COL.payments).where("projectId", "==", null).where("direction", "==", "OUT").get(),
+    ]);
+    const approved = bills.docs.map(withId).filter((b) => BILL_APPROVED.includes(b.status));
+    // A combined PO (no project) may carry lines allocated to project requirements: those count in the projects, not here.
+    const poGeneral = pos.docs.map(withId).filter((p) => PO_COMMITTED.includes(p.status)).map((p) => addMoney(ZERO, ...((p.lines ?? []) as DocumentData[]).filter((l) => !l.requirementId).map((l) => m2(l.total))));
+    general = {
+      poValue: addMoney(ZERO, ...poGeneral),
+      supplierBills: addMoney(ZERO, ...approved.map((b) => m2(b.total))),
+      supplierPayments: addMoney(ZERO, ...pays.docs.map(withId).filter((p) => p.status === "POSTED" && !p.refundOfId).map((p) => m2(p.amount))),
+      supplierOutstanding: addMoney(ZERO, ...approved.map((b) => max0(subMoney(m2(b.netPayable), addMoney(m2(b.paidAmount), m2(b.adjustedAmount)))))),
+    };
+  }
+  return { totals, rows, general, projectCount: rows.length };
 }
 
 // ─────────────────────────── Transactions ───────────────────────────

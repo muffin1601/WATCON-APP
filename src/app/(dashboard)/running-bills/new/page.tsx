@@ -91,7 +91,7 @@ export default async function NewRunningBillPage({ searchParams }: PageProps<"/r
   return (
     <>
       <PageHeader title={`New running bill RA-${pre.nextRa}`} description={`${pre.clientPo.clientPoNumber} · ${pre.clientPo.party}`} breadcrumbs={[...projectCrumbs(proj, "running-bills", { label: "Running bills", href: "/running-bills" }), { label: "New running bill" }]} />
-      {pre.pendingBills > 0 && <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">{pre.pendingBills} earlier bill{pre.pendingBills === 1 ? " is" : "s are"} still open on this contract. Quantities already claimed are shown as billed.</p>}
+      {pre.pendingBills > 0 && <p className="mb-4 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/40">{pre.pendingBills} earlier bill{pre.pendingBills === 1 ? " is" : "s are"} still open on this contract. Quantities already claimed are shown as billed.</p>}
       <RaForm clientPoId={pre.clientPo.id} lines={pre.lines} terms={{ retentionPct: pre.clientPo.retentionPct, advanceRecoveryPct: pre.clientPo.advanceRecoveryPct }} initial={{ billDate: todayString(), periodFrom: pre.periodFrom, periodTo: todayString(), otherDeductions: "", deductionNotes: "", remarks: "", claims: {} }} />
     </>
   );

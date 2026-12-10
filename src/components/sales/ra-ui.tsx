@@ -33,7 +33,7 @@ export function RaStepper({ status }: { status: string }) {
         const done = i < at || (i === at && status === "PAID");
         const current = i === at && status !== "PAID";
         return (
-          <li key={s.key} className={cn("flex flex-1 items-center gap-1.5 rounded-md border px-2 py-1.5", done && "border-emerald-200 bg-emerald-50 text-emerald-800", current && (status === "DISPUTED" ? "border-rose-300 bg-rose-50 font-medium text-rose-800" : "border-primary/40 bg-primary/5 font-medium text-primary"), !done && !current && "text-muted-foreground")} aria-current={current ? "step" : undefined}>
+          <li key={s.key} className={cn("flex flex-1 items-center gap-1.5 rounded-md border px-2 py-1.5", done && "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200", current && (status === "DISPUTED" ? "border-rose-300 bg-rose-50 font-medium text-rose-800 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-200" : "border-primary/40 bg-primary/5 font-medium text-primary"), !done && !current && "text-muted-foreground")} aria-current={current ? "step" : undefined}>
             <span className={cn("flex size-5 shrink-0 items-center justify-center rounded-full border text-[10px]", done && "border-emerald-400 bg-emerald-500 text-white")}>{done ? <Check className="size-3" /> : i + 1}</span>
             <span>{current && status === "DISPUTED" ? "Disputed by client" : current && status === "PARTIALLY_PAID" ? "Partly paid" : s.label}</span>
           </li>

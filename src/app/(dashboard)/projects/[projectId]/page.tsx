@@ -1,6 +1,7 @@
 import { CalendarDays, MapPin, Pencil, Plus, ShoppingBag, Truck, UserRound } from "lucide-react";
 import { ClientAccountCard, RecordClientPaymentButton } from "@/components/payables/client-account";
-import { projectAccountsDashboard, projectPurchases, projectTransactions } from "@/modules/insights/project-accounts";
+import { isClientTxn } from "@/modules/insights/client-txn";
+import { projectAccountsDashboard, projectTransactions } from "@/modules/insights/project-accounts";
 import { listPayments } from "@/modules/payables/payments";
 import { cn } from "@/lib/utils";
 import type { Metadata } from "next";
@@ -37,10 +38,13 @@ import { CATEGORY_LABELS, type AttachmentCategory } from "@/modules/documents/ca
 import { entityHref, entityLabel } from "@/modules/documents/links";
 import { listDepartmentOptions } from "@/modules/departments/service";
 import { listSoAmendmentRequests } from "@/modules/insights/approvals";
-import { KPI_HELP } from "@/modules/insights/finance";
+import { KPI_HELP, projectFinancials } from "@/modules/insights/finance";
+import { Suspense } from "react";
 import { DOC_KINDS, DOC_STATUSES, listProjectDocs, projectCommandCenter, projectDocCounts, projectOrderFlow, type DocCount, type DocKind } from "@/modules/insights/workspace";
-import { listLocationBalances, listReservations, locationCapabilities } from "@/modules/inventory/locations";
-import { todayString } from "@/modules/inventory/serialize";
+import { listLocationBalances, listLocationOptions, listReservations, locationCapabilities } from "@/modules/inventory/locations";
+import { toLedgerRow, todayString } from "@/modules/inventory/serialize";
+import { getLedger } from "@/modules/inventory/service";
+import { LedgerWithActions } from "@/components/inventory/ledger-with-actions";
 import { getProject, listProjectOptions, listStatusUpdates, projectActivity, projectTeam } from "@/modules/projects/service";
 import { toTaskRow } from "@/modules/tasks/serialize";
 import { listTasks } from "@/modules/tasks/service";
@@ -180,6 +184,13 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
 
       <WorkspaceTabs groups={groups} current={tab} />
 
+      {/* Persistent money summary on every working tab (Overview and Accounts show the full version). Streams in separately. */}
+      {tab !== "overview" && tab !== "accounts" && can(user, "accounts.view") && (
+        <Suspense fallback={<div className="mb-4 h-14 animate-pulse rounded-xl border bg-muted/30" aria-hidden />}>
+          <ProjectSummaryStrip orgId={user.organizationId} projectId={project.id} />
+        </Suspense>
+      )}
+
       {tab === "overview" && <Overview user={user} project={project} counts={counts} capabilities={capabilities} sp={sp} commercial={commercial} />}
       {tab in DOC_TABS && <DocTab user={user} projectId={project.id} tab={tab} archived={archived} sp={sp} amendments={amendments} />}
       {tab === "planning" && <MrpSection user={user} sp={sp} projectId={project.id} basePath={`/projects/${project.id}?tab=planning`} />}
@@ -199,6 +210,34 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
       {tab === "history" && <StatusHistory userId={user} projectId={project.id} page={Number(sp.page) || 1} />}
       {tab === "team" && <Team user={user} projectId={project.id} />}
     </>
+  );
+}
+
+/**
+ * Compact, clickable money position of the project, shown above every working tab. Only rendered for users
+ * with the accounts permission (the caller checks; the project itself was already access-checked by getProject).
+ */
+async function ProjectSummaryStrip({ orgId, projectId }: { orgId: string; projectId: string }) {
+  const f = (await projectFinancials(orgId, [projectId])).get(projectId);
+  if (!f) return null;
+  const t = (key: string) => `/projects/${projectId}?tab=${key}`;
+  const items: { label: string; value: string; href: string; warn?: boolean }[] = [
+    { label: "Contract", value: f.contractValue, href: t("sales-orders") },
+    { label: "Billed", value: f.billed, href: t("running-bills") },
+    { label: "Received", value: f.received, href: t("client-receipts") },
+    { label: "Client due", value: f.receivable, href: t("accounts"), warn: cmpMoney(f.receivable, "0") > 0 },
+    { label: "Purchases (POs)", value: f.committed, href: t("purchase-orders") },
+    { label: "Supplier due", value: f.payable, href: t("supplier-bills"), warn: cmpMoney(f.payable, "0") > 0 },
+  ];
+  return (
+    <nav aria-label="Project money summary" className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border sm:grid-cols-3 lg:grid-cols-6">
+      {items.map((i) => (
+        <Link key={i.label} href={i.href} className="bg-card px-3 py-2 transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none">
+          <div className="text-[11px] text-muted-foreground">{i.label}</div>
+          <div className={cn("truncate text-sm font-semibold tabular-nums", i.warn && "text-amber-700 dark:text-amber-400")}>{formatINR(i.value)}</div>
+        </Link>
+      ))}
+    </nav>
   );
 }
 
@@ -250,7 +289,7 @@ async function Overview({ user, project, counts, capabilities, sp, commercial }:
                 <KpiGrid title="Supplier side" kpis={cost} />
                 <div className="flex flex-wrap items-center gap-3 rounded-lg border px-3 py-2 text-sm" title={KPI_HELP.margin}>
                   <span className="text-muted-foreground">Gross material margin</span>
-                  <Money value={f.margin} className={cmpMoney(f.margin, "0") < 0 ? "font-semibold text-rose-700" : "font-semibold"} />
+                  <Money value={f.margin} className={cmpMoney(f.margin, "0") < 0 ? "font-semibold text-rose-700 dark:text-rose-300" : "font-semibold"} />
                   {f.marginPct !== null && <span className="text-xs text-muted-foreground">{f.marginPct}% of billed revenue (excl. GST)</span>}
                 </div>
                 <KpiDefinitions items={[...revenue, ...cost].map((k) => ({ label: k.label, help: k.help })).concat([{ label: "Gross material margin", help: KPI_HELP.margin }])} />
@@ -398,7 +437,9 @@ async function DocTab({ user, projectId, tab, archived, sp, amendments }: { user
 
 async function SiteStock({ user, projectId, sp }: { user: Actor; projectId: string; sp: SP }) {
   const caps = locationCapabilities(user);
-  const [balances, reservations] = await Promise.all([listLocationBalances(user, { projectId, q: str(sp.q), page: Number(sp.page) || 1, pageSize: Number(sp.pageSize) || 50 }), listReservations(user, { projectId, status: "ACTIVE" })]);
+  const [balances, reservations, locations] = await Promise.all([listLocationBalances(user, { projectId, q: str(sp.q), page: Number(sp.page) || 1, pageSize: Number(sp.pageSize) || 50 }), listReservations(user, { projectId, status: "ACTIVE" }), listLocationOptions(user)]);
+  const site = locations.find((l) => l.type === "SITE" && l.projectId === projectId);
+  const movements = site ? await getLedger(user, { locationId: site.id, pageSize: 50 }) : null;
   const positions = balances.rows.map((b) => ({ id: b.itemBrandId, itemCode: b.item.code, itemName: b.item.name, brandName: b.brand.name, unit: b.item.unit, currentQty: b.onHand }));
   return (
     <div className="space-y-6">
@@ -418,26 +459,32 @@ async function SiteStock({ user, projectId, sp }: { user: Actor; projectId: stri
         <h2 className="mb-2 text-sm font-semibold">Stock reserved for this project</h2>
         <ReservationsTable rows={reservations} canRelease={caps.canReserve} />
       </div>
+      <div>
+        <div className="mb-2 flex items-baseline justify-between gap-3">
+          <h2 className="text-sm font-semibold">Site movements</h2>
+          {site && movements && movements.total > movements.rows.length && (
+            <a href={`/stock?tab=ledger&locationId=${site.id}`} className="text-xs text-primary hover:underline">
+              View all {movements.total}
+            </a>
+          )}
+        </div>
+        {movements && movements.rows.length ? <LedgerWithActions rows={movements.rows.map(toLedgerRow)} canReverse={caps.canReverse} /> : <p className="text-sm text-muted-foreground">No material has reached this site yet.</p>}
+      </div>
     </div>
   );
 }
 
 async function AccountsTab({ user, projectId }: { user: Actor; projectId: string }) {
   if (!can(user, "accounts.view")) return <EmptyState title="No access to project accounts" description="Ask an administrator for the Project accounts permission." />;
-  const [dash, txns, receipts, purchases] = await Promise.all([
+  // Client account only: the contract, running bills, client payments and their history. Supplier purchases,
+  // material and profit are not shown here (purchases / material are on their own tabs).
+  const [dash, allTxns, receipts] = await Promise.all([
     projectAccountsDashboard(user, projectId),
-    projectTransactions(user, projectId, 100),
+    projectTransactions(user, projectId, 500),
     can(user, "payments.view") ? listPayments(user, { direction: "IN", projectId, pageSize: 50 }) : null,
-    projectPurchases(user, projectId),
   ]);
-  const { client: c, supplier: s, summary: f } = dash;
-  const tile = (label: string, value: string | null, hint?: string, tone?: "bad" | "good") => (
-    <div key={label}>
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className={cn("font-semibold tabular-nums", tone === "bad" && "text-rose-700", tone === "good" && "text-emerald-700")}>{value === null ? "—" : formatINR(value)}</dd>
-      {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
-    </div>
-  );
+  const txns = allTxns.filter(isClientTxn).slice(0, 100);
+  const { client: c } = dash;
   const clientId = c && c.clients.length === 1 ? c.clients[0]!.id : null;
   // The eight figures people look for first; every card opens the records behind it.
   const figures = "figures" in dash ? dash.figures : null;
@@ -445,19 +492,13 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
   const headline: { label: string; value: string; href: string; tone?: "warn" | "bad" | "good" }[] = figures
     ? [
         { label: "Sales Order value", value: figures.salesOrderValue, href: tab("sales-orders") },
-        { label: "Material dispatched", value: figures.materialDispatched, href: tab("challans") },
-        { label: "Material received at site", value: figures.materialReceived, href: tab("receipts") },
         { label: "Running bills", value: figures.runningBills, href: tab("running-bills") },
         { label: "Tally invoice value (reference)", value: figures.tallyInvoiceValue, href: "/invoice-records" },
         { label: "Client payments received", value: figures.clientPaymentsReceived, href: tab("client-receipts"), tone: "good" },
         { label: "Outstanding invoice amount", value: figures.outstandingInvoice, href: "/invoice-records", tone: cmpMoney(figures.outstandingInvoice, "0") > 0 ? "warn" : undefined },
-        { label: "Unbilled", value: figures.unbilled, href: tab("running-bills") },
+        { label: "Contract not yet billed", value: figures.unbilled, href: tab("running-bills") },
         { label: "Remaining contract payment", value: figures.remainingContractPayment, href: "#client-summary" },
-        { label: "Supplier purchases", value: figures.supplierPurchases, href: tab("supplier-bills") },
-        { label: "Supplier payments", value: figures.supplierPayments, href: tab("payments") },
-        { label: "Supplier outstanding", value: figures.supplierOutstanding, href: tab("supplier-bills"), tone: cmpMoney(figures.supplierOutstanding, "0") > 0 ? "warn" : undefined },
         { label: "Client advances", value: figures.clientAdvances, href: tab("client-receipts") },
-        { label: "Supplier advances", value: figures.supplierAdvances, href: tab("payments") },
       ]
     : [
       ...(c
@@ -470,33 +511,31 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
             { label: "Total Remaining to Receive", value: c.remainingContract, href: "#client-summary" },
           ]
         : []),
-      { label: "Supplier Payments", value: s.paymentsMade, href: `/projects/${projectId}?tab=payments` },
-      { label: "Supplier Outstanding", value: s.outstanding, href: `/projects/${projectId}?tab=supplier-bills`, tone: cmpMoney(s.outstanding, "0") > 0 ? "warn" : undefined },
     ];
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-3xl text-sm text-muted-foreground">Project accounts from WATCON records. Client payments settle running bills automatically, oldest first; anything left is the client&apos;s advance. Sales orders and running bills are stages of the same contract — shown side by side, never added together.</p>
+        <p className="max-w-3xl text-sm text-muted-foreground">This project&apos;s client account: contract, running bills, payments received and what is still to receive. Client payments settle running bills automatically, oldest first; a receipt marked as an advance is recovered on the running bills instead.</p>
         <div className="flex flex-wrap gap-2">
           {can(user, "payments.manage") && <RecordClientPaymentButton projectId={projectId} partyId={clientId} variant="default" />}
           <PdfButtons href={`/api/documents/pdf?type=project_accounts&id=${projectId}`} />
         </div>
       </div>
       {figures && cmpMoney(figures.advanceInvoicedNotReceived, "0") > 0 && (
-        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">Advance invoiced — payment not received: <b>{formatINR(figures.advanceInvoicedNotReceived)}</b>. An advance invoice record is a reference only; it is not money until a client receipt is recorded.</p>
+        <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">Advance invoiced — payment not received: <b>{formatINR(figures.advanceInvoicedNotReceived)}</b>. An advance invoice record is a reference only; it is not money until a client receipt is recorded.</p>
       )}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {headline.map((h) => (
           <Link key={h.label} href={h.href} className="rounded-xl border bg-card p-3 transition-colors hover:border-primary/50 hover:bg-muted/30">
             <p className="text-xs text-muted-foreground">{h.label}</p>
-            <p className={cn("text-lg font-semibold tabular-nums", h.tone === "bad" && "text-rose-700", h.tone === "warn" && "text-amber-700", h.tone === "good" && "text-emerald-700")}>{formatINR(h.value)}</p>
+            <p className={cn("text-lg font-semibold tabular-nums", h.tone === "bad" && "text-rose-700 dark:text-rose-300", h.tone === "warn" && "text-amber-700 dark:text-amber-300", h.tone === "good" && "text-emerald-700 dark:text-emerald-300")}>{formatINR(h.value)}</p>
           </Link>
         ))}
       </div>
 
       {c && (
         <div id="client-summary">
-          <ClientAccountCard account={c} title="A. Client financial summary" />
+          <ClientAccountCard account={c} title="A. Client financial summary" hideDelivered />
         </div>
       )}
 
@@ -535,60 +574,9 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
         </Section>
       )}
 
-      <Section title="C. Supplier purchases and payments">
-        <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-5">
-          {tile("PO value", s.poValue, "commitment, not an expense")}
-          {tile("Supplier bills", s.supplierBills, "actual supplier invoices")}
-          {tile("Payments made", s.paymentsMade)}
-          {tile("Advances", s.advances, "paid, not yet set against bills")}
-          {tile("Outstanding to suppliers", s.outstanding)}
-        </dl>
-        {purchases.length > 0 && (
-          <div className="mt-4 overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[820px] text-sm">
-              <thead className="bg-muted/40 text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2 text-left font-medium">Purchase order</th>
-                  <th className="px-3 py-2 text-right font-medium">PO value</th>
-                  <th className="px-3 py-2 text-right font-medium">Received</th>
-                  <th className="px-3 py-2 text-right font-medium">Pending</th>
-                  <th className="px-3 py-2 text-right font-medium">Supplier bills</th>
-                  <th className="px-3 py-2 text-right font-medium">Paid (incl. advance)</th>
-                  <th className="px-3 py-2 text-right font-medium">Outstanding</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {purchases.map((p) => (
-                  <tr key={p.id}>
-                    <td className="px-3 py-2"><Link className="font-medium hover:text-primary hover:underline" href={`/purchase-orders/${p.id}`}>{p.number}</Link><div className="text-xs text-muted-foreground">{p.supplier.name}</div></td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.poValue)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.receivedValue)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.pendingValue)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.billed)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">{formatINR(p.financial.paid)}</td>
-                    <td className="px-3 py-2 text-right font-medium tabular-nums">{formatINR(p.financial.outstanding)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-        <p className="mt-2 text-xs text-muted-foreground">Only this project&apos;s purchases. Warehouse and office purchases are kept separate; warehouse stock reaches this project&apos;s cost only when it is issued to site.</p>
-      </Section>
-      <Section title="Project financial summary (excl. GST)">
-        <dl className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
-          {tile("Actual material cost", f.materialCost, "material that reached the project")}
-          {tile("Other project expenses", f.otherExpenses, "services, labour, freight on supplier bills")}
-          {tile("Estimated remaining costs", f.estRemaining, f.unpricedLines ? `${f.unpricedLines} line(s) without a price not included` : "open requirements × last rate")}
-          {tile("Estimated profit", f.estProfit, f.estProfitPct !== null ? `${f.estProfitPct}% of contract ${formatINR(f.contractTaxable)}` : undefined, cmpMoney(f.estProfit, "0") < 0 ? "bad" : "good")}
-          {tile("Recognised revenue", f.revenue, "certified running bills, excl. GST")}
-          {tile("Actual margin", f.actualMargin, f.actualMarginPct !== null ? `${f.actualMarginPct}% of certified revenue` : "after the first certified running bill")}
-        </dl>
-        <p className="mt-2 text-xs text-muted-foreground">General-stock purchases count as project cost only when the material is issued to this project.</p>
-      </Section>
-      <Section title="Transaction history" bodyClassName="p-0">
+      <Section title="C. Client account history" bodyClassName="p-0">
         {txns.length === 0 ? (
-          <p className="px-4 py-6 text-center text-sm text-muted-foreground">No transactions yet.</p>
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">No running bills or client payments yet.</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-sm">
@@ -611,7 +599,7 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
                       <div className="text-xs text-muted-foreground">{t.kind}</div>
                     </td>
                     <td className="px-3 py-2 text-xs">{t.party ?? "—"}</td>
-                    <td className={cn("px-3 py-2 text-right tabular-nums", t.flow === "IN" && "text-emerald-700", t.flow === "OUT" && "text-rose-700")}>{t.amount === null ? "—" : `${t.flow === "IN" ? "+" : t.flow === "OUT" ? "−" : ""}${formatINR(t.amount)}`}</td>
+                    <td className={cn("px-3 py-2 text-right tabular-nums", t.flow === "IN" && "text-emerald-700 dark:text-emerald-300", t.flow === "OUT" && "text-rose-700 dark:text-rose-300")}>{t.amount === null ? "—" : `${t.flow === "IN" ? "+" : t.flow === "OUT" ? "−" : ""}${formatINR(t.amount)}`}</td>
                     <td className="px-3 py-2"><DocStatusBadge status={t.status} /></td>
                     <td className="px-3 py-2 text-right text-xs">{t.proofs ? <Link href={`${t.href}#documents`} className="text-primary hover:underline">{t.proofs} file{t.proofs > 1 ? "s" : ""}</Link> : "—"}</td>
                   </tr>
@@ -623,7 +611,7 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
       </Section>
       <p className="text-sm">
         <Link href="/accounts" className="text-primary hover:underline">
-          Compare all projects and open party ledgers →
+          All projects&apos; accounts and party ledgers →
         </Link>
       </p>
     </div>

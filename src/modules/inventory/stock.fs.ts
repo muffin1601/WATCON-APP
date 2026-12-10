@@ -84,10 +84,24 @@ async function ledgerRows(orgId: string, rows: Mv[]) {
   });
 }
 
-type LedgerFilter = { q?: string; itemId?: string; brandId?: string; type?: string; locationId?: string; projectId?: string; category?: string; from: Date | null; to: Date | null };
+/** Project site stores. Inventory (warehouses) leaves them out; a project's own pages show them. */
+async function siteLocationIds(orgId: string) {
+  return new Set([...(await locationsById(orgId)).values()].filter((l) => l.type === "SITE").map((l) => l.id));
+}
+
+/** On hand at project site stores per item–brand (raw units). Warehouse stock = item–brand total − this. */
+export async function siteQtyByItemBrand(orgId: string): Promise<Map<string, number>> {
+  const [sites, snap] = await Promise.all([siteLocationIds(orgId), col(orgId, COL.stockBalances).where("onHand", ">", 0).get()]);
+  const out = new Map<string, number>();
+  for (const b of snap.docs) if (sites.has(b.get("locationId"))) out.set(b.get("itemBrandId"), (out.get(b.get("itemBrandId")) ?? 0) + (b.get("onHand") ?? 0));
+  return out;
+}
+
+type LedgerFilter = { q?: string; itemId?: string; brandId?: string; type?: string; locationId?: string; projectId?: string; category?: string; excludeSites?: boolean; from: Date | null; to: Date | null };
 
 export async function findLedgerFs(orgId: string, f: LedgerFilter, opts: { skip: number; take: number }) {
   const names = await itemBrandsById(orgId);
+  const sites = f.excludeSites ? await siteLocationIds(orgId) : null;
   const all = await movementsWhere(orgId, { itemId: f.itemId, locationId: f.locationId, projectId: f.projectId });
   const from = f.from ? f.from.toISOString().slice(0, 10) : null;
   const to = f.to ? f.to.toISOString().slice(0, 10) : null;
@@ -99,6 +113,7 @@ export async function findLedgerFs(orgId: string, f: LedgerFilter, opts: { skip:
       if (f.brandId && m.brandId !== f.brandId) return false;
       if (f.type && m.type !== f.type) return false;
       if (f.locationId && m.locationId !== f.locationId) return false;
+      if (sites?.has(m.locationId)) return false;
       if (f.projectId && m.projectId !== f.projectId) return false;
       if (from && m.txnDate < from) return false;
       if (to && m.txnDate > to) return false;
@@ -111,10 +126,10 @@ export async function findLedgerFs(orgId: string, f: LedgerFilter, opts: { skip:
 }
 
 /** S4 period summaries per item–brand from its ledger. */
-export async function summariesFs(orgId: string, ibIds: string[], from: Date | null, to: Date | null): Promise<Map<string, StockSummary>> {
-  const moves = await movementsWhere(orgId, { itemBrandIds: ibIds });
+export async function summariesFs(orgId: string, ibIds: string[], from: Date | null, to: Date | null, opts: { excludeSites?: boolean } = {}): Promise<Map<string, StockSummary>> {
+  const [moves, sites] = await Promise.all([movementsWhere(orgId, { itemBrandIds: ibIds }), opts.excludeSites ? siteLocationIds(orgId) : null]);
   const grouped = new Map<string, LedgerEntry[]>();
-  for (const m of moves) grouped.set(m.itemBrandId, [...(grouped.get(m.itemBrandId) ?? []), { type: m.type, direction: m.direction, quantity: dec.qty(m.quantity), txnDate: asDate(m.txnDate) }]);
+  for (const m of moves) if (!sites?.has(m.locationId)) grouped.set(m.itemBrandId, [...(grouped.get(m.itemBrandId) ?? []), { type: m.type, direction: m.direction, quantity: dec.qty(m.quantity), txnDate: asDate(m.txnDate) }]);
   return new Map([...grouped].map(([ib, entries]) => [ib, summarize(entries, from, to)]));
 }
 
@@ -132,7 +147,8 @@ export const getStockSummary: Api["getStockSummary"] = async (actor, rawQuery) =
     .filter((p) => (!query.itemId || p.itemId === query.itemId) && (!query.brandId || p.brandId === query.brandId) && (!query.category || (p.item.category ?? "").toLowerCase() === query.category.toLowerCase()) && (!ql || [p.item.name, p.item.code, p.brand.name].some((s) => s.toLowerCase().includes(ql))))
     .sort((a, b) => a.item.name.localeCompare(b.item.name) || a.brand.name.localeCompare(b.brand.name) || a.id.localeCompare(b.id));
   const page = positions.slice((query.page - 1) * query.pageSize, query.page * query.pageSize);
-  const sums = await summariesFs(orgId, page.map((p) => p.id), toDbDate(query.from), toDbDate(query.to));
+  // Inventory = warehouses only; site-store movements belong to their project.
+  const sums = await summariesFs(orgId, page.map((p) => p.id), toDbDate(query.from), toDbDate(query.to), { excludeSites: true });
   return {
     total: positions.length,
     rows: page.map((p) => ({ id: p.id, item: { id: p.item.id, code: p.item.code, name: p.item.name, unit: p.item.unit, category: p.item.category, status: p.item.status }, brand: { id: p.brand.id, name: p.brand.name, status: p.brand.status }, currentQty: p.currentQty, ...(sums.get(p.id) ?? EMPTY) })),
@@ -145,7 +161,7 @@ export const getStockSummary: Api["getStockSummary"] = async (actor, rawQuery) =
 export const getLedger: Api["getLedger"] = async (actor, rawQuery) => {
   requirePermission(actor, "items.view");
   const query = ledgerQuerySchema.parse(rawQuery ?? {});
-  const result = await findLedgerFs(actor.organizationId, { q: query.q, itemId: query.itemId, brandId: query.brandId, type: query.type, locationId: query.locationId, projectId: query.projectId, from: toDbDate(query.from), to: toDbDate(query.to) }, { skip: (query.page - 1) * query.pageSize, take: query.pageSize });
+  const result = await findLedgerFs(actor.organizationId, { q: query.q, itemId: query.itemId, brandId: query.brandId, type: query.type, locationId: query.locationId, projectId: query.projectId, excludeSites: !query.locationId && !query.projectId, from: toDbDate(query.from), to: toDbDate(query.to) }, { skip: (query.page - 1) * query.pageSize, take: query.pageSize });
   return { ...result, page: query.page, pageSize: query.pageSize, query } as unknown as Awaited<ReturnType<Api["getLedger"]>>;
 };
 
@@ -230,14 +246,17 @@ export async function postOpeningStock(actor: Actor, itemBrandId: string, quanti
 
 /** Item page: positions with S4 sums + the item's ledger page. */
 export async function itemStockFs(orgId: string, itemId: string, positionIds: string[], lq: { brandId?: string; type?: string; from?: string; to?: string; page: number; pageSize: number }) {
-  const [sums, ledger, counts] = await Promise.all([
-    summariesFs(orgId, positionIds, null, null),
-    findLedgerFs(orgId, { itemId, brandId: lq.brandId, type: lq.type, from: toDbDate(lq.from), to: toDbDate(lq.to) }, { skip: (lq.page - 1) * lq.pageSize, take: lq.pageSize }),
+  // Warehouse-only, like Inventory: site-store stock and movements belong to their project.
+  const [sums, ledger, counts, sites, siteQty] = await Promise.all([
+    summariesFs(orgId, positionIds, null, null, { excludeSites: true }),
+    findLedgerFs(orgId, { itemId, brandId: lq.brandId, type: lq.type, excludeSites: true, from: toDbDate(lq.from), to: toDbDate(lq.to) }, { skip: (lq.page - 1) * lq.pageSize, take: lq.pageSize }),
     movementsWhere(orgId, { itemId }),
+    siteLocationIds(orgId),
+    siteQtyByItemBrand(orgId),
   ]);
   const txCount = new Map<string, number>();
-  for (const m of counts) txCount.set(m.itemBrandId, (txCount.get(m.itemBrandId) ?? 0) + 1);
-  return { sums, ledger, txCount };
+  for (const m of counts) if (!sites.has(m.locationId)) txCount.set(m.itemBrandId, (txCount.get(m.itemBrandId) ?? 0) + 1);
+  return { sums, ledger, txCount, siteQty };
 }
 
 // ─────────────────────────── locations.pg contracts ───────────────────────────
@@ -266,7 +285,11 @@ export const listLocationBalances: LocApi["listLocationBalances"] = async (actor
     .filter((b) => {
       const ib = names.get(b.itemBrandId);
       if (!ib) return false;
-      if (q.projectId && locs.get(b.locationId)?.projectId !== q.projectId) return false;
+      // "Project" means that project's site store — unless a location was chosen explicitly (e.g. a warehouse
+      // picked while working inside the project): then the chosen location decides, never hide its stock.
+      if (q.projectId && !q.locationId && locs.get(b.locationId)?.projectId !== q.projectId) return false;
+      // Without a project or location filter this is the warehouse view: site stores are shown on their project.
+      if (!q.projectId && !q.locationId && locs.get(b.locationId)?.type === "SITE") return false;
       if (q.brandId && ib.brandId !== q.brandId) return false;
       if (q.nonZero !== "0" && !((b.onHand ?? 0) > 0)) return false;
       if (ql && ![ib.item.name, ib.item.code, ib.brand.name].some((s) => s.toLowerCase().includes(ql))) return false;

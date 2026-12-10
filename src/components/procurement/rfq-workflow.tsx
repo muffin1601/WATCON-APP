@@ -201,12 +201,14 @@ export function RfqWorkflow({ id, version, status, today, can, suppliers, suppli
                 setBusy(null);
                 if (!r.ok) toast.error(r.error);
                 else {
-                  toast.success(`${r.data.length} purchase order(s) created and finalized — share them with the suppliers.`);
-                  router.refresh();
+                  // Drafts: open the single PO for checking; with several, each has "Edit PO" under Related documents.
+                  toast.success(r.data.length === 1 ? `Draft purchase order ${r.data[0]!.number} created — check or edit it, then Finalize.` : `${r.data.length} draft purchase orders created — check or edit each one, then Finalize.`);
+                  if (r.data.length === 1) router.push(`/purchase-orders/${r.data[0]!.id}`);
+                  else router.refresh();
                 }
               }}
             >
-              {busy === "po" ? <Loader2 className="animate-spin" /> : <ShoppingCart />} Create purchase orders
+              {busy === "po" ? <Loader2 className="animate-spin" /> : <ShoppingCart />} Create draft purchase orders
             </Button>
           )}
         </div>
@@ -395,7 +397,7 @@ export function RfqWorkflow({ id, version, status, today, can, suppliers, suppli
                           <td className="px-3 py-2 text-right">{q.leadTimeDays != null ? `${q.leadTimeDays} days` : "—"}</td>
                           <td className="px-3 py-2 text-xs">
                             {q.terms ?? <span className="text-muted-foreground">Not stated</span>}
-                            {q.lineTerms && <span className="block font-medium text-amber-700">This item: {q.lineTerms}</span>}
+                            {q.lineTerms && <span className="block font-medium text-amber-700 dark:text-amber-300">This item: {q.lineTerms}</span>}
                             {q.warranty && <span className="block text-muted-foreground">Warranty: {q.warranty}</span>}
                           </td>
                           <td className="px-3 py-2 text-xs">{q.reliability.onTimePct == null ? <span className="text-muted-foreground">No history</span> : `${q.reliability.onTimePct}% on time · ${q.reliability.rejectionPct ?? 0}% rejected`}</td>

@@ -14,7 +14,8 @@ import { chromium } from "@playwright/test";
 
 const PORT = Number(process.env.SMOKE_PORT ?? 3100);
 const JOB_SECRET = "smoke-job-secret-0123456789-abcdefghij";
-const BASE = `http://127.0.0.1:${PORT}`;
+// localhost (not 127.0.0.1): Next.js 16 only serves its dev-only endpoints (live reload) to the dev hostname.
+const BASE = `http://localhost:${PORT}`;
 
 async function main() {
   if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) throw new Error("Run inside the emulators (emulators.mjs exec).");
@@ -94,7 +95,7 @@ async function main() {
   const supplierPay = await paymentsSvc.createPayment(sa, { direction: "OUT", partyId: supplier.id, projectId: project.id, poId: order.id, paymentDate: "2026-12-03", mode: "BANK_TRANSFER", amount: "500", tdsAmount: "0", idempotencyKey: randomUUID(), allocations: [] });
   console.log("batch 4 seed: running bill, receipt, Tally record, supplier bill + payment created");
 
-  const dev = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(PORT), "-H", "127.0.0.1"], { env: { ...process.env, NODE_ENV: "development", JOB_SECRET: JOB_SECRET }, stdio: ["ignore", "pipe", "pipe"] });
+  const dev = spawn(process.execPath, ["node_modules/next/dist/bin/next", "dev", "-p", String(PORT), "-H", "localhost"], { env: { ...process.env, NODE_ENV: "development", JOB_SECRET: JOB_SECRET }, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   dev.stdout.on("data", (d) => (log += d));
   dev.stderr.on("data", (d) => (log += d));
@@ -234,8 +235,26 @@ async function main() {
       "/documents",
       `/reports/print?type=project&id=${project.id}`,
       `/reports/print?type=member&id=${emp!.id}`,
+      // Every project workspace tab and the remaining edit / module screens.
+      ...["sales-orders", "client-pos", "planning", "requisitions", "rate-enquiries", "purchase-orders", "site-receipts", "challans", "stock"].map((t) => `/projects/${project.id}?tab=${t}`),
+      `/projects/${project.id}/issue`,
+      `/purchase-orders/${order.id}/edit`,
+      `/site-receipts/${receipt.id}/edit`,
+      `/running-bills/${ra.id}/edit`,
+      `/supplier-bills/${sBill.id}/edit`,
+      `/sales-orders/${so.id}/edit`,
+      ...(cpo ? [`/client-pos/${cpo.id}/edit`] : []),
+      "/receipts",
+      "/help",
     ];
+    // Optional mobile pass (SMOKE_MOBILE=1): the same screens at 360 px, failing on page-level horizontal overflow.
+    const mobile = process.env.SMOKE_MOBILE === "1";
+    const overflow: string[] = [];
+    const pageErrors = new Map<string, string[]>();
+    let current = "";
+    page.on("pageerror", (e) => pageErrors.set(current, [...(pageErrors.get(current) ?? []), e.message.slice(0, 160)]));
     for (const p of paths) {
+      current = p;
       const go = () => page.goto(`${BASE}${p}`, { waitUntil: "domcontentloaded", timeout: 180_000 });
       // One retry for transient browser network errors (e.g. ERR_NETWORK_IO_SUSPENDED); HTTP errors are not retried.
       const res = await go().catch(async () => {
@@ -248,6 +267,34 @@ async function main() {
       console.log(`${bad ? "FAIL" : "ok  "} ${status} ${p}`);
       if (bad) failures.push(`${p} (${status}) ${text.slice(0, 200).replace(/\s+/g, " ")}`);
     }
+    if (mobile) {
+      await page.setViewportSize({ width: 360, height: 780 });
+      for (const p of paths) {
+        current = `${p} @360`;
+        await page.goto(`${BASE}${p}`, { waitUntil: "networkidle", timeout: 180_000 }).catch(() => undefined);
+        // Page-level overflow only: wide tables inside their own scroll box are fine.
+        const o = await page.evaluate(() => {
+          const w = document.documentElement.clientWidth;
+          const sw = document.documentElement.scrollWidth;
+          if (sw <= w + 1) return null;
+          const culprits = [...document.querySelectorAll("body *")]
+            .filter((el) => {
+              const r = el.getBoundingClientRect();
+              if (r.right <= w + 1 || r.width === 0) return false;
+              // ignore anything inside a horizontally scrollable ancestor
+              for (let a = el.parentElement; a; a = a.parentElement) if (a.scrollWidth > a.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(a).overflowX)) return false;
+              return true;
+            })
+            .slice(0, 3)
+            .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).split(" ").slice(0, 3).join(".")} (${Math.round(el.getBoundingClientRect().right)}px)`);
+          return `${sw}px > ${w}px: ${culprits.join(", ")}`;
+        });
+        console.log(`${o ? "WIDE" : "ok  "} 360 ${p}${o ? ` ${o}` : ""}`);
+        if (o) overflow.push(`${p}: ${o}`);
+      }
+    }
+    if (pageErrors.size) console.log(`browser errors by page:\n${[...pageErrors].map(([k, v]) => `  ${k}: ${v.slice(0, 2).join(" | ")}`).join("\n")}`);
+    if (overflow.length) failures.push(...overflow.map((x) => `mobile overflow ${x}`));
     for (const [type, id] of [["sales_order", so.id], ["purchase_order", order.id], ["grn", receipt.id], ["challan", challan.id], ["ra_bill", ra.id], ["supplier_bill", sBill.id], ["payment", clientReceipt.id], ["project_accounts", project.id], ...(quote ? [["client_quotation", quote.id]] : []), ...(cpo ? [["client_po", cpo.id]] : [])] as [string, string][]) {
       const r = await page.request.get(`${BASE}/api/documents/pdf?type=${type}&id=${id}`);
       const okPdf = r.status() === 200 && (r.headers()["content-type"] ?? "").includes("application/pdf");

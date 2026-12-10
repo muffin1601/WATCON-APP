@@ -27,7 +27,7 @@ export function BillTable({ rows, hideProject }: { rows: BillRow[]; hideProject?
     { id: "supplier", header: "Supplier", cell: ({ row }) => row.original.party.name },
     ...(hideProject ? [] : [{ id: "project", header: "Project", cell: ({ row }: { row: { original: BillRow } }) => projectCell(row.original.project) }]),
     { id: "po", header: "PO", cell: ({ row }) => (row.original.po ? <Link className="text-xs hover:underline" href={`/purchase-orders/${row.original.po.id}`}>{row.original.po.number}</Link> : <span className="text-xs text-muted-foreground">No PO</span>) },
-    { id: "due", header: "Due", cell: ({ row }) => <span className={row.original.overdue ? "font-medium whitespace-nowrap text-rose-700" : "whitespace-nowrap"}>{formatDate(row.original.dueDate)}{row.original.overdue ? " · overdue" : ""}</span> },
+    { id: "due", header: "Due", cell: ({ row }) => <span className={row.original.overdue ? "font-medium whitespace-nowrap text-rose-700 dark:text-rose-300" : "whitespace-nowrap"}>{formatDate(row.original.dueDate)}{row.original.overdue ? " · overdue" : ""}</span> },
     { id: "total", header: "Amount", className: "text-right", cell: ({ row }) => <Money value={row.original.total} /> },
     { id: "outstanding", header: "To pay", className: "text-right", cell: ({ row }) => (row.original.outstanding !== "0.00" ? <Money value={row.original.outstanding} /> : <span className="text-muted-foreground">—</span>) },
     {

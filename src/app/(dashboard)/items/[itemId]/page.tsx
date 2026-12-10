@@ -21,7 +21,7 @@ import { orNotFound } from "@/lib/pages";
 import { listAttachments } from "@/modules/documents/attachments";
 import { fromMilli, toMilli } from "@/modules/inventory/rules";
 import { toLedgerRow, todayString } from "@/modules/inventory/serialize";
-import { getItem, listBrandOptions, listItemCategories } from "@/modules/inventory/service";
+import { getItem, listBrandOptions } from "@/modules/inventory/service";
 
 export const metadata: Metadata = { title: "Item" };
 
@@ -32,7 +32,7 @@ export default async function ItemDetailPage({ params, searchParams }: PageProps
   const sp = await searchParams;
   const user = await requirePagePermission("items.view");
   const { item, positions, ledger, capabilities: caps } = await orNotFound(getItem(user, itemId, sp));
-  const [brands, categories] = caps.canManage ? await Promise.all([listBrandOptions(user), listItemCategories(user)]) : [[], []];
+  const brands = caps.canManage ? await listBrandOptions(user) : [];
   // Firebase: product pictures are private Storage files shown as small cached thumbnails.
   const pictures = await listAttachments(user, "item", item.id);
   const today = todayString();
@@ -57,7 +57,7 @@ export default async function ItemDetailPage({ params, searchParams }: PageProps
         }
         actions={
           <>
-            {caps.canManage && <EditItemButton item={item} categories={categories} />}
+            {caps.canManage && <EditItemButton item={item} />}
             {caps.canManage && <InventoryStatusConfirm kind="item" id={item.id} name={item.name} status={item.status} />}
             <PostMovementButton positions={options} canPost={caps.canPost} canAdjust={caps.canAdjust} today={today} />
           </>
@@ -97,7 +97,7 @@ export default async function ItemDetailPage({ params, searchParams }: PageProps
 
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatCard label="Brands" value={positions.length} />
-        <StatCard label={`Total stock (${item.unit})`} value={formatQty(total("closing"))} tone="info" />
+        <StatCard label={`Warehouse stock (${item.unit})`} value={formatQty(total("closing"))} tone="info" />
         <StatCard label="Inward (all time)" value={formatQty(total("inward"))} tone="success" />
         <StatCard label="Outward (all time)" value={formatQty(total("outward"))} tone="danger" />
       </div>
@@ -135,8 +135,8 @@ export default async function ItemDetailPage({ params, searchParams }: PageProps
                         {p.brand.status !== "ACTIVE" && <span className="ml-1.5 text-xs font-normal text-muted-foreground">(inactive)</span>}
                       </TableCell>
                       <TableCell className={num}>{formatQty(p.opening)}</TableCell>
-                      <TableCell className={`${num} text-emerald-700`}>{formatQty(p.inward)}</TableCell>
-                      <TableCell className={`${num} text-rose-700`}>{formatQty(p.outward)}</TableCell>
+                      <TableCell className={`${num} text-emerald-700 dark:text-emerald-300`}>{formatQty(p.inward)}</TableCell>
+                      <TableCell className={`${num} text-rose-700 dark:text-rose-300`}>{formatQty(p.outward)}</TableCell>
                       <TableCell className={`${num} font-semibold`}>{formatQty(p.closing)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">

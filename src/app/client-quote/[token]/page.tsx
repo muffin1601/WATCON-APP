@@ -130,7 +130,7 @@ export default async function ClientQuotePage({ params }: PageProps<"/client-quo
         <div className="rounded-xl border bg-card p-4 sm:p-6">
           {q.status === "ACCEPTED" || q.status === "CONVERTED" ? (
             <p className="text-sm">
-              <span className="font-semibold text-emerald-700">Accepted</span> by {q.acceptedByName} on {q.acceptedAt ? formatDateTime(q.acceptedAt) : ""}. Thank you — our team will be in touch.
+              <span className="font-semibold text-emerald-700 dark:text-emerald-300">Accepted</span> by {q.acceptedByName} on {q.acceptedAt ? formatDateTime(q.acceptedAt) : ""}. Thank you — our team will be in touch.
             </p>
           ) : q.status === "REJECTED" ? (
             <p className="text-sm">You declined this quotation. Our team may send you a revised offer.</p>

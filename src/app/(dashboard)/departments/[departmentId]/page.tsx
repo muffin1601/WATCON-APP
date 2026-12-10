@@ -90,7 +90,7 @@ export default async function DepartmentDetailPage({ params, searchParams }: Pag
               </div>
             </dl>
             {department.description && <p className="mt-4 border-t pt-4 text-sm whitespace-pre-line text-foreground/90">{department.description}</p>}
-            {!active && <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">This department is inactive. Its history is kept, but it cannot receive new members or tasks.</p>}
+            {!active && <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">This department is inactive. Its history is kept, but it cannot receive new members or tasks.</p>}
           </div>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <StatCard label="Assigned tasks" value={counts.total} />

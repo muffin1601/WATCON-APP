@@ -132,7 +132,7 @@ export function SummaryCards({ items }: { items: { label: string; value: ReactNo
         const body = (
           <>
             <p className="text-xs text-muted-foreground">{i.label}</p>
-            <p className={cn("mt-1 text-lg font-semibold tabular-nums", i.tone === "bad" && "text-rose-700", i.tone === "warn" && "text-amber-700", i.tone === "good" && "text-emerald-700")}>{i.value}</p>
+            <p className={cn("mt-1 text-lg font-semibold tabular-nums", i.tone === "bad" && "text-rose-700 dark:text-rose-300", i.tone === "warn" && "text-amber-700 dark:text-amber-300", i.tone === "good" && "text-emerald-700 dark:text-emerald-300")}>{i.value}</p>
             {i.hint && <p className="mt-0.5 text-xs text-muted-foreground">{i.hint}</p>}
           </>
         );

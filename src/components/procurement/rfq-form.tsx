@@ -3,19 +3,21 @@
 import { Loader2, Plus, Save, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { ItemBrandOpt } from "@/components/commercial/lines-editor";
 import { MultiSelect, SingleSelect } from "@/components/forms/combobox";
+import { QuickAddWarehouseDialog } from "@/components/inventory/quick-add-warehouse";
 import { Field, FormSection } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { PlanSkipped } from "./plan-skipped";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { callAction } from "@/lib/call-action";
 import { formatQty } from "@/lib/format";
 import { newId } from "@/lib/utils";
-import { createRfqAction } from "@/modules/procurement/actions";
+import { createRfqAction, projectPurchaseLinesAction } from "@/modules/procurement/actions";
 import type { LocOpt, PartyOpt, ProjectOpt } from "./po-form";
 
 export type RfqLineValue = { key: string; itemBrandId: string | null; quantity: string; acceptableBrands: string; specifications: string; prLineId: string | null };
@@ -38,8 +40,44 @@ export function RfqForm({ initial, lockProject, suppliers, projects, locations, 
   };
   const setLine = (i: number, p: Partial<RfqLineValue>) => set({ lines: v.lines.map((l, j) => (j === i ? { ...l, ...p } : l)) });
   const project = projects.find((p) => p.id === v.projectId);
+
+  // A project enquiry starts from what its Sales Order still needs: lines are filled in, can be removed, and no
+  // line can go above its "to order" quantity (the server enforces the same limit).
+  type PlanLine = { itemBrandId: string; toOrder: string };
+  const [plan, setPlan] = useState<{ projectId: string; lines: PlanLine[]; skipped: { itemBrandId: string; label: string; reason: string }[] } | null>(null);
+  const [planBusy, setPlanBusy] = useState(!!initial.projectId);
+  const planLines = (rows: PlanLine[]): RfqLineValue[] => rows.map((r) => ({ ...emptyRfqLine(), itemBrandId: r.itemBrandId, quantity: r.toOrder }));
+  async function applyPlan(projectId: string, fill: boolean) {
+    const res = await callAction(projectPurchaseLinesAction, projectId);
+    setPlanBusy(false);
+    if (!res.ok) return toast.error(res.error);
+    setPlan({ projectId, lines: res.data.lines, skipped: res.data.skipped });
+    if (fill) setV((s) => (s.projectId === projectId ? { ...s, lines: res.data.lines.length ? planLines(res.data.lines) : [emptyRfqLine()] } : s));
+  }
+  async function loadPlan(projectId: string | null) {
+    if (!projectId) return setPlan(null);
+    setPlanBusy(true);
+    await applyPlan(projectId, true);
+  }
+  useEffect(() => {
+    // Opened for a project: fill unless lines were passed in (from planning / a requisition).
+    const pid = initial.projectId;
+    if (!pid) return;
+    callAction(projectPurchaseLinesAction, pid).then((res) => {
+      setPlanBusy(false);
+      if (!res.ok) return void toast.error(res.error);
+      setPlan({ projectId: pid, lines: res.data.lines, skipped: res.data.skipped });
+      if (!initial.lines.length) setV((s) => (s.projectId === pid ? { ...s, lines: res.data.lines.length ? planLines(res.data.lines) : [emptyRfqLine()] } : s));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const activePlan = plan && plan.projectId === v.projectId ? plan : null;
+  const maxOf = (l: RfqLineValue) => (activePlan ? (activePlan.lines.find((p) => p.itemBrandId === l.itemBrandId)?.toOrder ?? null) : null);
+  const lineOptions = activePlan ? options.filter((o) => activePlan.lines.some((p) => p.itemBrandId === o.id)) : options;
   const optMap = new Map(options.map((o) => [o.id, o]));
-  const locs = locations.filter((l) => l.status === "ACTIVE" && (l.type === "WAREHOUSE" || (l.type === "SITE" && l.projectId === v.projectId)));
+  const [newWarehouses, setNewWarehouses] = useState<LocOpt[]>([]);
+  const [addWarehouse, setAddWarehouse] = useState<string | null>(null);
+  const locs = [...locations, ...newWarehouses].filter((l) => l.status === "ACTIVE" && (l.type === "WAREHOUSE" || (l.type === "SITE" && l.projectId === v.projectId)));
 
   async function save() {
     setBusy(true);
@@ -68,11 +106,33 @@ export function RfqForm({ initial, lockProject, suppliers, projects, locations, 
               {project.code} – {project.name}
             </p>
           ) : (
-            <SingleSelect id="rfq-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => set({ projectId: x, deliveryLocationId: siteOf(x) })} placeholder="Select project" allowClear={false} invalid={!!errors.projectId} />
+            <SingleSelect id="rfq-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => {
+                set({ projectId: x, deliveryLocationId: siteOf(x), lines: [emptyRfqLine()] });
+                void loadPlan(x);
+              }} placeholder="Select project" allowClear={false} invalid={!!errors.projectId} />
           )}
         </Field>
-        <Field id="rfq-location" label="Deliver to" error={errors.deliveryLocationId} help="Defaults to the project's site store.">
-          <SingleSelect id="rfq-location" options={locs.map((l) => ({ value: l.id, label: l.name, hint: l.type === "SITE" ? "Site store" : "Warehouse" }))} value={v.deliveryLocationId} onChange={(x) => set({ deliveryLocationId: x })} placeholder={v.projectId ? "Project site store" : "Select the project first"} disabled={!v.projectId} />
+        <Field id="rfq-location" label="Receive material at" error={errors.deliveryLocationId} help="The project's site store or one of your warehouses. Type a new name to add a warehouse.">
+          <SingleSelect
+            id="rfq-location"
+            options={locs.map((l) => ({ value: l.id, label: l.name, hint: l.type === "SITE" ? "Project site store" : "Warehouse" }))}
+            value={v.deliveryLocationId}
+            onChange={(x) => set({ deliveryLocationId: x })}
+            placeholder={v.projectId ? "Project site store" : "Select the project first"}
+            searchPlaceholder="Search or add a warehouse…"
+            onCreate={(name) => setAddWarehouse(name)}
+            createLabel="Add new warehouse"
+            disabled={!v.projectId}
+          />
+          <QuickAddWarehouseDialog
+            open={addWarehouse !== null}
+            onOpenChange={(o) => !o && setAddWarehouse(null)}
+            initialName={addWarehouse ?? ""}
+            onAdded={(w) => {
+              setNewWarehouses((x) => [...x, w]);
+              set({ deliveryLocationId: w.id });
+            }}
+          />
         </Field>
       </FormSection>
 
@@ -95,23 +155,38 @@ export function RfqForm({ initial, lockProject, suppliers, projects, locations, 
       </FormSection>
 
       <section aria-labelledby="rfq-lines" className="space-y-2">
-        <h2 id="rfq-lines" className="text-base font-semibold">
-          Materials
-        </h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 id="rfq-lines" className="text-base font-semibold">
+            Materials
+          </h2>
+          {planBusy && <span className="text-xs text-muted-foreground">Loading the project&apos;s Sales Order material…</span>}
+          {activePlan && !planBusy && (
+            <span className="text-xs text-muted-foreground">
+              {activePlan.lines.length ? "Filled from the project's Sales Order — remove what you don't need rates for. Quantities cannot exceed what is still to order." : "Nothing left to order for this project's Sales Order."}
+            </span>
+          )}
+        </div>
         {v.lines.map((l, i) => {
           const opt = l.itemBrandId ? optMap.get(l.itemBrandId) : undefined;
           const err = (f: string) => errors[`lines.${i}.${f}`];
           return (
             <div key={l.key} className="grid gap-2 rounded-xl border bg-card p-3 sm:grid-cols-[1fr_8rem_auto]">
               <div className="space-y-1.5">
-                <SingleSelect options={options.map((o) => ({ value: o.id, label: `${o.itemName} — ${o.brandName}`, hint: o.itemCode }))} value={l.itemBrandId} onChange={(x) => setLine(i, { itemBrandId: x })} allowClear={false} placeholder="Select item – preferred brand" searchPlaceholder="Search item, code or brand…" invalid={!!(err("itemBrandId") || err("itemId"))} />
+                <SingleSelect options={lineOptions.map((o) => ({ value: o.id, label: `${o.itemName} — ${o.brandName}`, hint: o.itemCode }))} value={l.itemBrandId} onChange={(x) => setLine(i, { itemBrandId: x })} allowClear={false} placeholder="Search item – preferred brand" searchPlaceholder="Type item, code or brand…" searchOnly invalid={!!(err("itemBrandId") || err("itemId"))} />
                 <Input aria-label={`Line ${i + 1} acceptable brands`} className="h-8 text-xs" placeholder={`Other acceptable brands (optional)${opt ? `, e.g. alternatives to ${opt.brandName}` : ""}`} value={l.acceptableBrands} onChange={(e) => setLine(i, { acceptableBrands: e.target.value })} />
                 <Input aria-label={`Line ${i + 1} specification`} className="h-8 text-xs" placeholder="Specification / grade (optional)" value={l.specifications} onChange={(e) => setLine(i, { specifications: e.target.value })} />
                 {(err("itemBrandId") || err("itemId")) && <p className="text-xs text-destructive">{err("itemBrandId") ?? "Select an item."}</p>}
               </div>
               <div>
-                <Input aria-label={`Line ${i + 1} quantity`} inputMode="decimal" className="text-right" placeholder="Qty" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-invalid={!!err("quantity")} />
-                {opt && <p className="mt-1 text-right text-xs text-muted-foreground">{opt.unit} · stock {formatQty(opt.currentQty)}</p>}
+                <Input aria-label={`Line ${i + 1} quantity`} inputMode="decimal" className="text-right" placeholder="Qty" value={l.quantity}
+                  onChange={(e) => {
+                    const q = e.target.value;
+                    const max = maxOf(l);
+                    setLine(i, { quantity: max !== null && q !== "" && Number(q) > Number(max) ? max : q });
+                  }}
+                  aria-invalid={!!err("quantity")}
+                />
+                {opt && <p className="mt-1 text-right text-xs text-muted-foreground">{opt.unit}{maxOf(l) !== null ? ` · max ${formatQty(maxOf(l)!)}` : ` · stock ${formatQty(opt.currentQty)}`}</p>}
                 {err("quantity") && <p className="mt-1 text-right text-xs text-destructive">{err("quantity")}</p>}
               </div>
               <Button type="button" variant="ghost" size="icon" aria-label={`Remove line ${i + 1}`} disabled={v.lines.length <= 1} onClick={() => set({ lines: v.lines.filter((_, j) => j !== i) })}>
@@ -120,14 +195,22 @@ export function RfqForm({ initial, lockProject, suppliers, projects, locations, 
             </div>
           );
         })}
-        <Button type="button" size="sm" variant="outline" onClick={() => set({ lines: [...v.lines, emptyRfqLine()] })}>
-          <Plus /> Add material
-        </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="button" size="sm" variant="outline" onClick={() => set({ lines: [...v.lines, emptyRfqLine()] })}>
+            <Plus /> Add material
+          </Button>
+          {activePlan && activePlan.lines.some((p) => !v.lines.some((l) => l.itemBrandId === p.itemBrandId)) && (
+            <Button type="button" size="sm" variant="link" className="h-auto px-0" onClick={() => set({ lines: [...v.lines.filter((l) => l.itemBrandId), ...planLines(activePlan.lines.filter((p) => !v.lines.some((l) => l.itemBrandId === p.itemBrandId)))] })}>
+              Add back removed Sales Order items
+            </Button>
+          )}
+        </div>
         {errors.lines && <p className="text-xs text-destructive">{errors.lines}</p>}
+        {activePlan && <PlanSkipped items={activePlan.skipped} projectId={activePlan.projectId} />}
       </section>
 
       {!more ? (
-        <Button type="button" variant="link" className="px-0" onClick={() => setMore(true)}>
+        <Button type="button" variant="link" className="h-auto px-0 text-left whitespace-normal" onClick={() => setMore(true)}>
           + Add terms (payment, freight, tax, validity, address)
         </Button>
       ) : (

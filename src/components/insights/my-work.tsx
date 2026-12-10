@@ -38,7 +38,7 @@ export async function MyWork({ user }: { user: Actor }) {
           <Link key={t.href} href={t.href} className="flex items-center gap-3 bg-card px-5 py-4 hover:bg-muted/40">
             <t.icon className={t.tone ? "size-5 text-amber-600" : "size-5 text-muted-foreground"} aria-hidden />
             <div className="min-w-0 flex-1">
-              <p className={t.tone ? "text-xl font-semibold text-amber-700 tabular-nums" : "text-xl font-semibold tabular-nums"}>{t.value}</p>
+              <p className={t.tone ? "text-xl font-semibold text-amber-700 tabular-nums dark:text-amber-300" : "text-xl font-semibold tabular-nums"}>{t.value}</p>
               <p className="text-xs text-muted-foreground">{t.label}</p>
             </div>
             <ArrowRight className="size-4 text-muted-foreground" aria-hidden />

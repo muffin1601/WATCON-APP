@@ -72,7 +72,7 @@ export function KpiGrid({ title, kpis }: { title: string; kpis: Kpi[] }) {
               <p className="flex items-center gap-1 text-xs text-muted-foreground">
                 {k.label} <Info className="size-3 opacity-60" aria-hidden />
               </p>
-              <p className={cn("mt-1 text-lg font-semibold tabular-nums", k.tone === "bad" && "text-rose-700", k.tone === "warn" && "text-amber-700", k.tone === "good" && "text-emerald-700")}>{k.compact === false ? formatINR(k.value) : formatINRCompact(k.value)}</p>
+              <p className={cn("mt-1 text-lg font-semibold tabular-nums", k.tone === "bad" && "text-rose-700 dark:text-rose-300", k.tone === "warn" && "text-amber-700 dark:text-amber-300", k.tone === "good" && "text-emerald-700 dark:text-emerald-300")}>{k.compact === false ? formatINR(k.value) : formatINRCompact(k.value)}</p>
               <span className="sr-only">{k.help}</span>
             </>
           );
@@ -143,7 +143,7 @@ export function NeedsAttention({ items, empty = "Nothing needs attention right n
 export function MiniStat({ label, value, tone, href }: { label: string; value: ReactNode; tone?: "bad" | "warn" | "good"; href?: string }) {
   const body = (
     <>
-      <dd className={cn("text-lg font-semibold tabular-nums", tone === "bad" && "text-rose-700", tone === "warn" && "text-amber-700", tone === "good" && "text-emerald-700")}>{value}</dd>
+      <dd className={cn("text-lg font-semibold tabular-nums", tone === "bad" && "text-rose-700 dark:text-rose-300", tone === "warn" && "text-amber-700 dark:text-amber-300", tone === "good" && "text-emerald-700 dark:text-emerald-300")}>{value}</dd>
       <dt className="text-xs text-muted-foreground">{label}</dt>
     </>
   );

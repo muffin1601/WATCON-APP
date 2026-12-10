@@ -75,7 +75,7 @@ export function CpoForm({ initial, cpoId, version, revision, projects, clients, 
 
   return (
     <form className="space-y-4 pb-24" noValidate onSubmit={(e) => { e.preventDefault(); save(); }}>
-      {revision ? <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Revision {revision}: quantities already ordered or billed are protected — a line cannot go below them. The revised contract needs approval again.</p> : null}
+      {revision ? <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">Revision {revision}: quantities already ordered or billed are protected — a line cannot go below them. The revised contract needs approval again.</p> : null}
       <FormSection title="Contract" description="The client's purchase / work order. Its quantities are the ceiling for sales orders and running bills.">
         <Field id="cpo-project" label="Project" required error={errors.projectId}>
           {lockProject && project ? (

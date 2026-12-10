@@ -12,7 +12,7 @@ import { formatDate, formatQty } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { STOCK_TXN_LABELS, type StockTxnType } from "@/modules/inventory/rules";
 import { EditBrandDialog, type BrandDefaults } from "./brand-form";
-import { EditItemDialog, type ItemDefaults } from "./item-form";
+import type { ItemDefaults } from "./item-form";
 import { InventoryStatusConfirm } from "./status-confirm";
 
 const num = "text-right tabular-nums whitespace-nowrap";
@@ -21,8 +21,7 @@ const num = "text-right tabular-nums whitespace-nowrap";
 
 export type ItemRow = ItemDefaults & { brandCount: number; totalStock: string };
 
-function ItemActions({ row, canManage, categories }: { row: ItemRow; canManage: boolean; categories: string[] }) {
-  const [editOpen, setEditOpen] = useState(false);
+function ItemActions({ row, canManage }: { row: ItemRow; canManage: boolean }) {
   const active = row.status === "ACTIVE";
   return (
     <>
@@ -40,8 +39,10 @@ function ItemActions({ row, canManage, categories }: { row: ItemRow; canManage: 
           </DropdownMenuItem>
           {canManage && (
             <>
-              <DropdownMenuItem onSelect={() => setEditOpen(true)}>
-                <Pencil /> Edit
+              <DropdownMenuItem asChild>
+                <Link href={`/items/${row.id}/edit`}>
+                  <Pencil /> Edit
+                </Link>
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <InventoryStatusConfirm
@@ -59,12 +60,11 @@ function ItemActions({ row, canManage, categories }: { row: ItemRow; canManage: 
           )}
         </DropdownMenuContent>
       </DropdownMenu>
-      {canManage && <EditItemDialog item={row} categories={categories} open={editOpen} onOpenChange={setEditOpen} />}
     </>
   );
 }
 
-export function ItemsTable({ rows, canManage, categories }: { rows: ItemRow[]; canManage: boolean; categories: string[] }) {
+export function ItemsTable({ rows, canManage }: { rows: ItemRow[]; canManage: boolean }) {
   const columns: DataTableColumn<ItemRow>[] = [
     { id: "code", header: "Code", sortKey: "code", cell: ({ row }) => <span className="font-mono text-xs whitespace-nowrap text-muted-foreground">{row.original.code}</span> },
     {
@@ -80,9 +80,9 @@ export function ItemsTable({ rows, canManage, categories }: { rows: ItemRow[]; c
     { id: "category", header: "Category", sortKey: "category", cell: ({ row }) => <span className="text-muted-foreground">{row.original.category ?? "—"}</span> },
     { id: "unit", header: "Unit", cell: ({ row }) => row.original.unit },
     { id: "brands", header: "Brands", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.brandCount}</span> },
-    { id: "stock", header: "Total stock", className: num, cell: ({ row }) => `${formatQty(row.original.totalStock)} ${row.original.unit}` },
+    { id: "stock", header: "Warehouse stock", className: num, cell: ({ row }) => `${formatQty(row.original.totalStock)} ${row.original.unit}` },
     { id: "status", header: "Status", cell: ({ row }) => <RecordStatusBadge status={row.original.status} /> },
-    { id: "actions", header: () => <span className="sr-only">Actions</span>, className: "w-10", cell: ({ row }) => <ItemActions row={row.original} canManage={canManage} categories={categories} /> },
+    { id: "actions", header: () => <span className="sr-only">Actions</span>, className: "w-10", cell: ({ row }) => <ItemActions row={row.original} canManage={canManage} /> },
   ];
   return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} defaultSort="name" empty={<EmptyState icon={Boxes} title="No items found" description={canManage ? "Add an item or adjust your filters." : "Try adjusting your search or filters."} />} />;
 }
@@ -192,8 +192,8 @@ export function StockTable({ rows, showItem = true }: { rows: StockRow[]; showIt
     },
     { id: "unit", header: "Unit", cell: ({ row }) => row.original.item.unit },
     { id: "opening", header: "Opening", className: num, cell: ({ row }) => formatQty(row.original.opening) },
-    { id: "inward", header: "Inward", className: cn(num, "text-emerald-700"), cell: ({ row }) => formatQty(row.original.inward) },
-    { id: "outward", header: "Outward", className: cn(num, "text-rose-700"), cell: ({ row }) => formatQty(row.original.outward) },
+    { id: "inward", header: "Inward", className: cn(num, "text-emerald-700 dark:text-emerald-300"), cell: ({ row }) => formatQty(row.original.inward) },
+    { id: "outward", header: "Outward", className: cn(num, "text-rose-700 dark:text-rose-300"), cell: ({ row }) => formatQty(row.original.outward) },
     { id: "closing", header: "Closing", className: cn(num, "font-semibold"), cell: ({ row }) => formatQty(row.original.closing) },
     {
       id: "ledger",
@@ -234,21 +234,21 @@ export type LedgerRow = {
   reversible?: boolean;
 };
 
-const IN_STYLE = "border-emerald-200 bg-emerald-50 text-emerald-700";
-const OUT_STYLE = "border-rose-200 bg-rose-50 text-rose-700";
+const IN_STYLE = "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300";
+const OUT_STYLE = "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300";
 const TYPE_STYLES: Record<StockTxnType, string> = {
-  OPENING: "border-sky-200 bg-sky-50 text-sky-700",
+  OPENING: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-300",
   INWARD: IN_STYLE,
   OUTWARD: OUT_STYLE,
-  ADJUSTMENT: "border-amber-200 bg-amber-50 text-amber-800",
+  ADJUSTMENT: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200",
   RECEIPT: IN_STYLE,
-  TRANSFER_OUT: "border-violet-200 bg-violet-50 text-violet-700",
-  TRANSFER_IN: "border-violet-200 bg-violet-50 text-violet-700",
+  TRANSFER_OUT: "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900/60 dark:bg-violet-950/40 dark:text-violet-300",
+  TRANSFER_IN: "border-violet-200 bg-violet-50 text-violet-700 dark:border-violet-900/60 dark:bg-violet-950/40 dark:text-violet-300",
   RETURN_TO_SUPPLIER: OUT_STYLE,
   CLIENT_DELIVERY: OUT_STYLE,
-  CONSUMPTION: "border-slate-200 bg-slate-50 text-slate-700",
-  WRITE_OFF: "border-amber-200 bg-amber-50 text-amber-800",
-  REVERSAL: "border-amber-200 bg-amber-50 text-amber-800",
+  CONSUMPTION: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-900/60 dark:bg-slate-950/40 dark:text-slate-300",
+  WRITE_OFF: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200",
+  REVERSAL: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200",
 };
 
 export function LedgerTable({ rows, showItem = true, action }: { rows: LedgerRow[]; showItem?: boolean; action?: (row: LedgerRow) => React.ReactNode }) {
@@ -280,8 +280,8 @@ export function LedgerTable({ rows, showItem = true, action }: { rows: LedgerRow
   columns.push(
     { id: "brand", header: "Brand", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.brand.name}</span> },
     { id: "location", header: "Location", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.location?.name ?? "—"}</span> },
-    { id: "in", header: "In", className: cn(num, "text-emerald-700"), cell: ({ row }) => (row.original.direction === "IN" ? formatQty(row.original.quantity) : "") },
-    { id: "out", header: "Out", className: cn(num, "text-rose-700"), cell: ({ row }) => (row.original.direction === "OUT" ? formatQty(row.original.quantity) : "") },
+    { id: "in", header: "In", className: cn(num, "text-emerald-700 dark:text-emerald-300"), cell: ({ row }) => (row.original.direction === "IN" ? formatQty(row.original.quantity) : "") },
+    { id: "out", header: "Out", className: cn(num, "text-rose-700 dark:text-rose-300"), cell: ({ row }) => (row.original.direction === "OUT" ? formatQty(row.original.quantity) : "") },
     { id: "balance", header: "Balance", className: cn(num, "font-medium"), cell: ({ row }) => `${formatQty(row.original.balanceAfter)} ${row.original.item.unit}` },
     {
       id: "reference",

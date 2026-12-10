@@ -1287,8 +1287,8 @@
           "4. Check Deliver to and delivery instructions.",
           "5. Add item and brand lines, quantities, rates and GST.",
           "6. Enter freight and payment terms if needed.",
-          "7. Click Create draft PO.",
-          "8. Press Save & finalize PO (or Finalize PO on a saved draft) — no approval wait.",
+          "7. Click Save draft.",
+          "8. Check the draft PO, then press Finalize PO on the PO page — no approval wait.",
           "9. Share the PDF with the supplier from the PO page."
         ]
       },
@@ -3009,7 +3009,7 @@
           "5. In Items, create Training pool filter with unit Nos. In Brands, create Training brand. Link the brand from the item page. Use zero opening stock for this exercise.",
           "6. Open Suppliers. Click Add supplier to create a fictional supplier, or use the existing Shree Cement Traders training record. Set its correct test state.",
           "7. Open Rate Enquiries. Click New enquiry. Ask for 10 Training pool filters. Click Save enquiry. Record the supplier offer of ₹1,000 each with 18% GST and compare the offers.",
-          "8. Review the awarded Purchase Order. If the enquiry has created one, open that order instead of entering it twice. Otherwise use New purchase order. Set quantity 10, rate ₹1,000 and GST 18%. Review and press Save & finalize PO. Stock is still zero.",
+          "8. Review the awarded Purchase Order. If the enquiry has created one, open that order instead of entering it twice. Otherwise use New purchase order. Set quantity 10, rate ₹1,000 and GST 18%. Press Save draft, review the draft, then press Finalize PO. Stock is still zero.",
           "9. Open Site Receipts. Find the PO under Waiting to be received. Record 6 received with no damage or rejection. Upload the material photo and the supplier challan, then press Confirm receipt — stock is updated at once. Repeat for the remaining 4. Stock is now 10 at the PO receiving location.",
           "10. Open Supplier Bills. Click Enter supplier bill and select the PO. Copy the supplier invoice reference and date. Check 10 × ₹1,000 plus GST = ₹11,800. Press Save & finalize — a bill that matches the PO and receipts is ready to pay at once. Stock remains 10.",
           "11. Open Inventory. Check Company stock, By location and Stock ledger. Confirm the exact item, brand and receiving location. Do not enter another inward movement for the bill.",

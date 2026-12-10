@@ -2,14 +2,36 @@
 
 import { runAction } from "@/lib/actions";
 import { createPoFromPlanning, createRfqFromPlanning } from "@/modules/planning/ordering";
-import { addRequirementsFromSalesOrder, saveRequirement, setGeneralPurchaseQty, setPlanningAttributes, setRequirementStatus } from "@/modules/planning/service";
-import { createPo, getPo, poAction, updatePo, type PoAction } from "./po";
+import { addRequirementsFromSalesOrder, getMrp, saveRequirement, setGeneralPurchaseQty, setPlanningAttributes, setRequirementStatus } from "@/modules/planning/service";
+import { createPo, poAction, updatePo, type PoAction } from "./po";
 import { addRfqSuppliers, convertQuotationToPo, createPosFromAward, createRfq, markRfqSupplierShared, proposeAward, recordQuotation, rfqAction, type RfqAction } from "./rfq";
 
 const P = ["/material-planning", "/purchase-requisitions", "/rate-enquiries", "/purchase-orders", "/projects", "/site-receipts", "/approvals", "/dashboard"];
 type Opts = { version: number; note?: string | null; via?: string | null };
 
 // Material planning
+/**
+ * A project's Sales Order material still to buy (planning "to order"), to pre-fill a purchase order / enquiry.
+ * `skipped` lists the project's other Sales Order items with why nothing is left to buy. Read-only.
+ */
+export async function projectPurchaseLinesAction(projectId: string) {
+  return runAction(async (a) => {
+    const { rows } = await getMrp(a, { projectId: String(projectId), scope: "project" });
+    const mine = rows.filter((r) => r.project?.id === projectId);
+    const pos = (v: string | null | undefined) => Number(v ?? 0) > 0;
+    const why = (r: (typeof mine)[number]) => {
+      const u = r.item.unit;
+      if (!pos(r.remainingNeed)) return "already delivered to site";
+      if (!pos(r.shortage)) return pos(r.incoming) ? `covered by purchase orders not yet received (${r.incoming} ${u})` : `covered by stock reserved for this project (${r.projectReserved} ${u})`;
+      if (!pos(r.orderable)) return pos(r.openRfq) ? `already on an open rate enquiry (${r.openRfq} ${u}) — order it from that enquiry` : pos(r.poPipeline) ? `already on a draft / pending purchase order (${r.poPipeline} ${u})` : "already requested";
+      return `free stock is available (${r.freeStock} ${u}) — reserve it for this project instead of buying`;
+    };
+    return {
+      lines: mine.filter((r) => pos(r.toOrder)).map((r) => ({ itemBrandId: r.itemBrandId, toOrder: r.toOrder, unit: r.item.unit, rate: r.lastPurchaseRate ? String(Number(r.lastPurchaseRate)) : "", gstRate: r.gstRate ?? "18", note: r.salesOrder ? `SO ${r.salesOrder.number}` : null })),
+      skipped: mine.filter((r) => !pos(r.toOrder)).map((r) => ({ itemBrandId: r.itemBrandId, label: `${r.item.name} — ${r.brand.name}`, reason: why(r) })),
+    };
+  });
+}
 export async function saveRequirementAction(input: unknown) {
   return runAction(async (a) => ({ id: (await saveRequirement(a, input)).id }), P);
 }
@@ -31,11 +53,9 @@ export async function setGeneralPurchaseQtyAction(input: unknown) {
     await setGeneralPurchaseQty(a, input);
   }, P);
 }
-export async function createPoFromPlanningAction(input: unknown, opts?: { finalize?: boolean }) {
-  return runAction(async (a) => {
-    const po = await createPoFromPlanning(a, input);
-    return { ...po, ...(opts?.finalize ? await finalizeAfterSave(a, po.id) : { finalized: false, finalizeError: null as string | null }) };
-  }, P);
+/** Material planning always creates a DRAFT PO: it is checked / edited on the PO page and finalized there. */
+export async function createPoFromPlanningAction(input: unknown) {
+  return runAction(async (a) => createPoFromPlanning(a, input), P);
 }
 export async function createRfqFromPlanningAction(input: unknown) {
   return runAction(async (a) => createRfqFromPlanning(a, input), P);
@@ -74,26 +94,14 @@ export async function createPosFromAwardAction(rfqId: string) {
 }
 
 // Purchase orders
-/** `finalize: true` = "Save & finalize PO" in one click (the draft is kept if finalizing fails). */
-async function finalizeAfterSave(a: Parameters<typeof poAction>[0], id: string) {
-  const { version } = (await getPo(a, id)).po;
-  try {
-    await poAction(a, id, "finalize", { version });
-    return { finalized: true, finalizeError: null as string | null };
-  } catch (e) {
-    return { finalized: false, finalizeError: e instanceof Error ? e.message : "Could not finalize the PO." };
-  }
+/** POs are always saved as drafts; Finalize is a separate step on the PO page. */
+export async function createPoAction(input: unknown) {
+  return runAction(async (a) => ({ id: (await createPo(a, input)).id }), P);
 }
-export async function createPoAction(input: unknown, opts?: { finalize?: boolean }) {
-  return runAction(async (a) => {
-    const id = (await createPo(a, input)).id;
-    return { id, ...(opts?.finalize ? await finalizeAfterSave(a, id) : { finalized: false, finalizeError: null }) };
-  }, P);
-}
-export async function updatePoAction(id: string, version: number, input: unknown, opts?: { finalize?: boolean }) {
+export async function updatePoAction(id: string, version: number, input: unknown) {
   return runAction(async (a) => {
     await updatePo(a, String(id), Number(version), input);
-    return { id, ...(opts?.finalize ? await finalizeAfterSave(a, String(id)) : { finalized: false, finalizeError: null }) };
+    return { id };
   }, P);
 }
 export async function poActionAction(id: string, action: PoAction, opts: Opts) {

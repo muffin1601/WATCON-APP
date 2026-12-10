@@ -29,19 +29,21 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
   const caps = { ...inventoryCapabilities(user), ...locationCapabilities(user) };
   const [brands, categories, positions, locations, projects] = await Promise.all([listBrandOptions(user), listItemCategories(user), listStockPositionOptions(user), listLocationOptions(user), listProjectOptions(user, { forTaskCreation: true })]);
   const locked = lockedProject(projects, sp);
+  // Inventory is about the company's own stores; project site stores are shown on their project.
+  const storeLocations = locations.filter((l) => l.type !== "SITE");
   const brandFilter = <FilterSelect param="brandId" label="Brand" options={brands.map((b) => ({ value: b.id, label: b.name }))} />;
-  const locationFilter = <FilterSelect param="locationId" label="Location" options={locations.map((l) => ({ value: l.id, label: l.name }))} />;
+  const locationFilter = <FilterSelect param="locationId" label="Location" options={storeLocations.map((l) => ({ value: l.id, label: l.name }))} />;
 
   return (
     <>
       <PageHeader
         title="Inventory"
-        description="Item–brand stock by location, reservations and the complete stock movement ledger."
+        description="Stock in your warehouses: balances, reservations and the movement ledger. Material sent to a site shows on that project's Site stock tab."
         breadcrumbs={listCrumbs(locked, "stock")}
         actions={
           <>
-            {caps.canReserve && <ReserveStockButton projects={projects} positions={positions} locations={locations} />}
-            <PostMovementButton positions={positions} locations={locations} canPost={caps.canPost} canAdjust={caps.canAdjust} today={todayString()} />
+            {caps.canReserve && <ReserveStockButton projects={projects} positions={positions} locations={storeLocations} />}
+            <PostMovementButton positions={positions} locations={storeLocations} canPost={caps.canPost} canAdjust={caps.canAdjust} today={todayString()} />
           </>
         }
       />
@@ -53,7 +55,7 @@ export default async function StockPage({ searchParams }: PageProps<"/stock">) {
           { key: "locations-stock", label: "By location" },
           { key: "ledger", label: "Stock ledger" },
           { key: "reservations", label: "Reservations" },
-          { key: "locations", label: "Locations" },
+          { key: "locations", label: "Warehouses" },
         ]}
       />
       {tab === "overview" && <Overview sp={sp} user={user} />}
@@ -86,12 +88,11 @@ async function Overview({ sp, user }: { sp: Sp; user: User }) {
           <thead className="bg-muted/40 text-xs text-muted-foreground">
             <tr>
               <th className="px-2 py-2 text-left font-medium">Item – brand</th>
-              <th className={n} title="Warehouse + site stores">Physical</th>
-              <th className={n} title="Open reservations for projects">Reserved</th>
+              <th className={n} title="On hand in all your warehouses (site stores not included)">In warehouses</th>
+              <th className={n} title="Warehouse stock reserved for projects">Reserved</th>
               <th className={n} title="Warehouse stock not reserved for any project">Available</th>
               <th className={n} title="Approved purchase orders not yet received">Incoming</th>
               <th className={n} title="Dispatched on challans, not yet received">In transit</th>
-              <th className={n} title="At project site stores">Site</th>
               <th className={n} title="In quarantine (damaged / held)">Damaged</th>
               <th className={n} title="Ordering back up to the target when available + incoming is at or below the minimum">Reorder qty</th>
             </tr>
@@ -108,7 +109,6 @@ async function Overview({ sp, user }: { sp: Sp; user: User }) {
                 <td className={`${n} font-medium`}>{z(r.available)}</td>
                 <td className={n}>{z(r.incoming)}</td>
                 <td className={n}>{z(r.inTransit)}</td>
-                <td className={n}>{z(r.site)}</td>
                 <td className={`${n} ${r.damaged !== "0" ? "text-rose-700" : ""}`}>{z(r.damaged)}</td>
                 <td className={`${n} ${r.reorderQty !== "0" ? "font-semibold text-amber-700" : ""}`}>
                   {z(r.reorderQty)}
@@ -135,7 +135,7 @@ async function Summary({ sp, brandFilter, categories, user }: { sp: Sp; brandFil
         <FilterSelect param="category" label="Category" options={categories.map((c) => ({ value: c, label: c }))} />
         <DateRangeFilter fromParam="from" toParam="to" label="Period" />
       </FilterBar>
-      <p className="mb-2 text-xs text-muted-foreground">Company-wide totals per item–brand across all locations (including goods in transit). Opening includes opening entries and all movements before the period start.</p>
+      <p className="mb-2 text-xs text-muted-foreground">Totals per item–brand across your warehouses (including goods in transit). Movements at project site stores are shown on each project. Opening includes opening entries and all movements before the period start.</p>
       <StockTable rows={result.rows} />
       <Pagination total={result.total} page={result.page} pageSize={result.pageSize} />
     </>
@@ -182,16 +182,26 @@ async function Reservations({ user, canRelease }: { user: User; canRelease: bool
 }
 
 async function Locations({ user, canManage, projects }: { user: User; canManage: boolean; projects: { id: string; code: string; name: string }[] }) {
-  const rows = await listLocations(user);
+  const rows = (await listLocations(user)).map((r) => ({ id: r.id, code: r.code, name: r.name, type: r.type, isSystem: r.isSystem, status: r.status, address: r.address, project: r.project, positions: r.positions }));
+  const stores = rows.filter((r) => r.type !== "SITE");
+  const sites = rows.filter((r) => r.type === "SITE");
   return (
-    <>
-      {canManage && (
-        <div className="mb-3 flex justify-end">
-          <LocationDialog projects={projects} />
+    <div className="space-y-6">
+      <section>
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold">Warehouses</h2>
+            <p className="text-xs text-muted-foreground">Add as many warehouses as you need. Inventory shows stock in these. In-transit and quarantine are system locations used by transfers and damaged stock.</p>
+          </div>
+          {canManage && <LocationDialog projects={projects} warehouseOnly />}
         </div>
-      )}
-      <p className="mb-2 text-xs text-muted-foreground">Each project gets a site store automatically when material is first sent or delivered there. In-transit and quarantine are system locations used by transfers and damaged stock.</p>
-      <LocationsTable rows={rows.map((r) => ({ id: r.id, code: r.code, name: r.name, type: r.type, isSystem: r.isSystem, status: r.status, address: r.address, project: r.project, positions: r.positions }))} canManage={canManage} projects={projects} />
-    </>
+        <LocationsTable rows={stores} canManage={canManage} projects={projects} />
+      </section>
+      <section>
+        <h2 className="text-base font-semibold">Project site stores</h2>
+        <p className="mb-2 text-xs text-muted-foreground">One per project, created automatically when material is first sent or delivered to the site. Their stock is shown on the project&apos;s Site stock tab, not in inventory.</p>
+        <LocationsTable rows={sites} canManage={canManage} projects={projects} />
+      </section>
+    </div>
   );
 }

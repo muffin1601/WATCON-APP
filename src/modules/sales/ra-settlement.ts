@@ -13,6 +13,9 @@
  *   pass 1    receipts made against a sales order pay that order's bills only;
  *   pass 2    receipts with no sales order pay any remaining bill of the project.
  *
+ *   advances  receipts marked `isAdvance` (owner rule 2026-12-10) never pay bills: each certified bill RECOVERS
+ *             part of the advance (its advanceRecovery — a % of the bill value — already deducted from its net).
+ *
  * A receipt's unapplied rest is its advance (what can be refunded). Receipts allocated to invoices under the
  * old rule are treated the same way: their allocation rows stay as history but no longer drive anything.
  */

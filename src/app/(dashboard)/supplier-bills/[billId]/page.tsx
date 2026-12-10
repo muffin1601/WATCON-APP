@@ -73,7 +73,7 @@ export default async function BillPage({ params }: PageProps<"/supplier-bills/[b
               </p>
             ) : hasExceptions ? (
               <div className="space-y-2">
-                <p className="flex items-center gap-2 font-medium text-amber-800">
+                <p className="flex items-center gap-2 font-medium text-amber-800 dark:text-amber-200">
                   <AlertTriangle className="size-4" />
                   {b.exceptionList.length} difference{b.exceptionList.length > 1 ? "s" : ""} from the purchase order / site receipts
                 </p>
@@ -89,7 +89,7 @@ export default async function BillPage({ params }: PageProps<"/supplier-bills/[b
                 )}
               </div>
             ) : (
-              <p className="flex items-center gap-2 text-sm text-emerald-800">
+              <p className="flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-200">
                 <CheckCircle2 className="size-4" /> Quantities, rates and GST match the purchase order{b.lines.some((l) => l.grnLine) ? " and what was accepted at site" : ""}.
               </p>
             )}

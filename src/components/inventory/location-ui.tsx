@@ -290,15 +290,15 @@ export function LocationsTable({ rows, canManage, projects }: { rows: LocationRo
   return <DataTable columns={columns} data={rows} getRowId={(r) => r.id} />;
 }
 
-export function LocationDialog({ projects, location, trigger }: { projects: ProjectOpt[]; location?: LocationRow; trigger?: ReactNode }) {
+export function LocationDialog({ projects, location, trigger, warehouseOnly = false }: { projects: ProjectOpt[]; location?: LocationRow; trigger?: ReactNode; warehouseOnly?: boolean }) {
   return (
-    <FormDialog title={location ? `Edit ${location.name}` : "Add location"} trigger={trigger ?? <Button size="sm" variant="outline"><Plus /> Add location</Button>}>
-      {(close) => <LocationForm projects={projects} location={location} onDone={close} />}
+    <FormDialog title={location ? `Edit ${location.name}` : warehouseOnly ? "Add warehouse" : "Add location"} trigger={trigger ?? <Button size="sm" variant="outline"><Plus /> {warehouseOnly ? "Add warehouse" : "Add location"}</Button>}>
+      {(close) => <LocationForm projects={projects} location={location} warehouseOnly={warehouseOnly} onDone={close} />}
     </FormDialog>
   );
 }
 
-function LocationForm({ projects, location, onDone }: { projects: ProjectOpt[]; location?: LocationRow; onDone: () => void }) {
+function LocationForm({ projects, location, warehouseOnly, onDone }: { projects: ProjectOpt[]; location?: LocationRow; warehouseOnly: boolean; onDone: () => void }) {
   const router = useRouter();
   const [name, setName] = useState(location?.name ?? "");
   const [type, setType] = useState<"WAREHOUSE" | "SITE">((location?.type as "WAREHOUSE" | "SITE") ?? "WAREHOUSE");
@@ -313,7 +313,7 @@ function LocationForm({ projects, location, onDone }: { projects: ProjectOpt[]; 
         e.preventDefault();
         const payload = { name, type, projectId, address, status: active ? "ACTIVE" : "INACTIVE" };
         run(() => (location ? callAction(updateLocationAction, location.id, payload) : callAction(createLocationAction, payload)), () => {
-          toast.success(location ? "Location updated." : "Location created.");
+          toast.success(location ? "Location updated." : warehouseOnly ? "Warehouse added." : "Location created.");
           onDone();
           router.refresh();
         });
@@ -322,7 +322,7 @@ function LocationForm({ projects, location, onDone }: { projects: ProjectOpt[]; 
       <Field id="lc-name" label="Name" required error={errors.name}>
         <Input id="lc-name" value={name} onChange={(e) => setName(e.target.value)} />
       </Field>
-      {!location && (
+      {!location && !warehouseOnly && (
         <div className="grid gap-4 sm:grid-cols-2">
           <Field id="lc-type" label="Type" required>
             <Select value={type} onValueChange={(v) => setType(v as "WAREHOUSE" | "SITE")}>

@@ -127,6 +127,34 @@ describe.skipIf(!hasEmulators)("Firestore client billing (emulator)", async () =
     expect(acc.paymentReceived).toBe("13000.00");
   });
 
+  it("a receipt marked as an advance is recovered as a % of each bill, never paying bills twice", async () => {
+    await payments.createPayment(sa, { direction: "IN", partyId: c.client.id, projectId: c.projectA.id, soId, paymentDate: "2026-12-04", mode: "BANK_TRANSFER", reference: "ADV1", amount: "5000", tdsAmount: "0", isAdvance: true, idempotencyKey: `rcpt-${randomUUID()}`, allocations: [] });
+    expect((await so_.soRunningBillPreview(sa, soId)).statement).toMatchObject({ advanceAvailable: "5000.00", advanceRecoveryPct: null });
+    await deliver({ 0: "40" });
+    const a = await gen({ advanceRecoveryPct: "10" });
+    // 4,000 + 18% GST − 10% of 4,000 recovered.
+    expect(await bill(a.id)).toMatchObject({ claimedAmount: "4000.00", advanceRecovery: "400.00", advanceRecoveryPct: "10.00", netPayable: "4320.00" });
+    await submitAndAccept(a.id);
+    // The advance does not pay the bill: it was recovered on it instead.
+    expect((await bill(a.id)).status).toBe("CLIENT_CERTIFIED");
+    let preview = await so_.soRunningBillPreview(sa, soId);
+    expect(preview.statement).toMatchObject({ advanceAvailable: "4600.00", advanceRecoveryPct: "10.00" });
+    // Ordinary money pays the bill's net (after recovery).
+    await receive("4320");
+    expect((await bill(a.id)).status).toBe("PAID");
+    // Next bill: % is re-applied; a % above what is left is capped.
+    await deliver({ 0: "70" });
+    const b2 = await gen({ advanceRecoveryPct: "10" });
+    expect((await bill(b2.id)).advanceRecovery).toBe("300.00");
+    await submitAndAccept(b2.id);
+    preview = await so_.soRunningBillPreview(sa, soId);
+    expect(preview.statement.advanceAvailable).toBe("4300.00");
+    // The final bill recovers the rest (capped at the bill's own value).
+    await deliver({ 0: "100", 1: "50" });
+    const fin = await gen({ isFinal: true });
+    expect((await bill(fin.id)).advanceRecovery).toBe("4300.00");
+  });
+
   it("Tally invoice records are references only: an unpaid advance invoice is never money received", async () => {
     const rec = (kind: string, total: string, number: string, status = "ISSUED") =>
       adminDb().doc(`orgs/${orgId}/invoiceRecords/${randomUUID()}`).set({ organizationId: orgId, number, financialYear: "2026-27", soId, projectId: c.projectA.id, partyId: c.client.id, kind, status, total: enc.money(total), taxable: enc.money(total), createdAt: new Date() });

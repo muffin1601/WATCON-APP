@@ -1,8 +1,11 @@
 "use client";
 
-import { Camera, CheckCheck, Loader2, MapPin, Save, Warehouse } from "lucide-react";
+import { Camera, CheckCheck, CheckCircle2, CircleAlert, FileText, Loader2, MapPin, Paperclip, Save, Warehouse, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { checkFileLocally, uploadAttachmentFile } from "@/lib/upload-client";
+import { cn } from "@/lib/utils";
+import { evaluateProof, type ProofFile, type ProofSlotKey } from "@/modules/stores/proof-rules";
 import { toast } from "sonner";
 import { SingleSelect } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
@@ -13,7 +16,10 @@ import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { callAction } from "@/lib/call-action";
 import { formatQty } from "@/lib/format";
 import { cmpQty, subQty } from "@/lib/money";
-import { createGrnAction, updateGrnAction } from "@/modules/stores/actions";
+import { createGrnAction, grnActionAction, updateGrnAction } from "@/modules/stores/actions";
+
+/** A proof file picked on this form; uploaded to the receipt once it has been saved. */
+type Picked = { key: string; slot: ProofSlotKey; category: string; file: File; preview: string | null; state: "ready" | "uploading" | "done" | "failed"; progress: number; error?: string };
 
 export type ReceiptSourceView = {
   kind: "po" | "challan";
@@ -38,10 +44,18 @@ function accepted(l: LineState) {
   return subQty(subQty(safe(l.received), safe(l.damaged)), safe(l.rejected));
 }
 
-/** Mobile-first receipt form. One client key per form mount makes repeated taps / retries idempotent. */
-export function GrnForm({ source, header, lines: initialLines, grnId, version, locationId: initialLocationId }: { source: ReceiptSourceView; header: GrnHeader; lines?: Record<string, LineState>; grnId?: string; version?: number; locationId?: string | null }) {
+/**
+ * Mobile-first receipt form with the mandatory proof on the same screen. One client key per form mount makes
+ * repeated taps / retries idempotent. "Confirm receipt" = save (draft) → upload the picked files to it → confirm
+ * (the server re-checks the proof inside the posting transaction). A failed upload keeps the saved draft and the
+ * files already uploaded, so pressing the button again only sends what is missing.
+ */
+export function GrnForm({ source, header, lines: initialLines, grnId, version, locationId: initialLocationId, existingProof = [], maxUploadMb = 20 }: { source: ReceiptSourceView; header: GrnHeader; lines?: Record<string, LineState>; grnId?: string; version?: number; locationId?: string | null; existingProof?: ProofFile[]; maxUploadMb?: number }) {
   const router = useRouter();
   const [clientKey] = useState(() => crypto.randomUUID());
+  const [saved, setSaved] = useState<{ id: string; version: number } | null>(grnId ? { id: grnId, version: version! } : null);
+  const [picked, setPicked] = useState<Picked[]>([]);
+  useEffect(() => () => picked.forEach((p) => p.preview && URL.revokeObjectURL(p.preview)), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [h, setH] = useState<GrnHeader>(header);
   const [lines, setLines] = useState<Record<string, LineState>>(() => initialLines ?? Object.fromEntries(source.lines.map((l) => [l.sourceLineId, { received: cmpQty(l.expected, "0") > 0 ? l.expected : "0", damaged: "0", rejected: "0", remarks: "" }])));
   const [locationId, setLocationId] = useState<string | null>(initialLocationId ?? source.locationId ?? null);
@@ -80,30 +94,91 @@ export function GrnForm({ source, header, lines: initialLines, grnId, version, l
     );
   }
 
-  async function save(submit: boolean) {
-    setBusy(submit ? "submit" : "draft");
+  // The proof this receipt needs right now (damage photos only once something is damaged / rejected), with the
+  // files already attached (when editing) and the ones picked here — the same rules the server enforces.
+  const proof = evaluateProof(
+    { poId: challan ? null : source.id, challanId: challan ? source.id : null, lines: source.lines.map((l) => ({ damagedQty: safe(lines[l.sourceLineId]!.damaged), rejectedQty: challan ? "0" : safe(lines[l.sourceLineId]!.rejected) })) },
+    [...existingProof, ...picked.filter((p) => p.state !== "failed").map((p) => ({ id: p.key, category: p.category, mimeType: p.file.type || (p.file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg"), fileName: p.file.name }))],
+  );
+  const patchPick = (key: string, p: Partial<Picked>) => setPicked((s) => s.map((x) => (x.key === key ? { ...x, ...p } : x)));
+
+  function pick(slot: (typeof proof.required)[number], list: FileList | null) {
+    if (!list?.length) return;
+    setDirty(true);
+    const next: Picked[] = Array.from(list).map((file) => {
+      const problem = checkFileLocally(file, maxUploadMb * 1048576);
+      const wrong = slot.imageOnly && !file.type.startsWith("image/");
+      return { key: crypto.randomUUID(), slot: slot.key, category: slot.uploadCategory, file, preview: file.type.startsWith("image/") ? URL.createObjectURL(file) : null, state: problem || wrong ? "failed" : "ready", progress: 0, error: problem ?? (wrong ? "Must be a photo." : undefined) };
+    });
+    setPicked((s) => [...s, ...next]);
+  }
+
+  /** Saves the receipt (create or update, always as draft), uploads the picked files, then confirms when asked. */
+  async function save(confirm: boolean) {
+    setBusy(confirm ? "submit" : "draft");
+    setErrors({});
     const payload = {
       clientKey,
       poId: challan ? null : source.id,
       challanId: challan ? source.id : null,
       locationId: challan ? null : locationId,
       ...h,
-      submit,
+      submit: false,
       lines: source.lines.map((l) => {
         const x = lines[l.sourceLineId]!;
         return { poLineId: challan ? null : l.sourceLineId, challanLineId: challan ? l.sourceLineId : null, receivedQty: x.received.trim() || "0", damagedQty: x.damaged.trim() || "0", rejectedQty: challan ? "0" : x.rejected.trim() || "0", remarks: x.remarks };
       }),
     };
-    const res = grnId ? await callAction(updateGrnAction, grnId, version!, payload) : await callAction(createGrnAction, payload);
-    setBusy(null);
+    // 1. Save (the receipt must exist before files can be attached to it).
+    let cur = saved;
+    const res = cur ? await callAction(updateGrnAction, cur.id, cur.version, payload) : await callAction(createGrnAction, payload);
     if (!res.ok) {
+      setBusy(null);
       setErrors(res.fieldErrors ?? {});
       toast.error(res.error);
       return;
     }
+    cur = cur ? { id: cur.id, version: cur.version + 1 } : { id: (res.data as { id: string }).id, version: 1 };
+    setSaved(cur);
+
+    // 2. Upload what was picked and is not uploaded yet (direct to storage, with progress and retries).
+    const todo = picked.filter((p) => p.state === "ready" || (p.state === "failed" && !p.error?.startsWith("Must") && !checkFileLocally(p.file, maxUploadMb * 1048576)));
+    let failed = 0;
+    await Promise.all(
+      todo.map(async (p) => {
+        patchPick(p.key, { state: "uploading", progress: 0, error: undefined });
+        const up = await uploadAttachmentFile(p.file, { entityType: "grn", entityId: cur!.id, category: p.category, capturedAt: p.file.lastModified ? new Date(p.file.lastModified).toISOString() : null }, { onProgress: (progress) => patchPick(p.key, { progress }) });
+        if (up.ok) patchPick(p.key, { state: "done", progress: 100 });
+        else {
+          failed++;
+          patchPick(p.key, { state: "failed", error: up.error });
+        }
+      }),
+    );
+    if (failed) {
+      setBusy(null);
+      toast.error(`Receipt saved, but ${failed} file${failed === 1 ? "" : "s"} did not upload. Check the connection and press the button again — only the missing files are sent.`);
+      return;
+    }
+
+    // 3. Confirm (posts the accepted quantity to stock) — or stop at the saved draft.
+    if (confirm) {
+      const done = await callAction(grnActionAction, cur.id, "submit", { version: cur.version });
+      setBusy(null);
+      if (!done.ok) {
+        setErrors(done.fieldErrors ?? {});
+        toast.error(`Receipt saved as a draft, but not confirmed: ${done.error}`);
+        return;
+      }
+      setDirty(false);
+      toast.success("Receipt confirmed — stock updated.");
+      router.push(`/site-receipts/${cur.id}`);
+      return;
+    }
+    setBusy(null);
     setDirty(false);
-    toast.success(submit ? "Receipt confirmed — stock updated." : `Receipt saved — now add the material photos and the ${challan ? "signed challan" : "supplier's delivery challan"}, then confirm the receipt.`);
-    router.push(`/site-receipts/${res.data.id}${submit ? "" : "#proof"}`);
+    toast.success(proof.complete ? "Receipt saved as a draft with its proof." : `Receipt saved as a draft. Still needed to confirm: ${proof.missing.join(", ")}.`);
+    router.push(`/site-receipts/${cur.id}`);
   }
 
   const anyReceived = source.lines.some((l) => cmpQty(safe(lines[l.sourceLineId]!.received), "0") > 0);
@@ -238,17 +313,100 @@ export function GrnForm({ source, header, lines: initialLines, grnId, version, l
         </Field>
       </FormSection>
 
+      <section id="proof" aria-labelledby="proof-title" className="space-y-3 rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="proof-title" className="text-base font-semibold">Photos &amp; documents</h2>
+          {proof.complete ? (
+            <span className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 dark:text-emerald-400"><CheckCircle2 className="size-4" /> All proof added</span>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-sm font-medium text-amber-700 dark:text-amber-400"><CircleAlert className="size-4" /> {proof.missing.length} still needed</span>
+          )}
+        </div>
+        <p className="text-sm text-muted-foreground">Required to confirm the receipt. Take photos with the phone camera or choose files (photo or PDF for the challan). They are uploaded when you save or confirm.</p>
+        {errors.proof && <p className="text-sm text-destructive">{errors.proof}</p>}
+        <div className="grid gap-3 md:grid-cols-2">
+          {proof.required.map((s) => (
+            <ProofSlotBox
+              key={s.key}
+              label={s.label}
+              help={s.help}
+              accept={s.accept}
+              imageOnly={s.imageOnly}
+              met={s.met}
+              existing={existingProof.filter((f) => s.categories.includes(f.category) && (!s.imageOnly || f.mimeType.startsWith("image/"))).length}
+              items={picked.filter((p) => p.slot === s.key)}
+              disabled={!!busy}
+              onPick={(list) => pick(s, list)}
+              onRemove={(key) => setPicked((x) => x.filter((p) => p.key !== key))}
+            />
+          ))}
+        </div>
+      </section>
+
       <div className="fixed inset-x-0 bottom-0 z-20 flex gap-2 border-t bg-background/95 p-3 backdrop-blur sm:sticky sm:mx-0 sm:justify-end sm:rounded-xl sm:border">
         <Button type="button" variant="outline" className="h-11 flex-1 sm:flex-none" disabled={!!busy || !anyReceived} onClick={() => save(false)}>
           {busy === "draft" ? <Loader2 className="animate-spin" /> : <Save />} Save draft
         </Button>
-        {(
-          <Button type="button" className="h-11 flex-1 sm:flex-none" disabled={!!busy || !anyReceived} onClick={() => save(false)} title="Photos and the supplier's challan are added on the next screen; the receipt is confirmed from there.">
-            {busy === "draft" ? <Loader2 className="animate-spin" /> : <Camera />} Next: add photos
-          </Button>
-        )}
+        <Button type="button" className="h-11 flex-1 sm:flex-none" disabled={!!busy || !anyReceived || !proof.complete} onClick={() => save(true)} title={proof.complete ? "Saves the receipt with its photos and documents and adds the accepted quantity to stock." : `Still needed: ${proof.missing.join(", ")}`}>
+          {busy === "submit" ? <Loader2 className="animate-spin" /> : <CheckCheck />} Confirm receipt
+        </Button>
       </div>
     </form>
+  );
+}
+
+/** One required proof item: camera / file buttons, the files picked here (preview, progress, remove) and any already attached. */
+function ProofSlotBox({ label, help, accept, imageOnly, met, existing, items, disabled, onPick, onRemove }: { label: string; help: string; accept: string; imageOnly: boolean; met: boolean; existing: number; items: Picked[]; disabled: boolean; onPick: (l: FileList | null) => void; onRemove: (key: string) => void }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const camRef = useRef<HTMLInputElement>(null);
+  const take = (l: FileList | null) => {
+    onPick(l);
+    if (fileRef.current) fileRef.current.value = "";
+    if (camRef.current) camRef.current.value = "";
+  };
+  return (
+    <div className={cn("space-y-2 rounded-lg border p-3", met ? "border-emerald-300 bg-emerald-50/40 dark:border-emerald-800 dark:bg-emerald-950/20" : "border-amber-300 bg-amber-50/40 dark:border-amber-800 dark:bg-amber-950/20")}>
+      <div>
+        <p className="text-sm font-medium">{label} <span className="text-destructive">*</span></p>
+        <p className="text-xs text-muted-foreground">{help}</p>
+        {existing > 0 && <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">{existing} already attached</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => camRef.current?.click()}>
+          <Camera /> Take photo
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => fileRef.current?.click()}>
+          <Paperclip /> Choose {imageOnly ? "photos" : "file"}
+        </Button>
+        <input ref={camRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => take(e.target.files)} aria-label={`Take a photo: ${label}`} />
+        <input ref={fileRef} type="file" accept={accept} multiple className="hidden" onChange={(e) => take(e.target.files)} aria-label={`Choose files: ${label}`} />
+      </div>
+      {items.length > 0 && (
+        <ul className="space-y-1.5">
+          {items.map((p) => (
+            <li key={p.key} className="flex items-center gap-2 rounded-md border bg-background p-1.5 text-xs">
+              {p.preview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={p.preview} alt="" className="size-10 shrink-0 rounded object-cover" />
+              ) : (
+                <span className="flex size-10 shrink-0 items-center justify-center rounded bg-muted"><FileText className="size-4" /></span>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{p.file.name}</p>
+                <p className={cn("text-muted-foreground", p.state === "failed" && "text-destructive", p.state === "done" && "text-emerald-700 dark:text-emerald-400")}>
+                  {p.state === "uploading" ? `Uploading ${p.progress}%` : p.state === "done" ? "Uploaded" : p.state === "failed" ? (p.error ?? "Upload failed") : `${(p.file.size / 1024).toFixed(0)} KB · uploads on save`}
+                </p>
+              </div>
+              {p.state !== "done" && p.state !== "uploading" && (
+                <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${p.file.name}`} disabled={disabled} onClick={() => onRemove(p.key)}>
+                  <X />
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

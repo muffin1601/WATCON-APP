@@ -115,7 +115,7 @@ export const createPayment: Api["createPayment"] = async (actor, input, proof) =
     }
     const date = dateOf(data.paymentDate);
     const doc: DocumentData = {
-      organizationId: orgId, number: "", direction: data.direction, partyId: party.id, projectId: projectId ?? null, poId: data.poId, soId: data.soId, paymentDate: data.paymentDate, mode: data.mode, reference: data.reference ?? null, bankAccount: data.bankAccount ?? null,
+      organizationId: orgId, number: "", direction: data.direction, partyId: party.id, projectId: projectId ?? null, poId: data.poId, soId: data.soId, isAdvance: data.direction === "IN" && data.isAdvance, paymentDate: data.paymentDate, mode: data.mode, reference: data.reference ?? null, bankAccount: data.bankAccount ?? null,
       amount: enc.money(data.amount), tdsAmount: enc.money(data.tdsAmount), allocatedAmount: enc.money(allocated), refundedAmount: 0, refundOfId: null, status: "POSTED", remarks: data.remarks ?? null, idempotencyKey: data.idempotencyKey, version: 1, createdById: actor.id, cancelledById: null, cancelledAt: null, cancelReason: null, createdAt: nowTs(),
     };
     const labels: string[] = [];

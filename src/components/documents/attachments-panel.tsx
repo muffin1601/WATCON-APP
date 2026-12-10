@@ -33,9 +33,9 @@ const sizeLabel = (b: number) => (b > 1048576 ? `${(b / 1048576).toFixed(1)} MB`
 
 function StatusPill({ s }: { s: AttachmentView["verificationStatus"] }) {
   const map = {
-    PENDING: "border-amber-200 bg-amber-50 text-amber-800",
-    VERIFIED: "border-emerald-200 bg-emerald-50 text-emerald-700",
-    REJECTED: "border-rose-200 bg-rose-50 text-rose-700",
+    PENDING: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200",
+    VERIFIED: "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300",
+    REJECTED: "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300",
   } as const;
   return <span className={cn("rounded-md border px-1.5 py-px text-[11px] font-medium", map[s])}>{s === "PENDING" ? "Unverified" : s === "VERIFIED" ? "Verified" : "Rejected"}</span>;
 }

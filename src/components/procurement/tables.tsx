@@ -15,7 +15,7 @@ export function PoTable({ rows }: { rows: PoRow[] }) {
     { id: "date", header: "Date", cell: ({ row }) => <span className="whitespace-nowrap">{formatDate(row.original.orderDate)}</span> },
     { id: "supplier", header: "Supplier", cell: ({ row }) => row.original.party.name },
     { id: "project", header: "Project", cell: ({ row }) => (row.original.project ? <Link className="font-mono text-xs hover:underline" href={`/projects/${row.original.project.id}`}>{row.original.project.code}</Link> : <span className="text-xs text-muted-foreground">—</span>) },
-    { id: "expected", header: "Expected", cell: ({ row }) => <span className={row.original.overdue ? "font-medium text-rose-700" : ""}>{formatDate(row.original.expectedDate)}</span> },
+    { id: "expected", header: "Expected", cell: ({ row }) => <span className={row.original.overdue ? "font-medium text-rose-700 dark:text-rose-300" : ""}>{formatDate(row.original.expectedDate)}</span> },
     { id: "total", header: "Value", className: "text-right", cell: ({ row }) => <Money value={row.original.total} /> },
     { id: "status", header: "Status", cell: ({ row }) => <DocStatusBadge status={row.original.status} /> },
   ];

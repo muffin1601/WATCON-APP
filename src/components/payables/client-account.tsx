@@ -27,12 +27,12 @@ export function RecordClientPaymentButton({ projectId, partyId, soId, label = "R
  * side and never added together: contract → delivered → payment claims (running bills) → actual invoiced value
  * → payments → outstanding / remaining. All amounts incl. GST.
  */
-export function ClientAccountCard({ account, action, title = "Client account", originalValue }: { account: ClientAccount; action?: React.ReactNode; title?: string; originalValue?: string | null }) {
+export function ClientAccountCard({ account, action, title = "Client account", originalValue, hideDelivered = false }: { account: ClientAccount; action?: React.ReactNode; title?: string; originalValue?: string | null; /** Money only: leave out the material dispatched / received values. */ hideDelivered?: boolean }) {
   const a = account;
   const so = a.scope === "SALES_ORDER";
   const revised = so && originalValue && cmpMoney(originalValue, a.contractValue) !== 0;
   type Row = { label: string; value: string; hint?: string; tone?: "bad" | "big" };
-  const groups: { title: string; rows: Row[] }[] = [
+  const allGroups: { title: string; rows: Row[] }[] = [
     {
       title: "Contract value",
       rows: [
@@ -59,7 +59,7 @@ export function ClientAccountCard({ account, action, title = "Client account", o
       rows: [
         { label: "Client paid", value: a.paymentReceived, hint: "every rupee once", tone: "big" },
         { label: "Applied to running bills", value: a.received, hint: "automatically, oldest bill first" },
-        { label: "Advance held", value: a.clientAdvances, hint: "used on the next certified running bill" },
+        { label: "Advance held", value: a.clientAdvances, hint: "advances still to recover + money not yet applied" },
       ],
     },
     {
@@ -70,6 +70,7 @@ export function ClientAccountCard({ account, action, title = "Client account", o
       ],
     },
   ];
+  const groups = hideDelivered ? allGroups.filter((g) => g.title !== "Delivered value") : allGroups;
   return (
     <Section title={title} actions={action}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
@@ -81,7 +82,7 @@ export function ClientAccountCard({ account, action, title = "Client account", o
                 <div key={r.label}>
                   <div className="flex items-baseline justify-between gap-2">
                     <dt className="text-muted-foreground">{r.label}</dt>
-                    <dd className={cn("tabular-nums font-medium", r.tone === "big" && "text-base font-semibold", r.tone === "bad" && "text-rose-700")}>{formatINR(r.value)}</dd>
+                    <dd className={cn("tabular-nums font-medium", r.tone === "big" && "text-base font-semibold", r.tone === "bad" && "text-rose-700 dark:text-rose-300")}>{formatINR(r.value)}</dd>
                   </div>
                   {r.hint && <p className="text-[11px] text-muted-foreground">{r.hint}</p>}
                 </div>

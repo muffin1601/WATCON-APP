@@ -5,7 +5,6 @@ import { PageHeader } from "@/components/shared/page-header";
 import { requirePagePermission } from "@/lib/auth/session";
 import { NotFoundError } from "@/lib/errors";
 import { fromDbDate } from "@/lib/validations/common";
-import { listMemberOptions } from "@/modules/members/service";
 import { getProject } from "@/modules/projects/service";
 
 export const metadata: Metadata = { title: "Edit project" };
@@ -19,12 +18,10 @@ export default async function EditProjectPage({ params }: PageProps<"/projects/[
   });
   if (!data.capabilities.canEdit) redirect(`/projects/${projectId}`);
   const { project } = data;
-  const people = await listMemberOptions(user);
   return (
     <>
       <PageHeader title={`Edit ${project.name}`} breadcrumbs={[{ label: "Projects", href: "/projects" }, { label: project.code, href: `/projects/${project.id}` }, { label: "Edit" }]} />
       <ProjectForm
-        people={people}
         projectId={project.id}
         code={project.code}
         defaults={{

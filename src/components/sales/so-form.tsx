@@ -1,6 +1,6 @@
 "use client";
 
-import { Plus, Trash2 } from "lucide-react";
+import { FileUp, Plus, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { TotalsPanel, safeAmounts, safeTotals, type EditableLine, type ItemBrandOpt } from "@/components/commercial/lines-editor";
 import { SingleSelect } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
+import { QuickAddItemDialog } from "@/components/inventory/quick-add-item";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -15,6 +16,7 @@ import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { callAction } from "@/lib/call-action";
 import { formatQty } from "@/lib/format";
 import { formatINR, taxModeFor } from "@/lib/money";
+import { checkFileLocally, uploadAttachmentFile } from "@/lib/upload-client";
 import { cn, newId } from "@/lib/utils";
 import { MilestoneBuilder } from "@/components/commercial/milestone-builder";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,10 +25,44 @@ import { createSalesOrderAction, requestSoAmendmentAction, updateSalesOrderActio
 import type { ClientOpt, ProjectOpt } from "./cpo-form";
 
 export type SoLineKind = "MATERIAL" | "SERVICE" | "INSTALLATION";
-export type SoLine = EditableLine & { clientPoLineId?: string | null; floor?: string; kind?: SoLineKind | null };
-const KIND_LABEL: Record<SoLineKind, string> = { MATERIAL: "Material", SERVICE: "Service", INSTALLATION: "Installation" };
+export type InstallBasis = "PERCENT" | "PER_UNIT";
+/** Installation charge entered on a material line; saved as its own INSTALLATION line right after it. */
+export type SoInstall = { key: string; id?: string | null; basis: InstallBasis; value: string };
+export type SoLine = EditableLine & { clientPoLineId?: string | null; floor?: string; kind?: SoLineKind | null; install?: SoInstall | null; installBasis?: InstallBasis | null; installValue?: string | null };
+/** Only two choices in the form; older INSTALLATION lines show (and save) as they are under "Service / Installation". */
+const KIND_CHOICES: { value: "MATERIAL" | "SERVICE"; label: string }[] = [
+  { value: "MATERIAL", label: "Material / Supply" },
+  { value: "SERVICE", label: "Service / Installation" },
+];
 /** Material lines (with an item – brand) drive material planning; services / installation never do. */
 const kindOf = (l: SoLine): SoLineKind => l.kind ?? (l.itemBrandId ? "MATERIAL" : "SERVICE");
+
+/** Installation rate per unit: % of the material's net rate (after discount), or ₹ per unit as given. */
+export function installRate(l: SoLine): string | null {
+  const i = l.install;
+  const v = Number(i?.value);
+  if (!i || !i.value || !Number.isFinite(v) || v <= 0) return null;
+  if (i.basis === "PER_UNIT") return String(v);
+  const net = Number(l.rate || 0) * (1 - Number(l.discountPct || 0) / 100);
+  const r = Math.round(((net * v) / 100) * 10000) / 10000;
+  return r > 0 ? r.toFixed(4).replace(/\.?0+$/, "") : null;
+}
+
+/** Form lines → saved lines: each material line with an installation charge is followed by its INSTALLATION line. */
+export function expandLines(lines: SoLine[]) {
+  const out: SoLine[] = [];
+  const src: { i: number; install: boolean }[] = [];
+  lines.forEach((l, i) => {
+    out.push(l);
+    src.push({ i, install: false });
+    const rate = kindOf(l) === "MATERIAL" ? installRate(l) : null;
+    if (l.install && rate) {
+      out.push({ key: l.install.key, id: l.install.id ?? null, kind: "INSTALLATION", itemBrandId: null, description: `Installation – ${l.description || "material"}`, unit: l.unit, quantity: l.quantity, rate, discountPct: "0", gstRate: l.gstRate, installBasis: l.install.basis, installValue: String(Number(l.install.value)) });
+      src.push({ i, install: true });
+    }
+  });
+  return { lines: out, src };
+}
 export type CpoOpt = { id: string; label: string; hint: string; projectId: string; partyId: string };
 
 export type SoFormValues = {
@@ -46,7 +82,7 @@ export type SoFormValues = {
 };
 
 const GST = ["0", "0.25", "3", "5", "12", "18", "28"];
-const blank = (): SoLine => ({ key: newId(), itemBrandId: null, description: "", unit: "", quantity: "", rate: "", discountPct: "0", gstRate: "18" });
+const blank = (): SoLine => ({ key: newId(), kind: "MATERIAL", itemBrandId: null, description: "", unit: "", quantity: "", rate: "", discountPct: "0", gstRate: "18" });
 const n = (s: string | undefined | null) => (s === undefined || s === null || s === "" ? "" : String(Number(s)));
 
 /**
@@ -60,6 +96,8 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
   const [useSchedule, setUseSchedule] = useState((initial.milestones?.length ?? 0) > 0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [poFile, setPoFile] = useState<File | null>(null);
+  const [poProgress, setPoProgress] = useState<number | null>(null);
   const [dirty, setDirty] = useState(false);
   useUnsavedWarning(dirty && !busy);
   const set = (p: Partial<SoFormValues>) => {
@@ -69,28 +107,76 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
   const setLine = (i: number, p: Partial<SoLine>) => set({ lines: v.lines.map((l, j) => (j === i ? { ...l, ...p } : l)) });
   const client = clients.find((c) => c.id === v.partyId);
   const taxMode = taxModeFor(companyStateCode, client?.stateCode);
-  const totals = useMemo(() => safeTotals(v.lines, taxMode), [v.lines, taxMode]);
-  const optMap = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
+  const expanded = useMemo(() => expandLines(v.lines), [v.lines]);
+  const totals = useMemo(() => safeTotals(expanded.lines, taxMode), [expanded, taxMode]);
+  // Items added from a line ("Add new item") join the list at once, without reloading the page.
+  const [added, setAdded] = useState<ItemBrandOpt[]>([]);
+  const allOptions = useMemo(() => [...new Map([...options, ...added].map((o) => [o.id, o])).values()], [options, added]);
+  const optMap = useMemo(() => new Map(allOptions.map((o) => [o.id, o])), [allOptions]);
+  const itemChoices = useMemo(() => allOptions.map((x) => ({ value: x.id, label: `${x.itemName} — ${x.brandName}`, hint: `${x.itemCode} · stock ${formatQty(x.currentQty)} ${x.unit}` })), [allOptions]);
+  const [quickAdd, setQuickAdd] = useState<{ line: number; name: string } | null>(null);
+  const pickItem = (i: number, id: string | null, ob = id ? optMap.get(id) : undefined) => {
+    const l = v.lines[i]!;
+    setLine(i, { itemBrandId: id, kind: id ? "MATERIAL" : l.kind, unit: ob?.unit ?? l.unit, hsnSac: ob?.hsnCode ?? l.hsnSac, gstRate: ob?.gstRate ? n(ob.gstRate) : l.gstRate, description: l.description || (ob ? `${ob.itemName} – ${ob.brandName}` : "") });
+  };
+  const itemPicker = (l: SoLine, i: number) => (
+    <SingleSelect
+      ariaLabel={`Line ${i + 1} material`}
+      options={itemChoices}
+      value={kindOf(l) === "MATERIAL" ? (l.itemBrandId ?? null) : null}
+      disabled={!!(l.floor && Number(l.floor) > 0) || kindOf(l) !== "MATERIAL"}
+      placeholder={kindOf(l) === "MATERIAL" ? "Search the material" : "No stock item (service)"}
+      searchPlaceholder="Type item, code or brand…"
+      searchOnly
+      onChange={(x) => pickItem(i, x)}
+      onCreate={(text) => setQuickAdd({ line: i, name: text })}
+      createLabel="Add new item"
+    />
+  );
   const project = projects.find((p) => p.id === v.projectId);
   const amend = mode === "amend";
   const headerLocked = amend;
   const cpoChoices = clientPos.filter((c) => (!v.projectId || c.projectId === v.projectId) && (!v.partyId || c.partyId === v.partyId));
   const origMap = new Map((original ?? []).map((l) => [l.id, l]));
-  const diff = amend ? computeDiff(original ?? [], v.lines, optMap) : [];
+  const diff = amend ? computeDiff(expandLines(original ?? []).lines, expanded.lines, optMap) : [];
 
   async function save(confirm = false) {
     setBusy(true);
-    const lines = v.lines.map((l) => ({ id: l.id ?? null, clientPoLineId: l.clientPoLineId ?? null, itemBrandId: kindOf(l) === "MATERIAL" ? l.itemBrandId || null : null, kind: kindOf(l), description: l.description || null, hsnSac: l.hsnSac || null, unit: l.unit || null, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate }));
+    const bad = v.lines.findIndex((l) => kindOf(l) === "MATERIAL" && l.install && !installRate(l));
+    if (bad >= 0) {
+      setBusy(false);
+      setErrors({ [`lines.${bad}.install`]: v.lines[bad]!.install!.basis === "PERCENT" ? "Enter the installation % (and the material rate)." : "Enter the installation ₹ per unit." });
+      toast.error(`Line ${bad + 1}: enter the installation charge, or set it to None.`);
+      return;
+    }
+    const lines = expanded.lines.map((l) => ({ id: l.id ?? null, clientPoLineId: l.clientPoLineId ?? null, itemBrandId: kindOf(l) === "MATERIAL" ? l.itemBrandId || null : null, kind: kindOf(l), description: l.description || null, hsnSac: l.hsnSac || null, unit: l.unit || null, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, installBasis: l.installBasis ?? null, installValue: l.installValue ?? null }));
     const header = { deliveryDate: v.deliveryDate, deliveryAddress: v.deliveryAddress, deliverySchedule: v.deliverySchedule, billingSchedule: v.billingSchedule, paymentTerms: v.paymentTerms, notes: v.notes, lines };
     const base = { ...v, milestones: undefined };
     const schedule = initial.milestones !== undefined ? (useSchedule ? (v.milestones ?? []) : []) : undefined;
     const res = amend ? await callAction(requestSoAmendmentAction, soId!, { reason, ...header }) : soId ? await callAction(updateSalesOrderAction, soId, version!, { ...base, ...header }, { confirm }) : await callAction(createSalesOrderAction, { ...base, ...header, milestones: schedule }, { confirm });
-    setBusy(false);
     if (!res.ok) {
-      setErrors(res.fieldErrors ?? {});
+      setBusy(false);
+      // Server line numbers count the saved (expanded) lines; map them back to the form's lines.
+      const mapped: Record<string, string> = {};
+      for (const [k, msg] of Object.entries(res.fieldErrors ?? {})) {
+        const m = /^lines\.(\d+)\.(.+)$/.exec(k);
+        const s = m ? expanded.src[Number(m[1])] : undefined;
+        mapped[s ? `lines.${s.i}.${s.install ? "install" : m![2]}` : k] = msg;
+      }
+      setErrors(mapped);
       toast.error(res.error);
       return;
     }
+    const savedId = amend ? soId! : (res.data as { id: string }).id;
+    // The order is saved; attach the client's PO document to it (it stays on the order's Documents panel).
+    if (poFile && !amend) {
+      setPoProgress(0);
+      const up = await uploadAttachmentFile(poFile, { entityType: "sales_order", entityId: savedId, category: "CLIENT_PO", description: "Client purchase order" }, { onProgress: setPoProgress });
+      setPoProgress(null);
+      if (up.ok) setPoFile(null);
+      else toast.warning(`Order saved, but the PO file was not attached: ${up.error} Upload it again from the order's documents.`);
+    }
+    setBusy(false);
     setDirty(false);
     const d = res.data as { confirmed?: boolean; confirmError?: string | null } | undefined;
     if (confirm && d?.confirmError) toast.warning(`Saved as draft, but not confirmed: ${d.confirmError}`);
@@ -101,7 +187,7 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
   return (
     <form className="space-y-4 pb-24" noValidate onSubmit={(e) => { e.preventDefault(); save(); }}>
       {amend && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
           This order is approved and locked. Edit the copy below and give a reason — a Super Admin must approve the request before anything changes. Lines already delivered or invoiced cannot go below those quantities.
         </div>
       )}
@@ -120,6 +206,33 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
         <Field id="so-cpo" label="Client PO (optional)" error={errors.clientPoId} help={v.clientPoId && !initial.clientPoId ? "Tip: open the client PO and use “Sales order” to copy all its open lines." : undefined}>
           <SingleSelect id="so-cpo" options={cpoChoices.map((c) => ({ value: c.id, label: c.label, hint: c.hint }))} value={v.clientPoId} onChange={(x) => set({ clientPoId: x })} disabled={headerLocked} placeholder={cpoChoices.length ? "Not linked" : "No active client PO"} />
         </Field>
+        {!amend && (
+          <Field id="so-pofile" label="Upload PO (optional)" error={errors.poFile} help={poProgress !== null ? `Uploading… ${poProgress}%` : "The client's PO copy (PDF or photo). Attached to the order when you save."}>
+            {poFile ? (
+              <div className="flex h-9 items-center gap-2 rounded-md border bg-muted/40 px-3 text-sm">
+                <FileUp className="size-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{poFile.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{(poFile.size / 1024).toFixed(0)} KB</span>
+                <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove PO file" disabled={busy} onClick={() => setPoFile(null)}><X /></Button>
+              </div>
+            ) : (
+              <Input
+                id="so-pofile"
+                type="file"
+                accept="application/pdf,image/*"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  e.target.value = "";
+                  if (!f) return;
+                  const bad = checkFileLocally(f, Number.MAX_SAFE_INTEGER);
+                  if (bad) return void toast.error(bad);
+                  setDirty(true);
+                  setPoFile(f);
+                }}
+              />
+            )}
+          </Field>
+        )}
         <Field id="so-date" label="Order date" required error={errors.orderDate}>
           <Input id="so-date" type="date" value={v.orderDate} disabled={headerLocked} onChange={(e) => set({ orderDate: e.target.value })} />
         </Field>
@@ -134,10 +247,10 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
       <section className="space-y-2">
         <div>
           <h2 className="text-sm font-semibold">What is being sold</h2>
-          <p className="text-xs text-muted-foreground">Material lines need an item – brand: when the order is approved they become material requirements automatically (no re-entry). Service and installation lines are billed but never planned or purchased.</p>
+          <p className="text-xs text-muted-foreground">Material lines need an item – brand: when the order is approved they become material requirements automatically (no re-entry). Each material line can carry its own installation charge (% of the rate or ₹ per unit) — it is billed as a separate installation line. Service / installation lines are billed but never planned or purchased.</p>
         </div>
         <div className="space-y-2 md:hidden">
-          {v.lines.map((l, i) => <MobileLine key={l.key} l={l} i={i} setLine={setLine} options={options} optMap={optMap} errors={errors} orig={l.id ? origMap.get(l.id) : undefined} amend={amend} onRemove={() => set({ lines: v.lines.filter((_, j) => j !== i) })} canRemove={v.lines.length > 1 && !(l.floor && Number(l.floor) > 0)} taxMode={taxMode} />)}
+          {v.lines.map((l, i) => <MobileLine key={l.key} l={l} i={i} setLine={setLine} picker={itemPicker(l, i)} errors={errors} orig={l.id ? origMap.get(l.id) : undefined} amend={amend} onRemove={() => set({ lines: v.lines.filter((_, j) => j !== i) })} canRemove={v.lines.length > 1 && !(l.floor && Number(l.floor) > 0)} taxMode={taxMode} />)}
         </div>
         <div className="hidden overflow-x-auto rounded-xl border bg-card md:block">
           <table className="w-full min-w-[860px] text-sm">
@@ -161,27 +274,26 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
                 const amt = safeAmounts(l, taxMode);
                 const err = (f: string) => errors[`lines.${i}.${f}`];
                 return (
-                  <tr key={l.key} className={cn("align-top", amend && !o && "bg-emerald-50/60")}>
+                  <tr key={l.key} className={cn("align-top", amend && !o && "bg-emerald-50/60 dark:bg-emerald-950/30")}>
                     <td className="px-2 py-2 text-xs text-muted-foreground">{i + 1}</td>
                     <td className="px-2 py-2">
                       <div className="flex gap-1">
                         <KindSelect l={l} i={i} setLine={setLine} />
-                        <div className="min-w-0 flex-1">
-                          <SingleSelect options={options.map((x) => ({ value: x.id, label: `${x.itemName} — ${x.brandName}`, hint: `${x.itemCode} · stock ${formatQty(x.currentQty)} ${x.unit}` }))} value={kindOf(l) === "MATERIAL" ? (l.itemBrandId ?? null) : null} disabled={!!(l.floor && Number(l.floor) > 0) || kindOf(l) !== "MATERIAL"} placeholder={kindOf(l) === "MATERIAL" ? "Pick the material" : "No stock item (service)"} searchPlaceholder="Search item, code or brand…" onChange={(x) => { const ob = x ? optMap.get(x) : undefined; setLine(i, { itemBrandId: x, kind: x ? "MATERIAL" : l.kind, unit: ob?.unit ?? l.unit, hsnSac: ob?.hsnCode ?? l.hsnSac, gstRate: ob?.gstRate ? n(ob.gstRate) : l.gstRate, description: l.description || (ob ? `${ob.itemName} – ${ob.brandName}` : "") }); }} />
-                        </div>
+                        <div className="min-w-0 flex-1">{itemPicker(l, i)}</div>
                       </div>
                       <Input aria-label={`Line ${i + 1} description`} className="mt-1 h-8 text-xs" placeholder="Description (required for services)" value={l.description ?? ""} onChange={(e) => setLine(i, { description: e.target.value })} aria-invalid={!!err("description")} />
                       {(err("description") || err("itemBrandId")) && <p className="mt-1 text-xs text-destructive">{err("description") ?? err("itemBrandId")}</p>}
+                      <InstallEditor l={l} i={i} setLine={setLine} taxMode={taxMode} error={err("install")} />
                       {l.note && <p className="mt-1 text-xs text-muted-foreground">{l.note}</p>}
                     </td>
                     <td className="px-2 py-2"><Input aria-label={`Line ${i + 1} unit`} value={l.unit ?? ""} onChange={(e) => setLine(i, { unit: e.target.value })} aria-invalid={!!err("unit")} /></td>
                     <td className="px-2 py-2">
-                      <Input aria-label={`Line ${i + 1} quantity`} inputMode="decimal" className={cn("text-right", changed("quantity") && "border-amber-400 bg-amber-50")} value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-invalid={!!err("quantity")} />
+                      <Input aria-label={`Line ${i + 1} quantity`} inputMode="decimal" className={cn("text-right", changed("quantity") && "border-amber-400 bg-amber-50 dark:border-amber-500/70 dark:bg-amber-950/40")} value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} aria-invalid={!!err("quantity")} />
                       {amend && o && changed("quantity") && <p className="mt-1 text-right text-[11px] text-muted-foreground">was {formatQty(o.quantity)}</p>}
                       {err("quantity") && <p className="mt-1 text-right text-xs text-destructive">{err("quantity")}</p>}
                     </td>
                     <td className="px-2 py-2">
-                      <Input aria-label={`Line ${i + 1} rate`} inputMode="decimal" className={cn("text-right", changed("rate") && "border-amber-400 bg-amber-50")} value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} aria-invalid={!!err("rate")} />
+                      <Input aria-label={`Line ${i + 1} rate`} inputMode="decimal" className={cn("text-right", changed("rate") && "border-amber-400 bg-amber-50 dark:border-amber-500/70 dark:bg-amber-950/40")} value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} aria-invalid={!!err("rate")} />
                       {amend && o && changed("rate") && <p className="mt-1 text-right text-[11px] text-muted-foreground">was ₹{n(o.rate)}</p>}
                     </td>
                     <td className="px-2 py-2"><Input aria-label={`Line ${i + 1} discount`} inputMode="decimal" className="text-right" value={l.discountPct} onChange={(e) => setLine(i, { discountPct: e.target.value })} /></td>
@@ -230,11 +342,11 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
       </FormSection>
 
       {amend && (
-        <section className="space-y-3 rounded-xl border border-amber-200 bg-card p-4">
+        <section className="space-y-3 rounded-xl border border-amber-200 bg-card p-4 dark:border-amber-900/60">
           <h2 className="text-sm font-semibold">Change preview</h2>
           {diff.length ? (
             <ul className="space-y-1 text-sm">
-              {diff.map((d, i) => <li key={i} className={cn("rounded-md px-2 py-1", d.kind === "added" ? "bg-emerald-50 text-emerald-900" : d.kind === "removed" ? "bg-rose-50 text-rose-900" : "bg-amber-50 text-amber-900")}>{d.text}</li>)}
+              {diff.map((d, i) => <li key={i} className={cn("rounded-md px-2 py-1", d.kind === "added" ? "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200" : d.kind === "removed" ? "bg-rose-50 text-rose-900 dark:bg-rose-950/40 dark:text-rose-200" : "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200")}>{d.text}</li>)}
             </ul>
           ) : (
             <p className="text-sm text-muted-foreground">No line changes yet.</p>
@@ -244,6 +356,17 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
           </Field>
         </section>
       )}
+
+      <QuickAddItemDialog
+        open={!!quickAdd}
+        onOpenChange={(o) => !o && setQuickAdd(null)}
+        initialName={quickAdd?.name ?? ""}
+        options={allOptions}
+        onAdded={(opt) => {
+          setAdded((a) => [...a, opt]);
+          if (quickAdd) pickItem(quickAdd.line, opt.id, opt);
+        }}
+      />
 
       <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-end gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
         {totals && <span className="mr-auto text-sm text-muted-foreground">Total <span className="font-semibold text-foreground">{formatINR(totals.total)}</span></span>}
@@ -255,14 +378,15 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
   );
 }
 
-function MobileLine({ l, i, setLine, options, optMap, errors, orig, amend, onRemove, canRemove, taxMode }: { l: SoLine; i: number; setLine: (i: number, p: Partial<SoLine>) => void; options: ItemBrandOpt[]; optMap: Map<string, ItemBrandOpt>; errors: Record<string, string>; orig?: SoLine; amend: boolean; onRemove: () => void; canRemove: boolean; taxMode: "INTRA" | "INTER" }) {
+function MobileLine({ l, i, setLine, picker, errors, orig, amend, onRemove, canRemove, taxMode }: { l: SoLine; i: number; setLine: (i: number, p: Partial<SoLine>) => void; picker: React.ReactNode; errors: Record<string, string>; orig?: SoLine; amend: boolean; onRemove: () => void; canRemove: boolean; taxMode: "INTRA" | "INTER" }) {
   const amt = safeAmounts(l, taxMode);
   return (
-    <div className={cn("space-y-2 rounded-xl border bg-card p-3", amend && !orig && "border-emerald-300")}>
+    <div className={cn("space-y-2 rounded-xl border bg-card p-3", amend && !orig && "border-emerald-300 dark:border-emerald-800")}>
       <div className="flex items-center justify-between text-xs text-muted-foreground"><span>Line {i + 1}</span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove line ${i + 1}`} disabled={!canRemove} onClick={onRemove}><Trash2 /></Button></div>
       <KindSelect l={l} i={i} setLine={setLine} />
-      <SingleSelect options={options.map((x) => ({ value: x.id, label: `${x.itemName} — ${x.brandName}`, hint: x.itemCode }))} value={kindOf(l) === "MATERIAL" ? (l.itemBrandId ?? null) : null} disabled={kindOf(l) !== "MATERIAL"} placeholder={kindOf(l) === "MATERIAL" ? "Pick the material" : "No stock item (service)"} onChange={(x) => { const ob = x ? optMap.get(x) : undefined; setLine(i, { itemBrandId: x, kind: x ? "MATERIAL" : l.kind, unit: ob?.unit ?? l.unit, description: l.description || (ob ? `${ob.itemName} – ${ob.brandName}` : "") }); }} />
+      {picker}
       <Input aria-label={`Line ${i + 1} description`} placeholder="Description" value={l.description ?? ""} onChange={(e) => setLine(i, { description: e.target.value })} />
+      <InstallEditor l={l} i={i} setLine={setLine} taxMode={taxMode} error={errors[`lines.${i}.install`]} />
       <div className="grid grid-cols-3 gap-2">
         <Input aria-label={`Line ${i + 1} quantity`} inputMode="decimal" placeholder="Qty" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
         <Input aria-label={`Line ${i + 1} unit`} placeholder="Unit" value={l.unit ?? ""} onChange={(e) => setLine(i, { unit: e.target.value })} />
@@ -280,7 +404,7 @@ function MobileLine({ l, i, setLine, options, optMap, errors, orig, amend, onRem
           </select>
         </label>
       </div>
-      {orig && amend && (n(orig.quantity) !== n(l.quantity) || n(orig.rate) !== n(l.rate)) && <p className="text-xs text-amber-800">was {formatQty(orig.quantity)} @ ₹{n(orig.rate)}</p>}
+      {orig && amend && (n(orig.quantity) !== n(l.quantity) || n(orig.rate) !== n(l.rate)) && <p className="text-xs text-amber-800 dark:text-amber-300">was {formatQty(orig.quantity)} @ ₹{n(orig.rate)}</p>}
       {l.note && <p className="text-xs text-muted-foreground">{l.note}</p>}
       {(errors[`lines.${i}.quantity`] || errors[`lines.${i}.description`]) && <p className="text-xs text-destructive">{errors[`lines.${i}.quantity`] ?? errors[`lines.${i}.description`]}</p>}
       <p className="text-right text-sm tabular-nums">{amt ? formatINR(amt.total) : "—"}</p>
@@ -291,9 +415,40 @@ function MobileLine({ l, i, setLine, options, optMap, errors, orig, amend, onRem
 function KindSelect({ l, i, setLine }: { l: SoLine; i: number; setLine: (i: number, p: Partial<SoLine>) => void }) {
   const locked = !!(l.floor && Number(l.floor) > 0);
   return (
-    <select aria-label={`Line ${i + 1} type`} disabled={locked} className="h-9 shrink-0 rounded-md border bg-card px-2 text-sm" value={kindOf(l)} onChange={(e) => { const k = e.target.value as SoLineKind; setLine(i, k === "MATERIAL" ? { kind: k } : { kind: k, itemBrandId: null }); }}>
-      {(Object.keys(KIND_LABEL) as SoLineKind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+    <select aria-label={`Line ${i + 1} type`} disabled={locked} className="h-9 shrink-0 rounded-md border bg-card px-2 text-sm" value={kindOf(l) === "MATERIAL" ? "MATERIAL" : "SERVICE"} onChange={(e) => { const k = e.target.value as SoLineKind; setLine(i, k === "MATERIAL" ? { kind: k } : { kind: k, itemBrandId: null, install: null }); }}>
+      {KIND_CHOICES.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
     </select>
+  );
+}
+
+/** Per-material-line installation charge: None, % of the material's net rate, or ₹ per unit (same quantity). */
+function InstallEditor({ l, i, setLine, taxMode, error }: { l: SoLine; i: number; setLine: (i: number, p: Partial<SoLine>) => void; taxMode: "INTRA" | "INTER"; error?: string }) {
+  if (kindOf(l) !== "MATERIAL") return null;
+  const inst = l.install ?? null;
+  const rate = installRate(l);
+  const amt = rate ? safeAmounts({ ...l, rate, discountPct: "0" }, taxMode) : null;
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted-foreground">Installation</span>
+      <select
+        aria-label={`Line ${i + 1} installation`}
+        className="h-8 rounded-md border bg-card px-2 text-xs"
+        value={inst?.basis ?? ""}
+        onChange={(e) => {
+          const b = e.target.value as InstallBasis | "";
+          setLine(i, { install: b ? { key: inst?.key ?? newId(), id: inst?.id ?? null, basis: b, value: inst?.basis === b ? inst.value : "" } : null });
+        }}
+      >
+        <option value="">None</option>
+        <option value="PERCENT">% of rate</option>
+        <option value="PER_UNIT">₹ per unit</option>
+      </select>
+      {inst && (
+        <Input aria-label={`Line ${i + 1} installation ${inst.basis === "PERCENT" ? "percent" : "rupees per unit"}`} inputMode="decimal" className="h-8 w-24 text-right text-xs" placeholder={inst.basis === "PERCENT" ? "%" : "₹ / unit"} value={inst.value} onChange={(e) => setLine(i, { install: { ...inst, value: e.target.value } })} aria-invalid={!!error} />
+      )}
+      {inst && rate && <span className="text-muted-foreground tabular-nums">= ₹{rate} / {l.unit || "unit"}{amt ? ` · ${formatINR(amt.total)}` : ""}</span>}
+      {error && <p className="w-full text-destructive">{error}</p>}
+    </div>
   );
 }
 
