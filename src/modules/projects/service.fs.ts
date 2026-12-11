@@ -5,18 +5,47 @@ import { projectManageable, projectVisible, projectsById, usersById, visibleTask
 import { COL, SUB } from "@/lib/firebase/paths";
 import { allocateCode, auditTx, by, col, dayStr, has, lower, newId, nowTs, paginate, ref, toDateReq, touch, type SortDir } from "@/lib/firebase/store";
 import { ROLE_LABELS, can, type Actor } from "@/lib/permissions/definitions";
+import { DRIVING_SO, dec } from "@/modules/commercial/core.fs";
 import { completionRate } from "@/modules/tasks/rules";
-import type { Api, TaskCounts } from "./service.types";
+import type { Api, DeliveryProgress, TaskCounts } from "./service.types";
 import { projectInputSchema, projectListQuerySchema, statusUpdateSchema, type ProjectData, type ProjectListQuery } from "./validation";
 
 /**
  * Projects on Firestore. Access = manager / creator / member, or a task assigned in the project
  * (`taskAssigneeCounts`, maintained by the task service in the same transaction as the task).
- * Progress: projects have no sales orders on Firestore yet (Batch 5), so progress is task
- * completion — the same fallback PostgreSQL uses for projects without a sales order.
+ * Progress: sales-order delivery (value-weighted MATERIAL lines of confirmed orders) when the
+ * project has one; otherwise task completion (`progressBasis` says which).
  */
 
 const EMPTY_COUNTS: TaskCounts = { total: 0, completed: 0, cancelled: 0, open: 0, progress: 0, taskProgress: 0, progressBasis: "tasks", delivery: null };
+/** Delivered share of confirmed sales orders' MATERIAL line value, per project. */
+async function deliveryProgressByProject(orgId: string, projectIds: string[]): Promise<Map<string, DeliveryProgress>> {
+  const map = new Map<string, DeliveryProgress>();
+  if (!projectIds.length) return map;
+  const wanted = new Set(projectIds);
+  const snap = await col(orgId, COL.salesOrders).where("status", "in", [...DRIVING_SO]).get();
+  const acc = new Map<string, { order: number; delivered: number }>();
+  for (const d of snap.docs) {
+    const so = d.data();
+    if (!wanted.has(so.projectId)) continue;
+    const a = acc.get(so.projectId) ?? { order: 0, delivered: 0 };
+    for (const l of (so.lines ?? []) as { kind?: string; itemBrandId?: string | null; quantity?: number; deliveredQty?: number; returnedQty?: number; taxable?: number }[]) {
+      if (l.kind !== "MATERIAL" || !l.itemBrandId) continue;
+      const taxable = l.taxable ?? 0;
+      const qty = l.quantity ?? 0;
+      a.order += taxable;
+      if (qty > 0) a.delivered += (taxable * Math.min(Math.max((l.deliveredQty ?? 0) - (l.returnedQty ?? 0), 0), qty)) / qty;
+    }
+    acc.set(so.projectId, a);
+  }
+  for (const [id, a] of acc) {
+    if (a.order <= 0) continue;
+    const pct = Math.round((a.delivered / a.order) * 100);
+    map.set(id, { progress: Math.min(100, Math.max(0, pct)), orderValue: dec.money(a.order), deliveredValue: dec.money(Math.round(a.delivered)) });
+  }
+  return map;
+}
+
 const person = (u: { id: string; fullName: string } | undefined | null) => (u ? { id: u.id, fullName: u.fullName } : null);
 
 export const taskCountsByProject: Api["taskCountsByProject"] = async (actor, projectIds) => {
@@ -33,12 +62,14 @@ export const taskCountsByProject: Api["taskCountsByProject"] = async (actor, pro
     else c.open += 1;
     map.set(t.projectId, c);
   }
+  const delivery = await deliveryProgressByProject(actor.organizationId, projectIds);
   for (const id of projectIds) {
     const c = map.get(id) ?? { ...EMPTY_COUNTS };
     c.taskProgress = completionRate(c);
-    c.progress = c.taskProgress;
-    c.progressBasis = "tasks";
-    c.delivery = null;
+    const d = delivery.get(id) ?? null;
+    c.delivery = d;
+    c.progressBasis = d ? "delivery" : "tasks";
+    c.progress = d ? d.progress : c.taskProgress;
     map.set(id, c);
   }
   return map;
