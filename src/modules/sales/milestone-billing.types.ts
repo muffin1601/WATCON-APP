@@ -27,7 +27,7 @@ export interface Api {
         percent: string | null;
         amount: string;
         trigger: string;
-        triggerLabel: "Advance (with order)" | "On order confirmation" | "On delivery" | "On installation" | "On completion / handover" | "On a fixed date" | "Net days after invoice" | "Custom event";
+        triggerLabel: "Advance (with order)" | "On order confirmation" | "On approval of drawings" | "On delivery" | "On installation" | "On completion / handover" | "On a fixed date" | "Net days after invoice" | "Custom event";
         dueDate: string | null;
         days: number | null;
         note: string | null;

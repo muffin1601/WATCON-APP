@@ -45,9 +45,9 @@ function forBilling(so: D): SoForBilling {
 export const getSoBilling: Api["getSoBilling"] = async (actor, soId) => {
   requirePermission(actor, "so.view");
   const so = await loadSo(actor.organizationId, soId, await requiredScopeFilter(actor));
-  // Client money for this order: paid on its running bills + advance still held on receipts made against it.
+  // Client money for this order: paid on its running bills + advance recovered on them + money still held on receipts made against it.
   const settlement = await raSettlementFs(actor.organizationId, so.projectId);
-  const received = addMoney("0.00", ...[...settlement.bills.values()].filter((b) => b.soId === so.id).map((b) => b.paid), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
+  const received = addMoney("0.00", ...[...settlement.bills.values()].filter((b) => b.soId === so.id).flatMap((b) => [b.paid, b.recovered]), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
   const s = summarise(forBilling(so), received);
   return { ...s, can: { editSchedule: can(actor, "so.manage") && !["CANCELLED", "CLOSED"].includes(so.status), markAchieved: can(actor, "so.manage") && ACTIVE_SO.includes(so.status) } };
 };

@@ -17,7 +17,7 @@ export type BillingMilestone = { id: string; label: string; basis: string; perce
 export type Billing = { contractValue: string; eligible: string; received: string; dueNow: string; remaining: string; milestones: BillingMilestone[]; can: { editSchedule: boolean; markAchieved: boolean } };
 
 const COLORS = ["bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-violet-500", "bg-rose-500", "bg-teal-500"];
-const EVENT_TRIGGERS = ["ON_INSTALLATION", "ON_COMPLETION", "CUSTOM", "ON_DELIVERY", "NET_DAYS"];
+const EVENT_TRIGGERS = ["ON_DRAWINGS", "ON_INSTALLATION", "ON_COMPLETION", "CUSTOM", "ON_DELIVERY", "NET_DAYS"];
 
 /** Sales order payment schedule: contract → due → received (client payments), per milestone. No invoices. */
 export function SoBilling({ soId, billing, savedTemplates }: { soId: string; billing: Billing; today?: string; savedTemplates: SavedTemplate[] }) {
@@ -69,7 +69,7 @@ export function SoBilling({ soId, billing, savedTemplates }: { soId: string; bil
     >
       {editing ? (
         <div className="space-y-3">
-          <MilestoneBuilder total={b.contractValue} value={schedule} onChange={setSchedule} savedTemplates={savedTemplates} canSaveTemplate />
+          <MilestoneBuilder total={b.contractValue} value={schedule} onChange={setSchedule} savedTemplates={savedTemplates} canSaveTemplate requireFull={false} />
           <div className="flex gap-2">
             <Button onClick={saveSchedule} disabled={busy === "schedule"}>
               {busy === "schedule" && <Loader2 className="animate-spin" />} Save schedule

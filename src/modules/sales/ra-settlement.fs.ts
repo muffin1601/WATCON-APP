@@ -60,7 +60,7 @@ const receiptOrder = (a: D, b: D) => String(a.paymentDate).localeCompare(String(
 export function computeRaSettlement(docs: RaSettlementDocs): RaSettlement {
   const billRows = [...docs.bills].filter((b) => isCertified(b.status)).sort(billOrder);
   const receiptRows = [...docs.receipts].filter(isLiveReceipt).sort(receiptOrder);
-  const bills: RaSettlement["bills"] = new Map(billRows.map((b) => [b.id, { number: b.number, soId: b.soId ?? null, due: m2(b.netPayable), paid: "0.00" }]));
+  const bills: RaSettlement["bills"] = new Map(billRows.map((b) => [b.id, { number: b.number, soId: b.soId ?? null, due: m2(b.netPayable), paid: "0.00", recovered: "0.00" }]));
   const receipts: RaSettlement["receipts"] = new Map(
     receiptRows.map((r) => {
       const pool = max0(subMoney(addMoney(m2(r.amount), m2(r.tdsAmount)), m2(r.refundedAmount)));
@@ -83,6 +83,7 @@ export function computeRaSettlement(docs: RaSettlementDocs): RaSettlement {
         if (cmpMoney(open, "0") <= 0) continue;
         const amount = minMoney(open, r.free);
         recoverLeft.set(bid, subMoney(open, amount));
+        b.recovered = addMoney(b.recovered, amount);
         r.applied = addMoney(r.applied, amount);
         r.free = subMoney(r.free, amount);
         applications.set(rid, [...(applications.get(rid) ?? []), { billId: bid, number: `${b.number} (advance recovered)`, amount }]);

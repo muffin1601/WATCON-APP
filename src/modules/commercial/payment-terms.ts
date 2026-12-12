@@ -13,6 +13,7 @@ import { addMoney, cmpMoney, divRound, fmtMoney, money, subMoney, toUnits } from
 export const TRIGGERS = {
   ADVANCE: "Advance (with order)",
   ON_ORDER: "On order confirmation",
+  ON_DRAWINGS: "On approval of drawings",
   ON_DELIVERY: "On delivery",
   ON_INSTALLATION: "On installation",
   ON_COMPLETION: "On completion / handover",
@@ -69,6 +70,16 @@ export const BUILT_IN_TEMPLATES: { key: string; name: string; milestones: Milest
       { label: "Advance with order", basis: "PERCENT", value: "50", trigger: "ADVANCE" },
       { label: "On delivery", basis: "PERCENT", value: "40", trigger: "ON_DELIVERY" },
       { label: "On installation", basis: "PERCENT", value: "10", trigger: "ON_INSTALLATION" },
+    ],
+  },
+  {
+    key: "30-20-40-10",
+    name: "30% advance / 20% drawings / 40% delivery / 10% installation",
+    milestones: [
+      { label: "Advance with order", basis: "PERCENT", value: "30", trigger: "ADVANCE" },
+      { label: "On approval of drawings", basis: "PERCENT", value: "20", trigger: "ON_DRAWINGS" },
+      { label: "Against delivery of material at site", basis: "PERCENT", value: "40", trigger: "ON_DELIVERY" },
+      { label: "After installation", basis: "PERCENT", value: "10", trigger: "ON_INSTALLATION" },
     ],
   },
   { key: "100-advance", name: "100% advance", milestones: [{ label: "Full advance with order", basis: "PERCENT", value: "100", trigger: "ADVANCE" }] },

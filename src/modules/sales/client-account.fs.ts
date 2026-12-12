@@ -63,7 +63,9 @@ export const clientAccount: Api["clientAccount"] = async (actor, opts) => {
   const outstandingBilled = addMoney("0", ...scopedBills.map((b) => max0(subMoney(b.due, b.paid))));
   const unallocatedReceipts = addMoney("0", ...scopedReceipts.map((r) => r.free));
   const clientAdvances = unallocatedReceipts;
-  const paymentReceived = addMoney(received, unallocatedReceipts);
+  // Advance taken back on running bills is client money too (it is out of the bills' due, not in `paid`).
+  const advanceRecovered = addMoney("0", ...scopedBills.map((b) => b.recovered));
+  const paymentReceived = addMoney(received, advanceRecovered, unallocatedReceipts);
 
   const raBills = docs(billDocs).filter((b) => b.status !== "CANCELLED" && (!opts.soId || b.soId === opts.soId));
   const positions = await Promise.all(sos.map(async (so) => (await soBillingPositionFs(null, orgId, so.id)).lines));
@@ -91,7 +93,7 @@ export const clientAccount: Api["clientAccount"] = async (actor, opts) => {
   let nextMilestone: Awaited<ReturnType<Api["clientAccount"]>>["nextMilestone"] = null;
   let cash = paymentReceived;
   for (const so of sos) {
-    const own = opts.soId ? cash : addMoney("0", ...[...settlement.bills.values()].filter((b) => b.soId === so.id).map((b) => b.paid), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
+    const own = opts.soId ? cash : addMoney("0", ...[...settlement.bills.values()].filter((b) => b.soId === so.id).flatMap((b) => [b.paid, b.recovered]), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
     let covered = own;
     for (const m of [...((so.milestones ?? []) as DocumentData[])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))) {
       const amt = m2(m.amount);

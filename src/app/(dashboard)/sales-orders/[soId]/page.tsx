@@ -191,6 +191,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                           {l.itemBrand
                             ? (l.description === `${l.itemBrand.item.name} – ${l.itemBrand.brand.name}` ? "Material" : `${l.itemBrand.item.name} – ${l.itemBrand.brand.name}`)
                             : l.kind === "INSTALLATION" ? "Installation (not planned)" : "Service (not planned)"}
+                          {l.part ? ` · ${l.part}` : ""}
                           {l.hsnSac ? ` · HSN/SAC ${l.hsnSac}` : ""}
                           {l.clientPoLine ? ` · contract line ${l.clientPoLine.lineNo}` : ""}
                         </div>

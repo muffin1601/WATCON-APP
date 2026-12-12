@@ -21,7 +21,8 @@
  */
 
 export type RaSettlement = {
-  bills: Map<string, { number: string; soId: string | null; due: string; paid: string }>;
+  /** paid = ordinary client money applied; recovered = advance taken back on the bill (already out of `due`). */
+  bills: Map<string, { number: string; soId: string | null; due: string; paid: string; recovered: string }>;
   receipts: Map<string, { number: string; soId: string | null; pool: string; applied: string; free: string }>;
   /** receipt id → bills it paid (oldest first). */
   applications: Map<string, { billId: string; number: string; amount: string }[]>;

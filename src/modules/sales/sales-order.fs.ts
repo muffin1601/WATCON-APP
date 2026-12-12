@@ -32,7 +32,7 @@ import { prepareRequirementSync } from "@/modules/planning/requirements.fs";
 import { startOfToday } from "@/modules/tasks/rules";
 import { dayOf, decM, decP, decQ, decR, loadClientFs, milestoneDocs, partySelect, readClientPo, soQtyByLineFs, userRefs, type D } from "./fs-shared";
 import type { Api } from "./sales-order.types";
-import { soAmendmentSchema, soListQuerySchema, soSchema } from "./sales-order.shared";
+import { orderInstallAmount, soAmendmentSchema, soListQuerySchema, soSchema } from "./sales-order.shared";
 
 /**
  * Sales orders on Firestore — `salesOrders/{id}` (SalesOrder + embedded `lines[]` SoLine +
@@ -55,7 +55,7 @@ const PENDING_GUARD = "so_amendment_pending";
 
 const soRef = (orgId: string, id: string) => ref(orgId, COL.salesOrders, id);
 
-type BuiltLine = { id: string | null; lineNo: number; clientPoLineId: string | null; itemBrandId: string | null; kind: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string; hsnSac: string | null; unit: string; quantity: string; rate: string; discountPct: string; gstRate: string; taxable: string; taxAmount: string; total: string; installBasis: "PERCENT" | "PER_UNIT" | null; installValue: string | null };
+type BuiltLine = { id: string | null; lineNo: number; clientPoLineId: string | null; itemBrandId: string | null; kind: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string; part: string | null; hsnSac: string | null; unit: string; quantity: string; rate: string; discountPct: string; gstRate: string; taxable: string; taxAmount: string; total: string; installBasis: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null; installValue: string | null };
 
 /** sales-order.buildSo — validates, prices and resolves the lines; client-PO ceiling (reads the contract + its orders in `tx`). */
 async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, excludeSoId?: string) {
@@ -91,8 +91,15 @@ async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, exc
     if (!description) throw new ValidationError("Pick an item or describe the line.", { [f("description")]: "Required." });
     if (!unit) throw new ValidationError("Give the unit for this line.", { [f("unit")]: "Required." });
     const install = kind === "INSTALLATION" && l.installBasis && l.installValue ? { installBasis: l.installBasis, installValue: l.installValue } : { installBasis: null, installValue: null };
-    return { ...l, ...install, kind, description, unit, hsnSac: l.hsnSac ?? ib?.item.hsnCode ?? (cl?.hsnSac as string | null | undefined) ?? null };
+    return { ...l, ...install, kind, description, unit, part: install.installBasis === "ORDER_PERCENT" ? null : (l.part ?? null), hsnSac: l.hsnSac ?? ib?.item.hsnCode ?? (cl?.hsnSac as string | null | undefined) ?? null };
   });
+  // Order-level installation: at most one line; its amount is always recalculated here from the other lines.
+  const orderInstall = resolved.filter((l) => l.installBasis === "ORDER_PERCENT");
+  if (orderInstall.length > 1) throw new ValidationError("Only one order-level installation charge is allowed.", { lines: "Only one order-level installation charge." });
+  for (const l of orderInstall) {
+    if (Number(l.installValue) > 100) throw new ValidationError("The installation % must be 100 or less.", { orderInstall: "100 or less." });
+    Object.assign(l, { quantity: "1", discountPct: "0", rate: orderInstallAmount(resolved, l.installValue!) });
+  }
   if (cpo) {
     const others = await soQtyByLineFs(tx, orgId, cpo.id, excludeSoId);
     const mine = new Map<string, string>();
@@ -125,7 +132,7 @@ async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, exc
     taxAmount: priced.totals.tax,
     total: priced.totals.total,
   };
-  const lines: BuiltLine[] = priced.lines.map((l, i) => ({ id: l.id, lineNo: i + 1, clientPoLineId: l.clientPoLineId, itemBrandId: l.itemBrandId, kind: l.kind, description: l.description, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, taxable: l.amounts.taxable, taxAmount: l.amounts.tax, total: l.amounts.total, installBasis: l.installBasis, installValue: l.installValue }));
+  const lines: BuiltLine[] = priced.lines.map((l, i) => ({ id: l.id, lineNo: i + 1, clientPoLineId: l.clientPoLineId, itemBrandId: l.itemBrandId, kind: l.kind, description: l.description, part: l.part, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, taxable: l.amounts.taxable, taxAmount: l.amounts.tax, total: l.amounts.total, installBasis: l.installBasis, installValue: l.installValue }));
   return { header, lines, party };
 }
 
@@ -167,6 +174,7 @@ function lineDoc(l: BuiltLine, old?: DocumentData) {
     itemBrandId: l.itemBrandId,
     kind: l.kind,
     description: l.description,
+    part: l.part,
     hsnSac: l.hsnSac,
     unit: l.unit,
     quantity: enc.qty(l.quantity),
@@ -191,7 +199,8 @@ const derived = (lines: DocumentData[], milestones: DocumentData[]) => ({
 
 /** milestone-billing.writeSoMilestonesTx on Firestore: validated schedule → embedded docs. */
 export function soMilestoneDocs(total: string, milestones: MilestoneInput[]) {
-  const errors = milestones.length ? validateSchedule(total, milestones) : [];
+  // May cover only part of the order (e.g. 30% advance + 20% on drawings; the rest is billed by running bills).
+  const errors = milestones.length ? validateSchedule(total, milestones, { requireFull: false }) : [];
   if (errors.length) throw new ValidationError(errors[0]!, { milestones: errors.join(" ") });
   return milestoneDocs(computeMilestones(total, milestones).rows, newId);
 }
@@ -690,7 +699,8 @@ export const getSalesOrder: Api["getSalesOrder"] = async (actor, id) => {
           invoicedQty: dec.qty(l.invoicedQty),
           itemBrand: ib ? { id: ib.id, item: { id: ib.item.id, code: ib.item.code, name: ib.item.name, unit: ib.item.unit }, brand: { name: ib.brand.name } } : null,
           clientPoLine: cl ? { lineNo: cl.lineNo, quantity: dec.qty(cl.quantity) } : null,
-          installBasis: l.installBasis === "PERCENT" || l.installBasis === "PER_UNIT" ? (l.installBasis as "PERCENT" | "PER_UNIT") : null,
+          installBasis: l.installBasis === "PERCENT" || l.installBasis === "PER_UNIT" || l.installBasis === "ORDER_PERCENT" ? (l.installBasis as "PERCENT" | "PER_UNIT" | "ORDER_PERCENT") : null,
+          part: str(l.part),
           installValue: str(l.installValue),
         };
       }),

@@ -112,7 +112,8 @@ export interface Api {
             clientPoLineId: string | null;
             hsnSac: string | null;
             /** INSTALLATION lines entered from a material line: how the charge was given. */
-            installBasis: "PERCENT" | "PER_UNIT" | null;
+            installBasis: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null;
+            part: string | null;
             installValue: string | null;
         }[];
         amendmentRequests: {

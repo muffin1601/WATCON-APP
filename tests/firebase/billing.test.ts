@@ -155,6 +155,26 @@ describe.skipIf(!hasEmulators)("Firestore client billing (emulator)", async () =
     expect((await bill(fin.id)).advanceRecovery).toBe("4300.00");
   });
 
+  it("advance-only schedule (30% + 20% on drawings): running bills take back 50% and the advance stays counted as received", async () => {
+    const billing = await import("@/modules/sales/milestone-billing");
+    await billing.setSoMilestones(sa, soId, { milestones: [{ label: "Advance with order", basis: "PERCENT", value: "30", trigger: "ADVANCE" }, { label: "On approval of drawings", basis: "PERCENT", value: "20", trigger: "ON_DRAWINGS" }] });
+    const adv = (amount: string, ref: string) => payments.createPayment(sa, { direction: "IN", partyId: c.client.id, projectId: c.projectA.id, soId, paymentDate: "2026-12-04", mode: "BANK_TRANSFER", reference: ref, amount, tdsAmount: "0", isAdvance: true, idempotencyKey: `rcpt-${randomUUID()}`, allocations: [] });
+    await adv("7080", "ADV30");
+    await adv("4720", "ADV20");
+    // First running bill defaults to the schedule's advance share: 30% + 20% = 50%.
+    expect((await so_.soRunningBillPreview(sa, soId)).statement).toMatchObject({ advanceAvailable: "11800.00", advanceRecoveryPct: "50.00" });
+    await deliver({ 0: "40" });
+    const a = await gen({ advanceRecoveryPct: "50" });
+    // 4,000 + 18% GST − 50% of 4,000 taken back from the advance.
+    expect(await bill(a.id)).toMatchObject({ advanceRecovery: "2000.00", netPayable: "2720.00" });
+    await submitAndAccept(a.id);
+    const s = await billing.getSoBilling(sa, soId);
+    // All 11,800 the client paid still counts: 2,000 taken back on RA-1 + 9,800 advance left.
+    expect(s.received).toBe("11800.00");
+    expect(s.milestones.map((m) => m.state)).toEqual(["PAID", "PAID"]);
+    expect((await account.clientAccount(sa, { projectId: c.projectA.id, soId })).paymentReceived).toBe("11800.00");
+  });
+
   it("Tally invoice records are references only: an unpaid advance invoice is never money received", async () => {
     const rec = (kind: string, total: string, number: string, status = "ISSUED") =>
       adminDb().doc(`orgs/${orgId}/invoiceRecords/${randomUUID()}`).set({ organizationId: orgId, number, financialYear: "2026-27", soId, projectId: c.projectA.id, partyId: c.client.id, kind, status, total: enc.money(total), taxable: enc.money(total), createdAt: new Date() });

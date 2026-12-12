@@ -159,6 +159,9 @@ function advanceFor(so: D, receipts: D[], projectBills: D[], excludeBillId?: str
   return { received, available: max0m(subMoney(received, rec.get(so.id) ?? "0.00")) };
 }
 
+/** Payment-schedule triggers that are collected before the work: running bills take them back as advance. */
+const ADVANCE_TRIGGERS = ["ADVANCE", "ON_ORDER", "ON_DRAWINGS"];
+
 /** Previous bills, outstanding receivables and the advance still to recover for an order, excluding one bill. */
 export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], excludeBillId?: string) {
   const prev = bills.filter((b) => b.status !== "CANCELLED" && b.id !== excludeBillId).sort((a, b) => a.raNumber - b.raNumber);
@@ -168,8 +171,11 @@ export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], ex
   const settlement = computeRaSettlement(settlementDocs);
   const projectBills = docs(await getQ(tx, col(orgId, COL.raBills).where("projectId", "==", so.projectId)));
   const advance = advanceFor(so, settlementDocs.receipts, projectBills, excludeBillId);
-  // Recovery % of this order's latest bill: the default for the next one.
-  const lastPct = [...prev].reverse().find((p) => p.advanceRecoveryPct !== null && p.advanceRecoveryPct !== undefined)?.advanceRecoveryPct;
+  // Recovery % of this order's latest bill: the default for the next one. First bill: the order's advance share
+  // from its payment schedule (e.g. 30% advance + 20% on drawings → 50%).
+  const schedulePct = addMoney("0", ...((so.milestones ?? []) as D[]).filter((m) => ADVANCE_TRIGGERS.includes(m.trigger) && m.basis === "PERCENT").map((m) => Number(dec.rate(m.percent ?? 0)).toFixed(2)));
+  const lastStored = [...prev].reverse().find((p) => p.advanceRecoveryPct !== null && p.advanceRecoveryPct !== undefined)?.advanceRecoveryPct;
+  const defaultPct = lastStored !== undefined ? p2(lastStored) : cmpMoney(schedulePct, "0") > 0 ? schedulePct : null;
   const previousOutstanding = addMoney(Z, ...prev.map((p) => {
     const b = settlement.bills.get(p.id);
     return b ? max0m(subMoney(b.due, b.paid)) : m2(p.netPayable);
@@ -177,7 +183,7 @@ export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], ex
   const receivedToDate = addMoney(Z, ...[...settlement.bills.values()].filter((b) => b.soId === so.id).map((b) => b.paid), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
   // Ordinary client money settles running bills automatically (oldest first); receipts marked as an advance are
   // recovered on each bill instead (a % of the bill value), so they are never counted twice.
-  return { prev, previousValue, previousBilled, previousOutstanding, receivedToDate, advanceReceived: advance.received, advanceAvailable: advance.available, lastAdvancePct: lastPct === undefined || lastPct === null ? null : p2(lastPct), hasFinal: prev.some((p) => p.isFinal), settlement };
+  return { prev, previousValue, previousBilled, previousOutstanding, receivedToDate, advanceReceived: advance.received, advanceAvailable: advance.available, lastAdvancePct: defaultPct, hasFinal: prev.some((p) => p.isFinal), settlement };
 }
 
 function deductions(o: { gross: string; gst: string; retentionPct: string; otherDeductions: string; advanceRecovery: string | null; advanceRecoveryPct?: string | null; advanceAvailable: string; advanceReceived: string; soTaxable: string; isFinal: boolean }) {

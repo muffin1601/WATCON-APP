@@ -1,4 +1,4 @@
-import type { SoFormValues, SoLine } from "./so-form";
+import type { OrderInstall, SoFormValues, SoLine } from "./so-form";
 
 type SoLike = {
   projectId: string;
@@ -11,7 +11,7 @@ type SoLike = {
   billingSchedule: string | null;
   paymentTerms: string | null;
   notes: string | null;
-  lines: { id: string; clientPoLineId: string | null; itemBrandId: string | null; kind?: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string | null; hsnSac: string | null; unit: string | null; quantity: string; rate: string; discountPct: string; gstRate: string; deliveredQty: string; invoicedQty: string; installBasis?: "PERCENT" | "PER_UNIT" | null; installValue?: string | null }[];
+  lines: { id: string; clientPoLineId: string | null; itemBrandId: string | null; kind?: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string | null; hsnSac: string | null; unit: string | null; quantity: string; rate: string; discountPct: string; gstRate: string; deliveredQty: string; invoicedQty: string; installBasis?: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null; installValue?: string | null; part?: string | null }[];
 };
 
 /** Form values for editing a draft order, or proposing an amendment to an approved one. */
@@ -28,16 +28,24 @@ export function soInitial(so: SoLike): SoFormValues {
     paymentTerms: so.paymentTerms ?? "",
     notes: so.notes ?? "",
     lines: soLines(so.lines),
+    orderInstall: soOrderInstall(so.lines),
   };
+}
+
+/** The order-level installation line (ORDER_PERCENT), shown in the form as one % field. */
+export function soOrderInstall(lines: SoLike["lines"]): OrderInstall | null {
+  const l = lines.find((x) => x.installBasis === "ORDER_PERCENT");
+  return l ? { id: l.id, description: l.description ?? "", pct: String(Number(l.installValue ?? 0)), gstRate: String(Number(l.gstRate)), hsnSac: l.hsnSac ?? "" } : null;
 }
 
 /** Stored lines → form lines. An INSTALLATION line saved from a material line folds back under that line. */
 export function soLines(lines: SoLike["lines"]): SoLine[] {
   const out: SoLine[] = [];
   for (const l of lines) {
+    if (l.installBasis === "ORDER_PERCENT") continue;
     const prev = out[out.length - 1];
     if (l.kind === "INSTALLATION" && l.installBasis && l.installValue && prev && (prev.kind ?? (prev.itemBrandId ? "MATERIAL" : "SERVICE")) === "MATERIAL" && !prev.install) {
-      prev.install = { key: l.id, id: l.id, basis: l.installBasis, value: String(Number(l.installValue)) };
+      prev.install = { key: l.id, id: l.id, basis: l.installBasis as "PERCENT" | "PER_UNIT", value: String(Number(l.installValue)) };
       continue;
     }
     out.push(toFormLine(l));
@@ -54,6 +62,7 @@ function toFormLine(l: SoLike["lines"][number]): SoLine {
     itemBrandId: l.itemBrandId,
     kind: l.kind ?? null,
     description: l.description ?? "",
+    part: l.part ?? "",
     hsnSac: l.hsnSac ?? "",
     unit: l.unit ?? "",
     quantity: l.quantity,

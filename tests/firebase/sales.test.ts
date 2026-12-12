@@ -57,6 +57,27 @@ describe.skipIf(!hasEmulators)("Firestore sales (emulator)", async () => {
     expect((await sales.sourceQuotationOfSo(sa, a.soId))?.id).toBe(q.id);
   });
 
+  it("parts + order discount + order-level installation: the server recalculates the installation line", async () => {
+    const line = (part: string, rate: string, quantity = "1") => ({ kind: "SERVICE", description: `${part} MEP`, unit: "Job", part, quantity, rate, discountPct: "18", gstRate: "18" });
+    const so = await sales.createSalesOrder(sa, {
+      projectId: c.projectA.id,
+      partyId: c.client.id,
+      orderDate: "2026-12-07",
+      lines: [
+        line("Swimming Pool", "8533016"),
+        line("SS Bar Stool", "70000", "6"),
+        line("Water Body", "2148867"),
+        // A wrong rate from the browser is ignored: the server works it out.
+        { kind: "INSTALLATION", description: "Drawings, Installation, Testing & Commissioning @12%", unit: "Job", quantity: "5", rate: "1", gstRate: "18", installBasis: "ORDER_PERCENT", installValue: "12", part: "Swimming Pool" },
+      ],
+    });
+    const { so: got } = await sales.getSalesOrder(sa, so.id);
+    expect(got.lines.map((l) => l.part)).toEqual(["Swimming Pool", "SS Bar Stool", "Water Body", null]);
+    const inst = got.lines[3]!;
+    expect([inst.installBasis, inst.quantity, inst.taxable]).toEqual(["ORDER_PERCENT", "1", "1092425.29"]);
+    expect(got.taxable).toBe("10195969.35");
+  });
+
   it("optional client PO: sales orders can never exceed a contract line", async () => {
     const cpo = await cpos.createClientPo(sa, { projectId: c.projectA.id, partyId: c.client.id, clientPoNumber: "ACME/77", poDate: "2026-11-30", lines: [{ description: "Cable supply", unit: "Mtr", quantity: "10", rate: "100", gstRate: "18" }] });
     await expect(cpos.createClientPo(sa, { projectId: c.projectA.id, partyId: c.client.id, clientPoNumber: "acme/77", poDate: "2026-11-30", lines: [{ description: "x", unit: "Nos", quantity: "1", rate: "1", gstRate: "18" }] })).rejects.toThrow(/already recorded/);

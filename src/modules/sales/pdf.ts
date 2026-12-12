@@ -2,7 +2,7 @@ import "server-only";
 import type { PdfColumn, PdfDoc } from "@/components/documents/pdf/types";
 import { formatDate } from "@/lib/format";
 import { stateName } from "@/lib/gst";
-import { amountInWords } from "@/lib/money";
+import { addMoney, amountInWords, lineAmounts, subMoney } from "@/lib/money";
 import type { Actor } from "@/lib/permissions/definitions";
 import { docState, isZero, loadPdfOrg, partyPanel, pct, projectLabel, qty, rate, rs, signDate, taxByRate, termsSection } from "@/modules/documents/pdf-kit";
 import { loadParty } from "@/modules/documents/pdf-models";
@@ -83,9 +83,9 @@ export async function salesOrderPdf(actor: Actor, id: string): Promise<PdfDoc> {
       { label: "Order value", value: rs(so.total) },
     ],
     tableTitle: "Order items",
-    columns: priced,
-    rows: so.lines.map((l) => ({ n: String(l.lineNo), item: l.description, hsn: l.hsnSac ?? "", qty: qty(l.quantity), unit: l.unit, rate: rate(l.rate), gst: pct(l.gstRate), amt: rate(l.taxable) })),
-    totals: [{ label: "Taxable value", value: rs(so.taxable) }, { label: "GST", value: rs(so.taxAmount) }, { label: "Order total", value: rs(so.total), kind: "grand" }],
+    columns: soColumns(so.lines),
+    rows: so.lines.map((l) => ({ n: String(l.lineNo), item: l.part ? { text: l.description, sub: l.part } : l.description, hsn: l.hsnSac ?? "", qty: qty(l.quantity), unit: l.unit, rate: rate(l.rate), disc: isZero(l.discountPct) ? "—" : pct(l.discountPct), gst: pct(l.gstRate), amt: rate(l.taxable) })),
+    totals: [...soBuildUp(so.lines), { label: "Taxable value", value: rs(so.taxable) }, { label: "GST", value: rs(so.taxAmount) }, { label: "Order total", value: rs(so.total), kind: "grand" }],
     amountInWords: amountInWords(so.total),
     taxSummary: taxByRate(so.lines),
     sections: sections(termsSection("Delivery schedule", so.deliverySchedule), termsSection("Billing schedule", so.billingSchedule), termsSection("Notes", so.notes)),
@@ -95,6 +95,33 @@ export async function salesOrderPdf(actor: Actor, id: string): Promise<PdfDoc> {
       { label: "Client acceptance", note: "Sign & stamp" },
     ],
   };
+}
+
+type SoPdfLine = { part: string | null; quantity: string; rate: string; discountPct: string; taxable: string; installBasis: string | null; installValue: string | null };
+
+/** Adds a Disc column only when some line has a discount. */
+function soColumns(lines: SoPdfLine[]): PdfColumn[] {
+  if (lines.every((l) => isZero(l.discountPct))) return priced;
+  return priced.flatMap((c) => (c.key === "item" ? [{ ...c, width: 32 }] : c.key === "gst" ? [{ key: "disc", label: "Disc", width: 5, align: "right" as const }, c] : [c]));
+}
+
+/** Part totals and total → less discount → after discount → installation (only the rows that apply). */
+function soBuildUp(lines: SoPdfLine[]): NonNullable<PdfDoc["totals"]> {
+  const supply = lines.filter((l) => l.installBasis !== "ORDER_PERCENT");
+  const inst = lines.find((l) => l.installBasis === "ORDER_PERCENT");
+  const gross = (l: SoPdfLine) => lineAmounts({ qty: l.quantity, rate: l.rate, discountPct: "0", gstRate: "0" }, "INTER").gross;
+  const byPart = new Map<string, string>();
+  for (const l of supply) byPart.set(l.part || "Other", addMoney(byPart.get(l.part || "Other") ?? "0.00", gross(l)));
+  const total = addMoney("0.00", ...supply.map(gross));
+  const after = addMoney("0.00", ...supply.map((l) => l.taxable));
+  const out: NonNullable<PdfDoc["totals"]> = [];
+  if (supply.some((l) => l.part)) for (const [k, v] of byPart) out.push({ label: k, value: rs(v), kind: "info" });
+  if (!isZero(subMoney(total, after)) || inst) {
+    out.push({ label: "Total", value: rs(total) });
+    if (!isZero(subMoney(total, after))) out.push({ label: "Less discount", value: `- ${rs(subMoney(total, after))}`, kind: "deduction" }, { label: "Total after discount", value: rs(after) });
+    if (inst) out.push({ label: `Drawings, installation, testing & commissioning @${Number(inst.installValue)}%`, value: rs(inst.taxable) });
+  }
+  return out;
 }
 
 // ───────────── Running account bill ─────────────
