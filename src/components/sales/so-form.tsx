@@ -1,6 +1,6 @@
 "use client";
 
-import { FileUp, Plus, Trash2, X } from "lucide-react";
+import { ClipboardPaste, FileUp, Plus, Trash2, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -24,6 +24,8 @@ import type { MilestoneInput } from "@/modules/commercial/payment-terms";
 import { createSalesOrderAction, requestSoAmendmentAction, updateSalesOrderAction } from "@/modules/sales/actions";
 import { orderInstallAmount } from "@/modules/sales/sales-order.shared";
 import type { ClientOpt, ProjectOpt } from "./cpo-form";
+import { FormDialog } from "@/components/shared/dialogs";
+import { PASTE_COLUMNS, parseSoPaste } from "./so-paste";
 
 export type SoLineKind = "MATERIAL" | "SERVICE" | "INSTALLATION";
 export type InstallBasis = "PERCENT" | "PER_UNIT";
@@ -141,9 +143,10 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
   const optMap = useMemo(() => new Map(allOptions.map((o) => [o.id, o])), [allOptions]);
   const itemChoices = useMemo(() => allOptions.map((x) => ({ value: x.id, label: `${x.itemName} — ${x.brandName}`, hint: `${x.itemCode} · stock ${formatQty(x.currentQty)} ${x.unit}` })), [allOptions]);
   const [quickAdd, setQuickAdd] = useState<{ line: number; name: string } | null>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const pickItem = (i: number, id: string | null, ob = id ? optMap.get(id) : undefined) => {
     const l = v.lines[i]!;
-    setLine(i, { itemBrandId: id, kind: id ? "MATERIAL" : l.kind, unit: ob?.unit ?? l.unit, hsnSac: ob?.hsnCode ?? l.hsnSac, gstRate: ob?.gstRate ? n(ob.gstRate) : l.gstRate, description: l.description || (ob ? `${ob.itemName} – ${ob.brandName}` : "") });
+    setLine(i, { ...(l.note?.startsWith("Pasted:") ? { note: undefined } : {}), itemBrandId: id, kind: id ? "MATERIAL" : l.kind, unit: ob?.unit ?? l.unit, hsnSac: ob?.hsnCode ?? l.hsnSac, gstRate: ob?.gstRate ? n(ob.gstRate) : l.gstRate, description: l.description || (ob ? `${ob.itemName} – ${ob.brandName}` : "") });
   };
   const itemPicker = (l: SoLine, i: number) => (
     <SingleSelect
@@ -349,7 +352,20 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
         {errors.lines && <p className="text-xs text-destructive">{errors.lines}</p>}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-3">
-            <Button type="button" size="sm" variant="outline" onClick={() => set({ lines: [...v.lines, { ...blank(), part: v.lines[v.lines.length - 1]?.part ?? "", discountPct: discAll || "0" }] })}><Plus /> Add line</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => set({ lines: [...v.lines, { ...blank(), part: v.lines[v.lines.length - 1]?.part ?? "", discountPct: discAll || "0" }] })}><Plus /> Add line</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setPasteOpen(true)}><ClipboardPaste /> Paste from Excel</Button>
+            </div>
+            <PasteDialog
+              open={pasteOpen}
+              onOpenChange={setPasteOpen}
+              options={allOptions}
+              onAdd={(pasted) => {
+                const empty = (l: SoLine) => !l.itemBrandId && !l.description && !l.quantity && !l.rate;
+                const keep = v.lines.filter((l) => !empty(l));
+                set({ lines: [...keep, ...pasted.map((l) => ({ ...l, discountPct: discAll || "0" }))] });
+              }}
+            />
             <OrderCharges
               discAll={discAll}
               setDiscAll={setDiscAll}
@@ -458,6 +474,42 @@ function MobileLine({ l, i, setLine, picker, errors, orig, amend, onRemove, canR
       {(errors[`lines.${i}.quantity`] || errors[`lines.${i}.description`]) && <p className="text-xs text-destructive">{errors[`lines.${i}.quantity`] ?? errors[`lines.${i}.description`]}</p>}
       <p className="text-right text-sm tabular-nums">{amt ? formatINR(amt.total) : "—"}</p>
     </div>
+  );
+}
+
+/** Paste rows copied from Excel: Part · Item · Brand · Unit · Qty · Rate (· GST %). */
+function PasteDialog({ open, onOpenChange, options, onAdd }: { open: boolean; onOpenChange: (o: boolean) => void; options: ItemBrandOpt[]; onAdd: (lines: SoLine[]) => void }) {
+  const [text, setText] = useState("");
+  const r = useMemo(() => (text.trim() ? parseSoPaste(text, options) : null), [text, options]);
+  return (
+    <FormDialog open={open} onOpenChange={onOpenChange} wide title="Paste lines from Excel" description="Paste rows copied from Excel (Ctrl+C / Ctrl+V), or choose a CSV file. Columns in this order:">
+      {(close) => (
+        <div className="space-y-3 text-sm">
+          <div className="flex flex-wrap gap-1">{PASTE_COLUMNS.map((c) => <span key={c} className="rounded-md border bg-muted/40 px-2 py-0.5 text-xs">{c}</span>)}</div>
+          <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+            <li>Brand <b>Service</b> = a service / lump-sum line (billed, not planned), e.g. “Fittings (lump sum)”.</li>
+            <li>Items are matched by item name or code and brand name. Brand can be empty if the item has only one brand.</li>
+            <li>Rows without a quantity (e.g. RO) are skipped. A heading row is ignored.</li>
+          </ul>
+          <Textarea aria-label="Pasted rows" rows={8} className="font-mono text-xs" placeholder={"Swimming Pool\tPump 3 HP\tPentair\tNos\t3\t149724"} value={text} onChange={(e) => setText(e.target.value)} />
+          <label className="block space-y-1 text-xs text-muted-foreground">
+              Or choose a CSV file (same columns, first row may be headings)
+              <input type="file" accept=".csv,.tsv,.txt,text/csv" className="block w-full text-xs text-foreground file:mr-2 file:rounded-md file:border file:bg-muted file:px-2 file:py-1" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) setText(await f.text()); }} />
+            </label>
+          {r && (
+            <div className="space-y-1 rounded-md border bg-muted/30 p-2 text-xs">
+              <p><b>{r.lines.length}</b> lines: {r.matched} matched · {r.services} services · <span className={cn(r.toPick > 0 && "font-medium text-amber-700 dark:text-amber-300")}>{r.toPick} to pick</span>{r.skipped.length > 0 && ` · ${r.skipped.length} skipped`}</p>
+              {r.skipped.length > 0 && <p className="text-muted-foreground">Skipped: {r.skipped.slice(0, 8).map((s) => `row ${s.row} ${s.text} (${s.reason})`).join("; ")}{r.skipped.length > 8 ? " …" : ""}</p>}
+              {r.toPick > 0 && <p className="text-muted-foreground">Lines “to pick” are added with their name; choose the material on each (or use “Add new item”) before saving.</p>}
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={close}>Cancel</Button>
+            <Button type="button" disabled={!r?.lines.length} onClick={() => { onAdd(r!.lines); setText(""); close(); toast.success(`${r!.lines.length} lines added.`); }}>Add {r?.lines.length ?? 0} lines</Button>
+          </div>
+        </div>
+      )}
+    </FormDialog>
   );
 }
 

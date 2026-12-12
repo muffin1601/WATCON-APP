@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { runAction } from "@/lib/actions";
 import { ValidationError } from "@/lib/errors";
+import { importItems } from "./import.fs";
 import { itemBrandOptions } from "./locations";
 import { createBrand, createItem, linkBrand, listBrandOptions, postStockMovement, setBrandStatus, setItemStatus, unlinkBrand, updateBrand, updateItem } from "./service";
 
@@ -45,6 +46,11 @@ export async function unlinkBrandAction(itemBrandId: string) {
   return runAction(async (actor) => {
     await unlinkBrand(actor, String(itemBrandId));
   }, INVENTORY);
+}
+
+/** Bulk import from Excel (a batch of up to 25 rows): missing brands and items are created, all brands linked. */
+export async function importItemsAction(rows: unknown) {
+  return runAction(async (actor) => importItems(actor, rows), INVENTORY);
 }
 
 /** Active brands for the quick "add item" dialog on order lines. */

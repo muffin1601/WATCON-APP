@@ -78,6 +78,17 @@ describe.skipIf(!hasEmulators)("Firestore sales (emulator)", async () => {
     expect(got.taxable).toBe("10195969.35");
   });
 
+  it("bulk item import: creates items and brands, links every brand, and is safe to run twice", async () => {
+    const { importItems } = await import("@/modules/inventory/import.fs");
+    const rows = [
+      { name: "Pump 3 HP 20.75 m3/hr", category: "Pumps", unit: "Nos", description: "3 HP single stage centrifugal pump", brands: ["Pentair", "Wibi"] },
+      { name: 'Side Mount Multiport Valve 2"', category: "Filtration", unit: "Nos", brands: ["Pentair", "Wibi"] },
+      { name: "Sand Media for Filter", unit: "Kg", brands: ["Local"] },
+    ];
+    expect(await importItems(sa, rows)).toMatchObject({ itemsCreated: 3, itemsExisting: 0, brandsCreated: 3, linksCreated: 5, errors: [] });
+    expect(await importItems(sa, [...rows, { name: "pump 3 hp 20.75 M3/HR", unit: "Nos", brands: ["KSB"] }])).toMatchObject({ itemsCreated: 0, itemsExisting: 4, brandsCreated: 1, linksCreated: 1, errors: [] });
+  });
+
   it("optional client PO: sales orders can never exceed a contract line", async () => {
     const cpo = await cpos.createClientPo(sa, { projectId: c.projectA.id, partyId: c.client.id, clientPoNumber: "ACME/77", poDate: "2026-11-30", lines: [{ description: "Cable supply", unit: "Mtr", quantity: "10", rate: "100", gstRate: "18" }] });
     await expect(cpos.createClientPo(sa, { projectId: c.projectA.id, partyId: c.client.id, clientPoNumber: "acme/77", poDate: "2026-11-30", lines: [{ description: "x", unit: "Nos", quantity: "1", rate: "1", gstRate: "18" }] })).rejects.toThrow(/already recorded/);

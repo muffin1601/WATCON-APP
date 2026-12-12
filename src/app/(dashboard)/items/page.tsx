@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ImportItemsButton } from "@/components/inventory/import-items";
 import { AddItemButton } from "@/components/inventory/item-form";
 import { PostMovementButton } from "@/components/inventory/movement-form";
 import { ItemsTable } from "@/components/inventory/tables";
@@ -26,6 +27,7 @@ export default async function ItemsPage({ searchParams }: PageProps<"/items">) {
         actions={
           <>
             <PostMovementButton positions={positions} canPost={caps.canPost} canAdjust={caps.canAdjust} today={todayString()} variant="outline" />
+            {caps.canManage && <ImportItemsButton />}
             {caps.canManage && <AddItemButton />}
           </>
         }
