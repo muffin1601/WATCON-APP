@@ -298,6 +298,8 @@ export async function projectAccountsDashboardFs(actor: Actor, projectId: string
     materialDispatched: client?.dispatchedValue ?? ZERO,
     materialReceived: client?.receivedAtSiteValue ?? ZERO,
     runningBills: client?.runningBillTotal ?? ZERO,
+    // Running bills raised but not yet paid by client receipts (what is still to receive on bills).
+    runningBillsDue: client?.outstandingBilled ?? ZERO,
     tallyInvoiceValue: tally.invoiced,
     clientPaymentsReceived: received,
     outstandingInvoice: max0(subMoney(subMoney(tally.invoiced, tally.creditNotes), received)),

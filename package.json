@@ -26,6 +26,7 @@
         "cloudtest:marker": "tsx --conditions=react-server scripts/firebase/cloud-test-marker.ts",
         "firebase:check": "tsx --conditions=react-server scripts/firebase/check-connectivity.ts",
         "firebase:init": "tsx --conditions=react-server scripts/firebase/init.ts",
+        "firebase:reset-data": "tsx --conditions=react-server scripts/firebase/reset-business-data.ts",
         "firebase:reset-password": "tsx --conditions=react-server scripts/firebase/reset-admin-password.ts",
         "firebase:smoke": "node scripts/firebase/emulators.mjs exec \"npx tsx --conditions=react-server scripts/firebase/smoke-app.ts\"",
         "functions:build": "npm --prefix functions run build"

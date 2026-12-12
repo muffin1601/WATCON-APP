@@ -17,6 +17,7 @@ import { ConsumptionButton, LocationBalancesTable, ReservationsTable } from "@/c
 import { MrpSection } from "@/components/planning/mrp-section";
 import { ProjectArchiveButton } from "@/components/projects/project-archive-button";
 import { PROJECT_TABS } from "@/components/projects/project-breadcrumbs";
+import { SHOW_PROJECT_TASKS } from "@/components/projects/flags";
 import { ProjectSwitcher } from "@/components/projects/project-switcher";
 import { StatusUpdateForm } from "@/components/projects/status-update-form";
 import { ReportActions } from "@/components/reports/report-actions";
@@ -97,6 +98,7 @@ function buildGroups(user: Actor, counts: Partial<Record<DocKind, DocCount>>, ta
   const hidden = new Set<string>([
     ...(documents ? [] : ["sales-orders", "client-pos", "planning", "stock", "purchase-orders", "rate-enquiries", "challans", "site-receipts", "documents"]),
     ...(commercial ? [] : ["accounts"]),
+    ...(SHOW_PROJECT_TASKS ? [] : ["tasks"]),
   ]);
   return groups.map((g) => ({ ...g, tabs: g.tabs.filter((t) => !hidden.has(t.key)) })).filter((g) => g.tabs.length > 0);
 }
@@ -150,7 +152,7 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
                 </Link>
               </Button>
             )}
-            {capabilities.canCreateTask && (
+            {SHOW_PROJECT_TASKS && capabilities.canCreateTask && (
               <Button asChild size="sm" variant={soCta ? "outline" : "default"}>
                 <Link href={`/tasks/new?projectId=${project.id}`}>
                   <Plus /> Create task
@@ -326,7 +328,7 @@ async function Overview({ user, project, counts, capabilities, sp, commercial }:
               </p>
             </section>
           )}
-          <section className="rounded-xl border bg-card p-4" aria-label="Task progress">
+          {SHOW_PROJECT_TASKS && <section className="rounded-xl border bg-card p-4" aria-label="Task progress">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold">Task progress</h2>
               <Link href={t("tasks")} className="text-xs text-primary hover:underline">
@@ -345,7 +347,7 @@ async function Overview({ user, project, counts, capabilities, sp, commercial }:
                 <ReportActions params={{ type: "project", id: project.id }} />
               </div>
             )}
-          </section>
+          </section>}
         </div>
       </div>
 
@@ -367,7 +369,7 @@ async function Overview({ user, project, counts, capabilities, sp, commercial }:
           </div>
         )}
       </section>
-      <ProjectTasks projectId={project.id} userId={user} sp={{ ...sp, pageSize: sp.pageSize ?? "5" }} compact canCreate={capabilities.canCreateTask} />
+      {SHOW_PROJECT_TASKS && <ProjectTasks projectId={project.id} userId={user} sp={{ ...sp, pageSize: sp.pageSize ?? "5" }} compact canCreate={capabilities.canCreateTask} />}
     </div>
   );
 }
@@ -493,6 +495,7 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
     ? [
         { label: "Sales Order value", value: figures.salesOrderValue, href: tab("sales-orders") },
         { label: "Running bills", value: figures.runningBills, href: tab("running-bills") },
+        { label: "Remaining to receive on running bills", value: figures.runningBillsDue, href: tab("running-bills"), tone: cmpMoney(figures.runningBillsDue, "0") > 0 ? "warn" : undefined },
         { label: "Tally invoice value (reference)", value: figures.tallyInvoiceValue, href: "/invoice-records" },
         { label: "Client payments received", value: figures.clientPaymentsReceived, href: tab("client-receipts"), tone: "good" },
         { label: "Outstanding invoice amount", value: figures.outstandingInvoice, href: "/invoice-records", tone: cmpMoney(figures.outstandingInvoice, "0") > 0 ? "warn" : undefined },
@@ -524,7 +527,7 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
       {figures && cmpMoney(figures.advanceInvoicedNotReceived, "0") > 0 && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">Advance invoiced — payment not received: <b>{formatINR(figures.advanceInvoicedNotReceived)}</b>. An advance invoice record is a reference only; it is not money until a client receipt is recorded.</p>
       )}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         {headline.map((h) => (
           <Link key={h.label} href={h.href} className="rounded-xl border bg-card p-3 transition-colors hover:border-primary/50 hover:bg-muted/30">
             <p className="text-xs text-muted-foreground">{h.label}</p>

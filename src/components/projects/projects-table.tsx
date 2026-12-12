@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { formatDate } from "@/lib/format";
 import { setProjectArchivedAction } from "@/modules/projects/actions";
+import { SHOW_PROJECT_TASKS } from "@/components/projects/flags";
 
 export type ProjectRow = {
   id: string;
@@ -92,8 +93,13 @@ export function ProjectsTable({ rows, canEdit, canArchive, canCreate }: { rows: 
     { id: "address", header: "Site address", cell: ({ row }) => <span className="line-clamp-2 max-w-64 text-sm text-muted-foreground">{row.original.siteAddress}</span> },
     { id: "status", header: "Status", sortKey: "status", cell: ({ row }) => <StatusBadge kind="project" status={row.original.status} /> },
     { id: "manager", header: "Manager", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.manager ?? "—"}</span> },
-    { id: "tasks", header: "Tasks", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.total}</span> },
-    { id: "completed", header: "Done", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.completed}</span> },
+    // Tasks temporarily hidden from projects: flip SHOW_PROJECT_TASKS to bring these columns back.
+    ...(SHOW_PROJECT_TASKS
+      ? [
+          { id: "tasks", header: "Tasks", className: "text-right", cell: ({ row }: { row: { original: ProjectRow } }) => <span className="tabular-nums">{row.original.total}</span> },
+          { id: "completed", header: "Done", className: "text-right", cell: ({ row }: { row: { original: ProjectRow } }) => <span className="tabular-nums">{row.original.completed}</span> },
+        ]
+      : []),
     {
       id: "progress",
       header: "Progress",

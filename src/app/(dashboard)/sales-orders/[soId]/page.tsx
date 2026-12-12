@@ -230,7 +230,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                   <thead className="bg-muted/40 text-xs text-muted-foreground">
                     <tr>
                       <th className="px-3 py-2 text-left font-medium">Line</th>
-                      <th className="px-3 py-2 text-right font-medium">Ordered</th>
+                      <th className="px-3 py-2 text-right font-medium">Qty</th>
                       <th className="px-3 py-2 text-right font-medium">Purchased</th>
                       <th className="px-3 py-2 text-right font-medium">Received</th>
                       <th className="px-3 py-2 text-right font-medium">Delivered</th>
