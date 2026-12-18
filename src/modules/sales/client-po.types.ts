@@ -75,6 +75,9 @@ export interface Api {
             id: string;
             description: string;
             itemId: string | null;
+            /** Brands allowed for the item (carried into sales orders), with their names for "Make: A / B". */
+            allowedItemBrandIds: string[];
+            allowedBrands: string[];
             unit: string;
             lineNo: number;
             hsnSac: string | null;

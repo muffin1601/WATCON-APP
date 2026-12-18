@@ -73,8 +73,8 @@ export default async function ClientQuotePage({ params }: PageProps<"/client-quo
                 <tr key={l.id}>
                   <td className="px-3 py-2 text-muted-foreground">{l.lineNo}</td>
                   <td className="px-3 py-2">
-                    {l.description}
-                    {l.brand && <span className="block text-xs text-muted-foreground">Brand: {l.brand}</span>}
+                    <span className="whitespace-pre-line">{l.description}</span>
+                    {l.brand && <span className="block text-xs text-muted-foreground">Make: {l.brand}</span>}
                   </td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.quantity.toFixed(3))} {l.unit}</td>
                   <td className="px-3 py-2 text-right tabular-nums">{formatINR(l.rate.toFixed(2))}</td>

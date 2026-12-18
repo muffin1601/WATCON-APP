@@ -95,7 +95,7 @@ export type ItemBrandView = {
   id: string;
   itemId: string;
   brandId: string;
-  item: { id: string; code: string; name: string; unit: string; hsnCode: string | null; gstRate: string | null; status: string; category: string | null; image: string | null };
+  item: { id: string; code: string; name: string; unit: string; hsnCode: string | null; gstRate: string | null; status: string; category: string | null; image: string | null; description: string | null };
   brand: { id: string; name: string; status: string };
   /** "Item – Brand" */
   label: string;
@@ -119,7 +119,7 @@ export async function itemBrandsById(orgId: string): Promise<Map<string, ItemBra
       id: l.id,
       itemId: i.id,
       brandId: b.id,
-      item: { id: i.id, code: i.code, name: i.name, unit: i.unit, hsnCode: str(i.hsnCode), gstRate: typeof i.gstRate === "number" ? String(Number(dec.pct(i.gstRate))) : null, status: i.status, category: str(i.category), image: images[0]?.path ?? null },
+      item: { id: i.id, code: i.code, name: i.name, unit: i.unit, hsnCode: str(i.hsnCode), gstRate: typeof i.gstRate === "number" ? String(Number(dec.pct(i.gstRate))) : null, status: i.status, category: str(i.category), image: images[0]?.path ?? null, description: str(i.description) },
       brand: { id: b.id, name: b.name, status: b.status },
       label: `${i.name} – ${b.name}`,
       currentQty: dec.qty(l.currentQty ?? 0),
@@ -325,33 +325,77 @@ export const pmReturned = (pm: PmCounters) => s(pm, "TRANSFER_OUT") + s(pm, "RET
 export const CONFIRMED_SO = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED"] as const;
 export const DRIVING_SO = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"] as const;
 
-export type SoAuthority = { name: string; total: string; used: string; remaining: string };
+/**
+ * Allowed brands of a Sales Order line (item–brand ids of ONE item): any of them may be bought, reserved and sent
+ * to site for it. Older lines carry just `itemBrandId`.
+ */
+export const lineBrandIds = (l: DocumentData): string[] => (Array.isArray(l.allowedItemBrandIds) && l.allowedItemBrandIds.length ? (l.allowedItemBrandIds as string[]) : l.itemBrandId ? [l.itemBrandId as string] : []);
+/** Brands a planning requirement covers (project requirements are per item; general stock per item–brand). */
+export const reqBrandIds = (r: DocumentData | undefined): string[] => (r && Array.isArray(r.itemBrandIds) && r.itemBrandIds.length ? (r.itemBrandIds as string[]) : r?.itemBrandId ? [r.itemBrandId as string] : []);
+
+/**
+ * What the confirmed Sales Orders still allow for one ITEM of a project. Brands are interchangeable: `brands` is
+ * every brand allowed on the project's lines of that item, `total` their quantity and `used` what was sent /
+ * delivered in any of those brands. `group` (the item id) ties together the brands sharing one allowance.
+ */
+export type SoAuthority = { name: string; total: string; used: string; remaining: string; group: string; brands: string[] };
 
 /**
  * READ phase. The confirmed Sales Orders of the project (read in the transaction → locked, so
  * concurrent issues / reservations for the project serialise) + the project-material docs.
- * `extra` adds quantities this same transaction is about to use (e.g. other lines of one challan).
+ * Returns one entry per asked item–brand; brands of the same item share the same figures (same `group`).
+ * A brand not allowed on any line of its item gets total 0.
  */
 export async function soAuthorityFs(tx: Transaction, orgId: string, projectId: string, itemBrandIds: string[], names: Map<string, ItemBrandView>): Promise<Map<string, SoAuthority>> {
   const out = new Map<string, SoAuthority>();
-  const sos = await tx.get(col(orgId, COL.salesOrders).where("projectId", "==", projectId).where("status", "in", [...CONFIRMED_SO]));
   const uniqIbs = [...new Set(itemBrandIds)];
   if (!uniqIbs.length) return out;
-  const pms = await tx.getAll(...uniqIbs.map((ib) => pmRef(orgId, projectId, ib)));
-  uniqIbs.forEach((ib, i) => {
-    let total = 0;
-    for (const so of sos.docs) for (const l of (so.get("lines") ?? []) as DocumentData[]) if (l.kind === "MATERIAL" && l.itemBrandId === ib) total += l.quantity ?? 0;
-    const used = Math.max(0, pmAuthorityUsed(readPm(pms[i]!.data())));
-    out.set(ib, { name: names.get(ib)?.label ?? "This item", total: dec.qty(total), used: dec.qty(used), remaining: dec.qty(Math.max(0, total - used)) });
-  });
+  const sos = await tx.get(col(orgId, COL.salesOrders).where("projectId", "==", projectId).where("status", "in", [...CONFIRMED_SO]));
+  const itemOf = (ib: string) => names.get(ib)?.itemId ?? `ib:${ib}`;
+  // Per item: Σ quantity of its material lines and the union of their allowed brands.
+  const byItem = new Map<string, { total: number; brands: Set<string> }>();
+  for (const so of sos.docs) {
+    for (const l of (so.get("lines") ?? []) as DocumentData[]) {
+      if (l.kind !== "MATERIAL" || !l.itemBrandId) continue;
+      const brands = lineBrandIds(l);
+      const g = byItem.get(itemOf(brands[0]!)) ?? { total: 0, brands: new Set<string>() };
+      g.total += l.quantity ?? 0;
+      for (const b of brands) g.brands.add(b);
+      byItem.set(itemOf(brands[0]!), g);
+    }
+  }
+  const groups = [...new Set(uniqIbs.map(itemOf))];
+  const pmIbs = [...new Set(groups.flatMap((gid) => [...(byItem.get(gid)?.brands ?? [])]))];
+  const pms = pmIbs.length ? await tx.getAll(...pmIbs.map((ib) => pmRef(orgId, projectId, ib))) : [];
+  const usedOf = new Map(pmIbs.map((ib, i) => [ib, Math.max(0, pmAuthorityUsed(readPm(pms[i]!.data())))]));
+  for (const ib of uniqIbs) {
+    const gid = itemOf(ib);
+    const g = byItem.get(gid);
+    const allowed = !!g && g.brands.has(ib);
+    const brands = g ? [...g.brands] : [ib];
+    const total = allowed ? g!.total : 0;
+    const used = allowed ? brands.reduce((a, b) => a + (usedOf.get(b) ?? 0), 0) : 0;
+    const label = names.get(ib)?.label ?? "This item";
+    const name = allowed && brands.length > 1 ? `${names.get(ib)?.item.name ?? "This item"} (${brands.map((b) => names.get(b)?.brand.name ?? "").filter(Boolean).join(" / ")})` : label;
+    out.set(ib, { name, total: dec.qty(total), used: dec.qty(used), remaining: dec.qty(Math.max(0, total - used)), group: allowed ? gid : `ib:${ib}`, brands: allowed ? brands : [ib] });
+  }
   return out;
 }
 
-/** Refuses site issues beyond the confirmed Sales Order (pure check on a prepared authority map). */
+/**
+ * Refuses site issues beyond the confirmed Sales Order (pure check on a prepared authority map). Brands of one item
+ * share one allowance, so their quantities are added up before checking.
+ */
 export function assertWithinAuthority(auth: Map<string, SoAuthority>, wanted: Map<string, bigint>) {
+  const byGroup = new Map<string, { a: SoAuthority; qty: bigint }>();
   for (const [ib, qty] of wanted) {
     const a = auth.get(ib)!;
     if (qtyUnits(a.total) <= BigInt(0)) throw new ValidationError(`${a.name} is not on a confirmed Sales Order of this project, so it cannot be issued to site. Add it to the Sales Order (amendment) first.`, { itemBrandId: "Not on the Sales Order." });
+    const g = byGroup.get(a.group) ?? { a, qty: BigInt(0) };
+    g.qty += qty;
+    byGroup.set(a.group, g);
+  }
+  for (const { a, qty } of byGroup.values()) {
     if (qty > qtyUnits(a.remaining)) throw new ValidationError(`${a.name}: only ${a.remaining} is still authorised by the confirmed Sales Order (ordered ${a.total}, already sent / delivered ${a.used}); ${fmtQty(qty)} was entered.`, { quantity: `Max ${a.remaining}.` });
   }
 }
@@ -372,21 +416,23 @@ export async function prepareDeliveryRefresh(tx: Transaction, orgId: string, act
     const sosSnap = await tx.get(col(orgId, COL.salesOrders).where("projectId", "==", projectId).where("status", "in", [...DRIVING_SO]));
     const sos = sosSnap.docs.map((d) => opts.soOverrides?.get(d.id) ?? { ...d.data(), id: d.id }).sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0) || String(a.number).localeCompare(String(b.number)));
     for (const [id, o] of opts.soOverrides ?? []) if (o.projectId === projectId && !sos.some((x) => x.id === id) && (DRIVING_SO as readonly string[]).includes(o.status)) sos.push(o as DocumentData & { id: string });
-    const ibs = [...new Set(sos.flatMap((so) => ((so.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId).map((l) => l.itemBrandId as string)))];
+    // Every brand allowed on a material line: delivery of any of them counts for that line.
+    const ibs = [...new Set(sos.flatMap((so) => ((so.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId).flatMap((l) => lineBrandIds(l))))];
     const pmSnaps = ibs.length ? await tx.getAll(...ibs.map((ib) => pmRef(orgId, projectId, ib))) : [];
     const pm = new Map(ibs.map((ib, i) => [ib, addPm(readPm(pmSnaps[i]!.data()), deltas.get(`${projectId}__${ib}`) ?? {})]));
     const projSnap = await tx.get(ref(orgId, COL.projects, projectId));
     const poApproved = projSnap.get("status") === "PLANNING" && !sos.length ? !(await tx.get(col(orgId, COL.purchaseOrders).where("projectId", "==", projectId).where("status", "in", ["APPROVED", "SENT", "ACKNOWLEDGED", "PARTIALLY_RECEIVED", "FULLY_RECEIVED", "CLOSED"]).limit(1))).empty : false;
 
-    // Allocate delivered quantity per item–brand: traced lines first, then oldest order first.
+    // Allocate delivered quantity per item–brand to the lines that allow that brand: traced lines first, then
+    // oldest order first. Lines allowing several brands collect delivery of each of them, up to their quantity.
     const deliveredByLine = new Map<string, number>();
     for (const ib of ibs) {
       const c = pm.get(ib)!;
       let left = Math.max(0, pmDelivered(c));
-      const lines = sos.flatMap((so) => ((so.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId === ib).map((l) => ({ id: l.id as string, qty: (l.quantity ?? 0) as number })));
+      const lines = sos.flatMap((so) => ((so.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId && lineBrandIds(l).includes(ib)).map((l) => ({ id: l.id as string, qty: (l.quantity ?? 0) as number })));
       for (const l of lines) {
-        const t = Math.min(left, Math.max(0, c.traced[l.id] ?? 0), l.qty);
-        deliveredByLine.set(l.id, t);
+        const t = Math.min(left, Math.max(0, c.traced[l.id] ?? 0), Math.max(0, l.qty - (deliveredByLine.get(l.id) ?? 0)));
+        deliveredByLine.set(l.id, (deliveredByLine.get(l.id) ?? 0) + t);
         left -= t;
       }
       for (const l of lines) {

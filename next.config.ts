@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { SHOW_TASKS } from "./src/lib/features";
 
 /**
  * Cache Components is intentionally disabled: every screen in this application is
@@ -47,6 +48,10 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
+  },
+  // Tasks are temporarily switched off (src/lib/features.ts): their pages send the user to the dashboard.
+  async redirects() {
+    return SHOW_TASKS ? [] : [{ source: "/tasks/:path*", destination: "/dashboard", permanent: false }];
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

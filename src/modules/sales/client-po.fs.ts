@@ -8,7 +8,7 @@ import { allocateDocNumber, auditTx, col, lower, newId, nowTs, paginate, ref, st
 import { addMoney, addQty, cmpMoney, cmpQty, pctOf, subMoney, subQty, taxModeFor } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
 import { isSuperAdmin, parseInput, requireAnyPermission, requirePermission, requireSuperAdmin } from "@/modules/commercial/core";
-import { assertProjectUsableFs, assertTransition, dec, enc, getCommercialSettingsFs, partiesById, projectRefs, requiredScopeFilter } from "@/modules/commercial/core.fs";
+import { assertProjectUsableFs, assertTransition, dec, enc, getCommercialSettingsFs, itemBrandsById, partiesById, projectRefs, requiredScopeFilter } from "@/modules/commercial/core.fs";
 import { priceDocument } from "@/modules/commercial/pricing";
 import type { Api } from "./client-po.types";
 import { cpoSchema, listQuerySchema } from "./client-po.shared";
@@ -41,7 +41,16 @@ async function buildCpoFs(actor: Actor, data: CpoData) {
   const placeOfSupply = data.placeOfSupply ?? party.stateCode;
   const mode = taxModeFor(settings.stateCode, placeOfSupply);
   if (data.startDate && data.endDate && data.endDate < data.startDate) throw new ValidationError("End date is before the start date.", { endDate: "Before start date." });
-  const priced = priceDocument(data.lines, mode, {});
+  // Catalogue lines: the ticked brands must all belong to the line's item (the item follows from them when not given).
+  const ibs = await itemBrandsById(actor.organizationId);
+  const withBrands = data.lines.map((l, i) => {
+    const allowed = [...new Set(l.allowedItemBrandIds ?? [])];
+    for (const x of allowed) if (!ibs.has(x)) throw new ValidationError("An item – brand no longer exists.", { [`lines.${i}.itemBrandId`]: "Not found." });
+    const itemId = l.itemId ?? (allowed[0] ? ibs.get(allowed[0])!.itemId : null);
+    if (allowed.some((x) => ibs.get(x)!.itemId !== itemId)) throw new ValidationError("All brands ticked on a line must belong to the same item.", { [`lines.${i}.itemBrandId`]: "Brands of different items." });
+    return { ...l, itemId, allowedItemBrandIds: allowed };
+  });
+  const priced = priceDocument(withBrands, mode, {});
   if (cmpMoney(data.advanceAmount, priced.totals.total) > 0) throw new ValidationError("Advance cannot exceed the contract value.", { advanceAmount: "More than the contract total." });
   let pctSum = "0";
   data.milestones.forEach((m, i) => {
@@ -70,7 +79,7 @@ async function buildCpoFs(actor: Actor, data: CpoData) {
     total: enc.money(priced.totals.total),
     notes: data.notes,
   };
-  const lines = priced.lines.map((l, i) => ({ id: l.id ?? newId(), isNew: !l.id, lineNo: i + 1, boqRef: l.boqRef, description: l.description, itemId: l.itemId, hsnSac: l.hsnSac, unit: l.unit, quantity: enc.qty(l.quantity), rate: enc.rate(l.rate), discountPct: enc.pct(l.discountPct), gstRate: enc.pct(l.gstRate), taxable: enc.money(l.amounts.taxable), taxAmount: enc.money(l.amounts.tax), total: enc.money(l.amounts.total) }));
+  const lines = priced.lines.map((l, i) => ({ id: l.id ?? newId(), isNew: !l.id, lineNo: i + 1, boqRef: l.boqRef, description: l.description, itemId: l.itemId, allowedItemBrandIds: l.allowedItemBrandIds, hsnSac: l.hsnSac, unit: l.unit, quantity: enc.qty(l.quantity), rate: enc.rate(l.rate), discountPct: enc.pct(l.discountPct), gstRate: enc.pct(l.gstRate), taxable: enc.money(l.amounts.taxable), taxAmount: enc.money(l.amounts.tax), total: enc.money(l.amounts.total) }));
   const milestones = data.milestones.map((m, i) => ({ id: m.id ?? newId(), sortOrder: i, name: m.name, percent: m.percent ? enc.pct(m.percent) : null, amount: m.amount ? enc.money(m.amount) : m.percent ? enc.money(pctOf(priced.totals.total, m.percent)) : null, dueDate: m.dueDate, status: "PENDING" }));
   return { header, lines, milestones, party, total: priced.totals.total };
 }
@@ -224,7 +233,7 @@ export const getClientPo: Api["getClientPo"] = async (actor, id) => {
   requirePermission(actor, "cpo.view");
   const cpo = await loadScoped(actor, id);
   const orgId = actor.organizationId;
-  const [parties, projectOf, user, soSnap, revSnap] = await Promise.all([partiesById(orgId), projectRefs(orgId), userRefs(orgId), col(orgId, COL.salesOrders).where("clientPoId", "==", id).get(), col(orgId, COL.clientPoRevisions).where("clientPoId", "==", id).get()]);
+  const [parties, projectOf, user, soSnap, revSnap, names] = await Promise.all([partiesById(orgId), projectRefs(orgId), userRefs(orgId), col(orgId, COL.salesOrders).where("clientPoId", "==", id).get(), col(orgId, COL.clientPoRevisions).where("clientPoId", "==", id).get(), itemBrandsById(orgId)]);
   const manage = can(actor, "cpo.manage") || can(actor, "cpo.approve");
   const sos = soSnap.docs.map((d) => ({ ...d.data(), id: d.id }) as D);
   const progress = new Map<string, { ordered: string; delivered: string; claimed: string; certified: string }>();
@@ -308,7 +317,7 @@ export const getClientPo: Api["getClientPo"] = async (actor, id) => {
       advanceRecoveryPct: Number(dec.pct(cpo.advanceRecoveryPct)).toFixed(2),
       lines: [...((cpo.lines ?? []) as DocumentData[])]
         .sort((a, b) => a.lineNo - b.lineNo)
-        .map((l) => ({ id: l.id, clientPoId: id, lineNo: l.lineNo, boqRef: str(l.boqRef), description: l.description, itemId: str(l.itemId), hsnSac: str(l.hsnSac), unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), taxable: dec.money(l.taxable), taxAmount: dec.money(l.taxAmount), total: dec.money(l.total), progress: progress.get(l.id) ?? { ordered: "0", delivered: "0", claimed: "0", certified: "0" }, billable: cmpQty(dec.qty(l.quantity), billed.get(l.id) ?? "0") > 0 ? subQty(dec.qty(l.quantity), billed.get(l.id) ?? "0") : "0" })),
+        .map((l) => ({ id: l.id, clientPoId: id, lineNo: l.lineNo, boqRef: str(l.boqRef), description: l.description, itemId: str(l.itemId), allowedItemBrandIds: (l.allowedItemBrandIds ?? []) as string[], allowedBrands: ((l.allowedItemBrandIds ?? []) as string[]).map((x) => names.get(x)?.brand.name ?? "").filter(Boolean), hsnSac: str(l.hsnSac), unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), taxable: dec.money(l.taxable), taxAmount: dec.money(l.taxAmount), total: dec.money(l.total), progress: progress.get(l.id) ?? { ordered: "0", delivered: "0", claimed: "0", certified: "0" }, billable: cmpQty(dec.qty(l.quantity), billed.get(l.id) ?? "0") > 0 ? subQty(dec.qty(l.quantity), billed.get(l.id) ?? "0") : "0" })),
       milestones: [...((cpo.milestones ?? []) as DocumentData[])].sort((a, b) => a.sortOrder - b.sortOrder).map((m) => ({ id: m.id, clientPoId: id, sortOrder: m.sortOrder, name: m.name, percent: m.percent === null || m.percent === undefined ? null : Number(dec.pct(m.percent)).toFixed(2), amount: m.amount === null || m.amount === undefined ? null : dec.money(m.amount), dueDate: toDate(m.dueDate), status: m.status ?? "PENDING" })),
       revisions: revSnap.docs
         .map((d) => d.data())

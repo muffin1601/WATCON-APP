@@ -22,6 +22,7 @@ import {
   readPm,
   scopeFilter,
   type ItemBrandView,
+  reqBrandIds,
 } from "@/modules/commercial/core.fs";
 import { balancesFor } from "@/modules/inventory/reservations.fs";
 import { startOfToday } from "@/modules/tasks/rules";
@@ -68,7 +69,7 @@ export async function computePlan(orgId: string, o: PlanOpts): Promise<MrpRow[]>
     const snap = o.projectId ? await col(orgId, COL.requirements).where("projectId", "==", o.projectId).get() : o.view === "open" ? await col(orgId, COL.requirements).where("status", "==", "OPEN").get() : await col(orgId, COL.requirements).get();
     reqs = snap.docs
       .map((d) => ({ ...d.data(), id: d.id }) as Req)
-      .filter((r) => r.projectId && o.visible(r.projectId) && (o.view === "all" || r.status === "OPEN") && names.has(r.itemBrandId) && match(names.get(r.itemBrandId), projects.get(r.projectId)?.code));
+      .filter((r) => r.projectId && o.visible(r.projectId) && (o.view === "all" || r.status === "OPEN") && names.has(r.itemBrandId) && reqBrandIds(r).some((b) => match(names.get(b), projects.get(r.projectId)?.code)));
     reqs.sort((a, b) => (a.requiredBy ?? "9999").localeCompare(b.requiredBy ?? "9999") || (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0));
   }
   const general = new Map<string, { ib: ItemBrandView; req: Req | null }>();
@@ -82,7 +83,7 @@ export async function computePlan(orgId: string, o: PlanOpts): Promise<MrpRow[]>
   }
   if (!reqs.length && !general.size) return [];
 
-  const ibIds = [...new Set([...reqs.map((r) => r.itemBrandId as string), ...general.keys()])];
+  const ibIds = [...new Set([...reqs.flatMap((r) => reqBrandIds(r).filter((b) => names.has(b))), ...general.keys()])];
   const ibSet = new Set(ibIds);
   const [balances, poSnap, rfqSnap, parties] = await Promise.all([
     balancesFor(null, orgId, ibIds),
@@ -100,7 +101,10 @@ export async function computePlan(orgId: string, o: PlanOpts): Promise<MrpRow[]>
     const snaps = await adminDb().getAll(...[...missing].map((id) => ref(orgId, COL.requirements, id)));
     for (const sn of snaps) if (sn.exists) reqProject.set(sn.id, sn.get("projectId") ?? null);
   }
-  const pmSnaps = reqs.length ? await adminDb().getAll(...reqs.map((r) => pmRef(orgId, r.projectId, r.itemBrandId))) : [];
+  // Project material per (project, brand) for every brand of every requirement.
+  const pmKeys = [...new Set(reqs.flatMap((r) => reqBrandIds(r).filter((b) => names.has(b)).map((b) => k(b, r.projectId))))];
+  const pmDocs = pmKeys.length ? await adminDb().getAll(...pmKeys.map((key) => { const [b, p] = key.split(":"); return pmRef(orgId, p!, b!); })) : [];
+  const pmOf = new Map(pmKeys.map((key, i) => [key, readPm(pmDocs[i]!.data())]));
 
   const add = (m: Map<string, bigint>, key: string, v: bigint) => m.set(key, (m.get(key) ?? Z) + v);
   const g = (m: Map<string, bigint>, key: string) => m.get(key) ?? Z;
@@ -165,49 +169,66 @@ export async function computePlan(orgId: string, o: PlanOpts): Promise<MrpRow[]>
   };
   const itemOf = (ib: ItemBrandView) => ({ id: ib.item.id, code: ib.item.code, name: ib.item.name, unit: ib.item.unit, image: ib.item.image });
 
-  const projectRows: MrpRow[] = reqs.map((r, i) => {
-    const ibv = names.get(r.itemBrandId)!;
-    const ib = r.itemBrandId as string;
-    const pk = k(ib, r.projectId);
-    const pm = readPm(pmSnaps[i]!.data());
-    const consumed = BigInt(pmConsumed(pm));
-    const receivedAtSite = BigInt(pmReceivedAtSite(pm));
-    const returned = BigInt(pmReturned(pm));
-    const transit = BigInt(pmInTransit(pm));
-    const freeStock = g(warehouse, ib) - g(resWarehouse, ib);
-    const reservedOthers = g(resAll, ib) - g(resProj, pk);
-    const inc = incoming.get(pk);
-    const rate = rateOf(ibv);
+  const projectRows: MrpRow[] = reqs.map((r) => {
+    // Per item: every figure is the sum over the brands allowed for it.
+    const brands = reqBrandIds(r).filter((b) => names.has(b));
+    const ibv = names.get(brands[0] ?? r.itemBrandId)!;
+    const ib = ibv.id;
+    const P = r.projectId as string;
+    const sum = (f: (b: string) => bigint) => brands.reduce((a, b) => a + f(b), Z);
+    const pms = brands.map((b) => pmOf.get(k(b, P)) ?? readPm(undefined));
+    const pmSum = (f: (pm: ReturnType<typeof readPm>) => number) => BigInt(pms.reduce((a, pm) => a + f(pm), 0));
+    const consumed = pmSum(pmConsumed);
+    const receivedAtSite = pmSum(pmReceivedAtSite);
+    const returned = pmSum(pmReturned);
+    const transit = pmSum(pmInTransit);
+    const damaged = pmSum((pm) => pm.grnDamagedRejected ?? 0);
+    const sent = pmSum((pm) => pm.challan.sent ?? 0);
+    const siteQ = sum((b) => g(site, k(b, P)));
+    const resProjQ = sum((b) => g(resProj, k(b, P)));
+    const freeStock = sum((b) => g(warehouse, b) - g(resWarehouse, b));
+    const reservedOthers = sum((b) => g(resAll, b)) - resProjQ;
+    const incQty = sum((b) => incoming.get(k(b, P))?.qty ?? Z);
+    const incExpected = brands.map((b) => incoming.get(k(b, P))?.expected ?? null).filter((x): x is string => !!x).sort()[0] ?? null;
+    const pipelineQ = sum((b) => g(pipeline, k(b, P)));
+    const openRfqQ = sum((b) => g(openRfq, k(b, P)));
+    const usableQ = sum((b) => g(usable, b));
+    const physicalQ = sum((b) => g(physical, b));
+    const priced = brands.map((b) => names.get(b)!).find((x) => rateOf(x)) ?? ibv;
+    const rate = rateOf(priced);
     const result = computeMrp({
       required: dec.qty(r.requiredQty),
-      siteStock: s(g(site, pk)),
+      siteStock: s(siteQ),
       inTransit: s(transit),
       consumed: s(consumed),
-      projectReserved: s(g(resProj, pk)),
-      incoming: s(inc?.qty ?? Z),
-      poPipeline: s(g(pipeline, pk)),
+      projectReserved: s(resProjQ),
+      incoming: s(incQty),
+      poPipeline: s(pipelineQ),
       openPr: "0",
-      openRfq: s(g(openRfq, pk)),
+      openRfq: s(openRfqQ),
       freeStock: s(freeStock),
       receivedAtSite: s(receivedAtSite),
-      damagedRejected: dec.qty(pm.grnDamagedRejected),
-      expectedDate: inc?.expected ? new Date(isoDay(inc.expected)!) : null,
+      damagedRejected: s(damaged),
+      expectedDate: incExpected ? new Date(isoDay(incExpected)!) : null,
       requiredBy: r.requiredBy ? new Date(isoDay(r.requiredBy)!) : null,
-      usableCompany: s(g(usable, ib)),
+      usableCompany: s(usableQ),
       reorderLevel: ibv.reorderLevel,
       today,
     });
     const free = s(freeStock < Z ? Z : freeStock);
-    const p = projects.get(r.projectId)!;
+    const p = projects.get(P)!;
+    const brandList = brands.map((b) => ({ id: names.get(b)!.brand.id, itemBrandId: b, name: names.get(b)!.brand.name }));
     return {
       rowKey: r.id,
       scope: "PROJECT",
+      itemBrandIds: brands,
+      brands: brandList,
       requirementId: r.id,
       project: { id: p.id, code: p.code, name: p.name },
       salesOrder: r.salesOrder ?? null,
       itemBrandId: ib,
       item: itemOf(ibv),
-      brand: { id: ibv.brand.id, name: ibv.brand.name },
+      brand: { id: ibv.brand.id, name: brandList.map((b) => b.name).join(" / ") },
       requiredQty: dec.qty(r.requiredQty),
       requiredBy: isoDay(r.requiredBy),
       priority: r.priority ?? "MEDIUM",
@@ -215,28 +236,28 @@ export async function computePlan(orgId: string, o: PlanOpts): Promise<MrpRow[]>
       notes: r.notes ?? null,
       issuedQty: result.fulfilled,
       availableStock: free,
-      reservedStock: s(g(resProj, pk)),
-      totalPhysical: s(g(physical, ib)),
-      usable: s(g(usable, ib)),
+      reservedStock: s(resProjQ),
+      totalPhysical: s(physicalQ),
+      usable: s(usableQ),
       reservedForOthers: s(reservedOthers < Z ? Z : reservedOthers),
-      projectReserved: s(g(resProj, pk)),
+      projectReserved: s(resProjQ),
       freeStock: free,
-      incoming: s(inc?.qty ?? Z),
-      expectedDate: isoDay(inc?.expected ?? null),
-      poPipeline: s(g(pipeline, pk)),
+      incoming: s(incQty),
+      expectedDate: isoDay(incExpected),
+      poPipeline: s(pipelineQ),
       openPr: "0",
-      openRfq: s(g(openRfq, pk)),
-      issuedToSite: dec.qty(pm.challan.sent),
+      openRfq: s(openRfqQ),
+      issuedToSite: s(sent),
       inTransit: s(transit),
       receivedAtSite: s(receivedAtSite),
-      siteStock: s(g(site, pk)),
+      siteStock: s(siteQ),
       consumed: s(consumed),
       returned: s(returned),
-      damagedRejected: dec.qty(pm.grnDamagedRejected),
+      damagedRejected: s(damaged),
       lastPurchaseRate: rate,
       gstRate: ibv.item.gstRate,
       estimatedCost: rate && cmpQty(result.toOrder, "0") > 0 ? qtyTimesRate(result.toOrder, rate) : null,
-      preferredSupplier: supplierOf(ibv),
+      preferredSupplier: supplierOf(priced),
       reorderLevel: ibv.reorderLevel,
       maxOrderQty: result.orderable,
       minStock: null,
@@ -269,6 +290,8 @@ export async function computePlan(orgId: string, o: PlanOpts): Promise<MrpRow[]>
     return {
       rowKey: req?.id ?? `gen:${ib.id}`,
       scope: "GENERAL",
+      itemBrandIds: [ib.id],
+      brands: [{ id: ib.brand.id, itemBrandId: ib.id, name: ib.brand.name }],
       requirementId: req?.id ?? null,
       project: null,
       salesOrder: null,

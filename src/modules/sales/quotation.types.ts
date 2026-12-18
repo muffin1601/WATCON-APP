@@ -16,6 +16,8 @@ declare function loadScoped(actor: Actor, id: string): Promise<{
         gstRate: import("decimal.js").Decimal;
         quantity: import("decimal.js").Decimal;
         itemBrandId: string | null;
+        /** Brands allowed on the line (item–brand ids of one item). */
+        allowedItemBrandIds: string[];
         lineNo: number;
         hsnSac: string | null;
         discountPct: import("decimal.js").Decimal;
@@ -107,6 +109,8 @@ declare function snapshotOf(q: Awaited<ReturnType<typeof loadScoped>>): {
     lines: {
         lineNo: number;
         itemBrandId: string | null;
+        /** Brands allowed on the line (item–brand ids of one item). */
+        allowedItemBrandIds: string[];
         description: string;
         brand: string | null;
         hsnSac: string | null;
@@ -318,6 +322,8 @@ export interface Api {
             gstRate: import("decimal.js").Decimal;
             quantity: import("decimal.js").Decimal;
             itemBrandId: string | null;
+        /** Brands allowed on the line (item–brand ids of one item). */
+        allowedItemBrandIds: string[];
             lineNo: number;
             hsnSac: string | null;
             discountPct: import("decimal.js").Decimal;
@@ -443,6 +449,8 @@ export interface Api {
             brand: string | null;
             unit: string;
             itemBrandId: string | null;
+        /** Brands allowed on the line (item–brand ids of one item). */
+        allowedItemBrandIds: string[];
             lineNo: number;
             hsnSac: string | null;
             quotationId: string;

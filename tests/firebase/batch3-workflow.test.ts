@@ -69,7 +69,7 @@ describe.skipIf(!hasEmulators)("Batch 3 workflow (emulator)", async () => {
     // Excess purchase rejected; item not on the SO rejected.
     await expect(po.createPo(sa, { projectId: c.projectB.id, partyId: c.supplier.id, orderDate: "2026-12-01", lines: [poLine(c.ib.cablePolycab, "16")] })).rejects.toThrow(/only 15 needs to be bought/);
     await expect(po.createPo(sa, { projectId: c.projectA.id, partyId: c.supplier.id, orderDate: "2026-12-01", lines: [poLine(c.ib.cablePolycab, "1")] })).rejects.toThrow(/only 0 needs to be bought/);
-    await expect(po.createPo(sa, { projectId: c.projectB.id, partyId: c.supplier.id, orderDate: "2026-12-01", lines: [poLine(c.ib.cableFinolex, "1")] })).rejects.toThrow(/not on a confirmed Sales Order/);
+    await expect(po.createPo(sa, { projectId: c.projectB.id, partyId: c.supplier.id, orderDate: "2026-12-01", lines: [poLine(c.ib.cableFinolex, "1")] })).rejects.toThrow(/brand is not allowed on the Sales Order\. Allowed: Polycab/);
 
     // Rate-enquiry path for the pipe: RFQ → quotation → PO (allocation moves, never doubles).
     const pipeReq = (await row(c.projectB.id, c.ib.pipeFinolex)).requirementId!;

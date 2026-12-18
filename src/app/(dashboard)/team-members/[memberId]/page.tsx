@@ -13,6 +13,7 @@ import { TaskTable } from "@/components/tasks/task-table";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/lib/auth/session";
+import { SHOW_TASKS } from "@/lib/features";
 import { formatDate, formatDateTime, initials } from "@/lib/format";
 import { orNotFound } from "@/lib/pages";
 import { can } from "@/lib/permissions/definitions";
@@ -131,6 +132,7 @@ export default async function MemberProfilePage({ params, searchParams }: PagePr
         </section>
       </div>
 
+      {SHOW_TASKS && <>
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
         <StatCard label="Assigned tasks" value={counts.total} />
         <StatCard label="Pending" value={counts.pending} tone="info" />
@@ -162,6 +164,7 @@ export default async function MemberProfilePage({ params, searchParams }: PagePr
         <TaskTable rows={tasks.rows.map((r) => toTaskRow(r))} hide={["assignees", "startDate"]} />
         <Pagination total={tasks.total} page={tasks.page} pageSize={tasks.pageSize} />
       </section>
+      </>}
     </>
   );
 }

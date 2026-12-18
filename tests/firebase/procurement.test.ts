@@ -18,7 +18,9 @@ describe.skipIf(!hasEmulators)("Firestore planning & procurement (emulator)", as
   const po = await import("@/modules/procurement/po");
   const rfq = await import("@/modules/procurement/rfq");
   const reservations = await import("@/modules/inventory/reservations.fs");
-  const { projectRequirementId } = await import("@/modules/planning/requirements.fs");
+  const { projectItemRequirementId } = await import("@/modules/planning/requirements.fs");
+  // Project requirements are per item (all its allowed brands).
+  const projectRequirementId = (o: string, projectId: string, ib: string) => projectItemRequirementId(o, projectId, ib === c.ib.pipeFinolex ? c.items.pipe.id : c.items.cable.id);
 
   type Actor = Awaited<ReturnType<typeof signIn>>["user"];
   let sa: Actor;
@@ -141,8 +143,8 @@ describe.skipIf(!hasEmulators)("Firestore planning & procurement (emulator)", as
     const cableA = plan.rows.find((r) => r.scope === "PROJECT" && r.itemBrandId === c.ib.cablePolycab && r.project?.id === c.projectA.id)!;
     const pipeB = plan.rows.find((r) => r.scope === "PROJECT" && r.itemBrandId === c.ib.pipeFinolex && r.project?.id === c.projectB.id)!;
     const order = (lines: { requirementId: string | null; itemBrandId: string }[]) => ordering.createPoFromPlanning(sa, { partyId: c.supplier.id, lines: lines.map((l) => ({ ...l, quantity: "1", rate: "90" })) });
-    await expect(order([{ requirementId: cableA.requirementId, itemBrandId: c.ib.pipeFinolex }])).rejects.toThrow(/Line 1 is no longer in material planning/);
-    await expect(order([{ requirementId: pipeB.requirementId, itemBrandId: c.ib.cablePolycab }])).rejects.toThrow(/Line 1 is no longer in material planning/);
+    await expect(order([{ requirementId: cableA.requirementId, itemBrandId: c.ib.pipeFinolex }])).rejects.toThrow(/choose one of the brands allowed for it \(Polycab\)/);
+    await expect(order([{ requirementId: pipeB.requirementId, itemBrandId: c.ib.cablePolycab }])).rejects.toThrow(/choose one of the brands allowed for it \(Finolex\)/);
     await expect(order([{ requirementId: cableA.requirementId, itemBrandId: c.ib.cablePolycab }, { requirementId: randomUUID(), itemBrandId: c.ib.pipeFinolex }])).rejects.toThrow(/Line 2 is no longer in material planning/);
     expect((await row(c.projectA.id, c.ib.cablePolycab)).toOrder).toBe("10");
     expect((await row(c.projectB.id, c.ib.pipeFinolex)).toOrder).toBe("5");
@@ -195,5 +197,36 @@ describe.skipIf(!hasEmulators)("Firestore planning & procurement (emulator)", as
     const am = await po.getPo(sa, p.id);
     expect(am.po).toMatchObject({ status: "DRAFT", revision: 1 });
     expect(am.po.revisions).toHaveLength(1);
+  });
+
+  it("allowed brands: one requirement per item, stock of any allowed brand is reserved, the rest can be bought in any allowed brand", async () => {
+    const sales = await import("@/modules/sales/sales-order");
+    // 4 Finolex in the warehouse; the order allows Polycab or Finolex for 6 m of cable.
+    await seedStock(sa, { itemBrandId: c.ib.cableFinolex, quantity: "4" });
+    const so = await sales.createSalesOrder(sa, { projectId: c.projectA.id, partyId: c.client.id, orderDate: "2026-12-01", lines: [{ itemBrandId: c.ib.cablePolycab, allowedItemBrandIds: [c.ib.cablePolycab, c.ib.cableFinolex], quantity: "6", rate: "100", gstRate: "18" }] });
+    await sales.salesOrderAction(sa, so.id, "submit", { version: (await sales.getSalesOrder(sa, so.id)).so.version });
+
+    // One requirement for the item, covering both brands.
+    const req = await reqDoc(c.projectA.id, c.ib.cablePolycab);
+    expect(req).toMatchObject({ perItem: true, itemBrandIds: [c.ib.cablePolycab, c.ib.cableFinolex], requiredQty: 6000, status: "OPEN" });
+    const reqs = (await adminDb().collection(`orgs/${orgId}/requirements`).where("projectId", "==", c.projectA.id).get()).docs;
+    expect(reqs).toHaveLength(1);
+
+    // The 4 Finolex were reserved automatically; 2 are left to buy.
+    const plan = (await planning.getMrp(sa, { projectId: c.projectA.id, view: "all" })).rows;
+    expect(plan).toHaveLength(1);
+    expect(plan[0]).toMatchObject({ itemBrandIds: [c.ib.cablePolycab, c.ib.cableFinolex], brand: { name: "Polycab / Finolex" }, requiredQty: "6", projectReserved: "4", toOrder: "2" });
+
+    // The rest may be bought in either allowed brand — not in a brand of another item, and never more than needed.
+    await expect(po.createPo(sa, poInput(c.projectA.id, [line(c.ib.pipeFinolex, "1")]))).rejects.toThrow(/not on a confirmed Sales Order/);
+    await expect(po.createPo(sa, poInput(c.projectA.id, [line(c.ib.cablePolycab, "3")]))).rejects.toThrow(/only 2 needs to be bought/);
+    // From planning: split 1 Polycab + 1 Finolex on one PO, both linked to the item's requirement.
+    await expect(ordering.createPoFromPlanning(sa, { partyId: c.supplier.id, lines: [{ requirementId: req.id ?? reqs[0]!.id, itemBrandId: c.ib.cablePolycab, quantity: "2", rate: "90" }, { requirementId: reqs[0]!.id, itemBrandId: c.ib.cableFinolex, quantity: "1", rate: "90" }] })).rejects.toThrow(/only 2 /);
+    const made = await ordering.createPoFromPlanning(sa, { partyId: c.supplier.id, lines: [{ requirementId: reqs[0]!.id, itemBrandId: c.ib.cablePolycab, quantity: "1", rate: "90" }, { requirementId: reqs[0]!.id, itemBrandId: c.ib.cableFinolex, quantity: "1", rate: "90" }] });
+    const lines = ((await adminDb().doc(`orgs/${orgId}/purchaseOrders/${made.id}`).get()).get("lines") ?? []) as { itemBrandId: string; requirementId: string }[];
+    expect(lines.map((l) => [l.itemBrandId, l.requirementId])).toEqual([[c.ib.cablePolycab, reqs[0]!.id], [c.ib.cableFinolex, reqs[0]!.id]]);
+    expect((await planning.getMrp(sa, { projectId: c.projectA.id, view: "all" })).rows[0]).toMatchObject({ toOrder: "0" });
+    // Nothing left to buy in any brand.
+    await expect(po.createPo(sa, poInput(c.projectA.id, [line(c.ib.cableFinolex, "1")]))).rejects.toThrow(/only 0 needs to be bought|only 0 left/);
   });
 });

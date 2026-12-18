@@ -9,7 +9,7 @@ import { auditTx, col, ref, toDateReq } from "@/lib/firebase/store";
 import { canAny, type Actor } from "@/lib/permissions/definitions";
 import { optionalText, uuid } from "@/lib/validations/common";
 import { parseInput, requirePermission } from "@/modules/commercial/core";
-import { CONFIRMED_SO, assertProjectUsableFs, assertProjectVisibleFs, dec, enc, itemBrandsById, locationsById, pmAuthorityUsed, pmRef, readPm, requiredScopeFilter, soAuthorityFs } from "@/modules/commercial/core.fs";
+import { CONFIRMED_SO, assertProjectUsableFs, assertProjectVisibleFs, dec, enc, itemBrandsById, lineBrandIds, locationsById, pmAuthorityUsed, pmRef, readPm, requiredScopeFilter, soAuthorityFs } from "@/modules/commercial/core.fs";
 import { startOfToday } from "@/modules/tasks/rules";
 import { StockPosting, openOf } from "./engine.fs";
 import type { Api as LocApi } from "./locations.types";
@@ -47,36 +47,48 @@ export async function balancesFor(tx: Transaction | null, orgId: string, itemBra
  * `extraLines` = material lines of an order this same transaction confirms (still DRAFT in the
  * snapshot). Returns what was queued; `stock.prepare()` re-validates under the same locks.
  */
-export async function queueAutoReservations(tx: Transaction, stock: StockPosting, orgId: string, projectId: string, opts: { soId?: string | null; extraLines?: { itemBrandId: string; quantity: number }[]; excludeSoId?: string | null } = {}): Promise<{ itemBrandId: string; locationId: string; quantity: string }[]> {
+export async function queueAutoReservations(tx: Transaction, stock: StockPosting, orgId: string, projectId: string, opts: { soId?: string | null; extraLines?: { itemBrandId: string; quantity: number; brands?: string[] }[]; excludeSoId?: string | null } = {}): Promise<{ itemBrandId: string; locationId: string; quantity: string }[]> {
   const sos = await tx.get(col(orgId, COL.salesOrders).where("projectId", "==", projectId).where("status", "in", [...CONFIRMED_SO]));
-  const total = new Map<string, number>();
+  const names = await itemBrandsById(orgId);
+  // Per item: Σ quantity and every brand allowed for it (any of them may be reserved).
+  const groups = new Map<string, { total: number; brands: Set<string> }>();
+  const add = (brands: string[], qty: number) => {
+    if (!brands.length) return;
+    const gid = names.get(brands[0]!)?.itemId ?? brands[0]!;
+    const g = groups.get(gid) ?? { total: 0, brands: new Set<string>() };
+    g.total += qty;
+    for (const b of brands) g.brands.add(b);
+    groups.set(gid, g);
+  };
   for (const so of sos.docs) {
     if (opts.excludeSoId && so.id === opts.excludeSoId) continue;
-    for (const l of (so.get("lines") ?? []) as DocumentData[]) if (l.kind === "MATERIAL" && l.itemBrandId) total.set(l.itemBrandId, (total.get(l.itemBrandId) ?? 0) + (l.quantity ?? 0));
+    for (const l of (so.get("lines") ?? []) as DocumentData[]) if (l.kind === "MATERIAL" && l.itemBrandId) add(lineBrandIds(l), l.quantity ?? 0);
   }
-  for (const l of opts.extraLines ?? []) total.set(l.itemBrandId, (total.get(l.itemBrandId) ?? 0) + l.quantity);
-  const ibs = [...total.keys()];
+  for (const l of opts.extraLines ?? []) add(l.brands?.length ? l.brands : [l.itemBrandId], l.quantity);
+  const ibs = [...new Set([...groups.values()].flatMap((g) => [...g.brands]))];
   if (!ibs.length) return [];
   const [pms, balances, locs] = await Promise.all([tx.getAll(...ibs.map((ib) => pmRef(orgId, projectId, ib))), balancesFor(tx, orgId, ibs), locationsById(orgId)]);
+  const usedOf = new Map(ibs.map((ib, i) => [ib, Math.max(0, pmAuthorityUsed(readPm(pms[i]!.data())))]));
   const queued: { itemBrandId: string; locationId: string; quantity: string }[] = [];
-  ibs.forEach((ib, i) => {
-    const used = Math.max(0, pmAuthorityUsed(readPm(pms[i]!.data())));
-    const reservedMine = balances.filter((b) => b.itemBrandId === ib).reduce((a, b) => a + (b.reservedBy?.[projectId] ?? 0), 0);
-    let need = (total.get(ib) ?? 0) - used - reservedMine;
-    if (need <= 0) return;
+  for (const g of groups.values()) {
+    const brands = [...g.brands];
+    const used = brands.reduce((a, b) => a + (usedOf.get(b) ?? 0), 0);
+    const reservedMine = balances.filter((b) => g.brands.has(b.itemBrandId)).reduce((a, b) => a + (b.reservedBy?.[projectId] ?? 0), 0);
+    let need = g.total - used - reservedMine;
+    if (need <= 0) continue;
     const sources = balances
-      .filter((b) => b.itemBrandId === ib && locs.get(b.locationId)?.type === "WAREHOUSE" && locs.get(b.locationId)?.status === "ACTIVE")
-      .map((b) => ({ locationId: b.locationId as string, free: (b.onHand ?? 0) - (b.reserved ?? 0), system: locs.get(b.locationId)!.isSystem }))
+      .filter((b) => g.brands.has(b.itemBrandId) && locs.get(b.locationId)?.type === "WAREHOUSE" && locs.get(b.locationId)?.status === "ACTIVE")
+      .map((b) => ({ itemBrandId: b.itemBrandId as string, locationId: b.locationId as string, free: (b.onHand ?? 0) - (b.reserved ?? 0), system: locs.get(b.locationId)!.isSystem }))
       .filter((b) => b.free > 0)
       .sort((a, b) => Number(b.system) - Number(a.system) || b.free - a.free);
-    for (const s of sources) {
+    for (const src of sources) {
       if (need <= 0) break;
-      const take = Math.min(need, s.free);
+      const take = Math.min(need, src.free);
       need -= take;
-      stock.reserve({ projectId, soId: opts.soId ?? null, itemBrandId: ib, locationId: s.locationId, quantity: dec.qty(take), notes: "Reserved automatically for the confirmed Sales Order", auto: true });
-      queued.push({ itemBrandId: ib, locationId: s.locationId, quantity: dec.qty(take) });
+      stock.reserve({ projectId, soId: opts.soId ?? null, itemBrandId: src.itemBrandId, locationId: src.locationId, quantity: dec.qty(take), notes: "Reserved automatically for the confirmed Sales Order", auto: true });
+      queued.push({ itemBrandId: src.itemBrandId, locationId: src.locationId, quantity: dec.qty(take) });
     }
-  });
+  }
   return queued;
 }
 
@@ -95,7 +107,8 @@ export const reserveStock: LocApi["reserveStock"] = async (actor, input) => {
     // Reservations follow the confirmed Sales Order: only its items, never above what it still needs.
     const auth = (await soAuthorityFs(tx, orgId, data.projectId, [data.itemBrandId], names)).get(data.itemBrandId)!;
     if (enc.qty(auth.total) <= 0) throw new ValidationError(`${auth.name} is not on a confirmed Sales Order of ${project.code}, so it cannot be reserved for the project.`, { itemBrandId: "Not on the Sales Order." });
-    const balances = await balancesFor(tx, orgId, [data.itemBrandId]);
+    // Every allowed brand of the item shares the Sales Order's allowance.
+    const balances = await balancesFor(tx, orgId, auth.brands);
     const mine = balances.reduce((a, b) => a + (b.reservedBy?.[data.projectId] ?? 0), 0);
     const room = enc.qty(auth.remaining) - mine;
     if (room < enc.qty(data.quantity)) throw new ValidationError(`${project.code} can reserve at most ${dec.qty(Math.max(0, room))} more of ${auth.name}: the Sales Order carries ${auth.total}, ${auth.used} is already sent / delivered and ${dec.qty(mine)} is reserved.`, { quantity: "More than the Sales Order still needs." });

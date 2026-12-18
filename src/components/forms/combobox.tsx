@@ -27,7 +27,7 @@ export function MultiSelect({ options, value, onChange, placeholder = "Selectâ€¦
             <ChevronsUpDown className="opacity-50" />
           </Button>
         </PopoverTrigger>
-        <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64 p-0" align="start">
+        <PopoverContent className="w-(--radix-popover-trigger-width) min-w-[min(28rem,calc(100vw-2rem))] p-0" align="start">
           <Command filter={(itemValue, search) => (itemValue.startsWith("__create__") ? 1 : itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}>
             <CommandInput placeholder={searchPlaceholder} value={search} onValueChange={setSearch} />
             <CommandList>
@@ -98,7 +98,7 @@ export function SingleSelect({ options, value, onChange, placeholder = "Selectâ€
           <ChevronsUpDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-64 p-0" align="start">
+      <PopoverContent className="w-(--radix-popover-trigger-width) min-w-[min(28rem,calc(100vw-2rem))] p-0" align="start">
         <Command shouldFilter={!searchOnly} filter={(itemValue, search) => (itemValue.startsWith("__create__") ? 1 : itemValue.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}>
           <CommandInput placeholder={searchPlaceholder} value={search} onValueChange={setSearch} />
           <CommandList>

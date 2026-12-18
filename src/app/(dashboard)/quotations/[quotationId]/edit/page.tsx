@@ -37,7 +37,7 @@ export default async function EditQuotationPage({ params }: PageProps<"/quotatio
           paymentTermsText: f.paymentTermsText ?? "",
           terms: f.terms ?? "",
           notes: f.notes ?? "",
-          lines: f.lines.map((l) => ({ key: newId(), itemBrandId: l.itemBrandId, description: l.description, brand: l.brand ?? "", hsnSac: l.hsnSac ?? "", unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: String(Number(l.gstRate)) })),
+          lines: f.lines.map((l) => ({ key: newId(), itemBrandId: l.itemBrandId, allowedItemBrandIds: l.allowedItemBrandIds, description: l.description, brand: l.brand ?? "", hsnSac: l.hsnSac ?? "", unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: String(Number(l.gstRate)) })),
           milestones: f.milestones,
         }}
         projects={projects}

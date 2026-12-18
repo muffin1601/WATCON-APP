@@ -365,7 +365,7 @@ export const itemBrandOptions: LocApi["itemBrandOptions"] = async (actor) => {
   return [...names.values()]
     .filter((p) => p.item.status === "ACTIVE" && p.brand.status === "ACTIVE")
     .sort((a, b) => a.item.name.localeCompare(b.item.name) || a.brand.name.localeCompare(b.brand.name))
-    .map((p) => ({ id: p.id, itemId: p.itemId, itemCode: p.item.code, itemName: p.item.name, brandName: p.brand.name, unit: p.item.unit, currentQty: p.currentQty, hsnCode: p.item.hsnCode, gstRate: p.item.gstRate, lastRate: p.lastPurchaseRate ? String(Number(p.lastPurchaseRate)) : null }));
+    .map((p) => ({ id: p.id, itemId: p.itemId, itemCode: p.item.code, itemName: p.item.name, brandName: p.brand.name, unit: p.item.unit, currentQty: p.currentQty, hsnCode: p.item.hsnCode, gstRate: p.item.gstRate, lastRate: p.lastPurchaseRate ? String(Number(p.lastPurchaseRate)) : null, itemDescription: p.item.description }));
 };
 
 export const stockTxnAccess: LocApi["stockTxnAccess"] = async (actor, id) => {

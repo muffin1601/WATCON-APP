@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { LinesEditor, TotalsPanel, emptyLine, safeTotals, type EditableLine } from "@/components/commercial/lines-editor";
+import { BrandChecks, allowedOf, pickItem, toggleBrand, useItemBrands } from "@/components/commercial/item-brands";
+import { LinesEditor, TotalsPanel, emptyLine, itemLineText, safeTotals, type EditableLine, type ItemBrandOpt } from "@/components/commercial/lines-editor";
+import { QuickAddItemDialog } from "@/components/inventory/quick-add-item";
 import { SingleSelect } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
@@ -41,7 +43,7 @@ export type CpoFormValues = {
   milestones: Milestone[];
 };
 
-export function CpoForm({ initial, cpoId, version, revision, projects, clients, companyStateCode, lockProject }: { initial: CpoFormValues; cpoId?: string; version?: number; revision?: number; projects: ProjectOpt[]; clients: ClientOpt[]; companyStateCode: string | null; lockProject?: boolean }) {
+export function CpoForm({ initial, cpoId, version, revision, projects, clients, options, companyStateCode, lockProject }: { initial: CpoFormValues; cpoId?: string; version?: number; revision?: number; projects: ProjectOpt[]; clients: ClientOpt[]; options: ItemBrandOpt[]; companyStateCode: string | null; lockProject?: boolean }) {
   const router = useRouter();
   const [v, setV] = useState<CpoFormValues>({ ...initial, lines: initial.lines.length ? initial.lines : [{ ...emptyLine(), unit: "" }] });
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -56,11 +58,28 @@ export function CpoForm({ initial, cpoId, version, revision, projects, clients, 
   const mode = taxModeFor(companyStateCode, v.placeOfSupply ?? client?.stateCode);
   const totals = useMemo(() => safeTotals(v.lines, mode), [v.lines, mode]);
   const project = projects.find((p) => p.id === v.projectId);
+  // Optional catalogue item per contract line + the brands allowed for it (carried into sales orders).
+  const [added, setAdded] = useState<ItemBrandOpt[]>([]);
+  const allOptions = useMemo(() => [...new Map([...options, ...added].map((o) => [o.id, o])).values()], [options, added]);
+  const ib = useItemBrands(allOptions);
+  const [quickAdd, setQuickAdd] = useState<{ line: number; name: string } | null>(null);
+  const choose = (line: EditableLine, itemId: string | null, tick?: ItemBrandOpt): Partial<EditableLine> => {
+    if (!itemId) return { itemId: null, itemBrandId: null, allowedItemBrandIds: [] };
+    const { patch, first, sameItem } = pickItem(line, itemId, ib, tick);
+    return { ...patch, description: sameItem && line.description ? line.description : first ? itemLineText(first) : line.description, unit: first?.unit ?? line.unit, hsnSac: first?.hsnCode ?? line.hsnSac, gstRate: first?.gstRate ? String(Number(first.gstRate)) : line.gstRate };
+  };
+  const setLineAt = (i: number, p: Partial<EditableLine>) => set({ lines: v.lines.map((l, j) => (j === i ? { ...l, ...p } : l)) });
   const setMs = (i: number, p: Partial<Milestone>) => set({ milestones: v.milestones.map((m, j) => (j === i ? { ...m, ...p } : m)) });
 
   async function save() {
+    const noBrand = v.lines.findIndex((l) => ib.itemIdOf(l) && !allowedOf(l).length);
+    if (noBrand >= 0) {
+      setErrors({ [`lines.${noBrand}.itemBrandId`]: "Tick at least one allowed brand." });
+      toast.error(`Line ${noBrand + 1}: tick at least one allowed brand.`);
+      return;
+    }
     setBusy(true);
-    const payload = { ...v, lines: v.lines.map((l) => ({ id: l.id ?? null, boqRef: l.links?.boqRef ?? null, itemId: l.links?.itemId ?? null, description: l.description, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate })), milestones: v.milestones.map(({ key: _k, ...m }) => m) };
+    const payload = { ...v, lines: v.lines.map((l) => ({ id: l.id ?? null, boqRef: l.links?.boqRef ?? null, itemId: ib.itemIdOf(l), allowedItemBrandIds: allowedOf(l), description: l.description, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate })), milestones: v.milestones.map(({ key: _k, ...m }) => m) };
     const res = cpoId ? await callAction(updateClientPoAction, cpoId, version!, payload) : await callAction(createClientPoAction, payload);
     setBusy(false);
     if (!res.ok) {
@@ -113,7 +132,32 @@ export function CpoForm({ initial, cpoId, version, revision, projects, clients, 
           <h2 className="text-sm font-semibold">Contract lines (BOQ)</h2>
           <p className="text-xs text-muted-foreground">One line per BOQ item. Quantities here are the most that can ever be ordered or billed.</p>
         </div>
-        <LinesEditor variant="text" lines={v.lines} onChange={(lines) => set({ lines })} mode={mode} errors={errors} />
+        <LinesEditor
+          variant="text"
+          lines={v.lines}
+          onChange={(lines) => set({ lines })}
+          mode={mode}
+          errors={errors}
+          renderItem={(l, i, setL) => {
+            const itemId = ib.itemIdOf(l);
+            return (
+              <>
+                <SingleSelect ariaLabel={`Line ${i + 1} item`} options={ib.itemChoices} value={itemId} placeholder="Catalogue item (optional)" searchPlaceholder="Type item, code or brand…" onChange={(x) => setL(choose(l, x))} onCreate={(text) => setQuickAdd({ line: i, name: text })} createLabel="Add new item" />
+                {itemId && <BrandChecks line={i} brands={ib.brandsByItem.get(itemId) ?? []} ticked={allowedOf(l)} error={errors[`lines.${i}.itemBrandId`]} onToggle={(id, on) => setL(toggleBrand(l, id, on))} onAddBrand={() => setQuickAdd({ line: i, name: ib.brandsByItem.get(itemId)?.[0]?.itemName ?? "" })} />}
+              </>
+            );
+          }}
+        />
+        <QuickAddItemDialog
+          open={!!quickAdd}
+          onOpenChange={(o) => !o && setQuickAdd(null)}
+          initialName={quickAdd?.name ?? ""}
+          options={allOptions}
+          onAdded={(opt) => {
+            setAdded((a) => [...a, opt]);
+            if (quickAdd) setLineAt(quickAdd.line, choose(v.lines[quickAdd.line]!, opt.itemId, opt));
+          }}
+        />
         <div className="flex justify-end"><TotalsPanel totals={totals} mode={mode} className="w-full max-w-xs rounded-xl border bg-card p-3" /></div>
       </section>
 
@@ -157,7 +201,7 @@ export function CpoForm({ initial, cpoId, version, revision, projects, clients, 
         <Button type="button" size="sm" variant="outline" onClick={() => set({ milestones: [...v.milestones, { key: newId(), name: "", percent: "", amount: "", dueDate: "" }] })}><Plus /> Add milestone</Button>
       </section>
 
-      <div className="sticky bottom-0 z-10 -mx-4 flex items-center justify-end gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
+      <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center justify-end gap-2 border-t bg-background/95 px-4 py-3 backdrop-blur sm:mx-0 sm:rounded-xl sm:border">
         <Button type="button" variant="outline" onClick={() => router.back()}>Cancel</Button>
         <Button type="submit" disabled={busy}>{cpoId ? "Save" : "Save draft"}</Button>
       </div>

@@ -7,7 +7,7 @@ import { COL } from "@/lib/firebase/paths";
 import { allocateDocNumber, auditTx, claimUnique, col, newId, nowTs, ref } from "@/lib/firebase/store";
 import { addMoney, addQty, cmpMoney, cmpQty, divRound, fmtMoney, money, pctOf, qtyTimesRate, subMoney, subQty } from "@/lib/money";
 import { parseInput, requirePermission } from "@/modules/commercial/core";
-import { bump, pmRef, readPm, pmReceivedAtSite, pmReturned, requiredScopeFilter, DRIVING_SO } from "@/modules/commercial/core.fs";
+import { bump, pmRef, readPm, pmReceivedAtSite, pmReturned, requiredScopeFilter, DRIVING_SO, lineBrandIds } from "@/modules/commercial/core.fs";
 import { startOfToday } from "@/modules/tasks/rules";
 import { computeRaSettlement, readSettlementDocs } from "./ra-settlement.fs";
 import { RA_CERTIFIED, netRate } from "./shared";
@@ -86,7 +86,8 @@ async function positions(tx: Rd, orgId: string, so: D, bills: D[], excludeBillId
       const d = l.kind === "MATERIAL" ? q3(l.deliveredQty) : contract;
       let billable = max0q(subQty(minq(d, contract), b));
       if (l.clientPoLineId && cpoLeft.has(l.clientPoLineId)) billable = minq(billable, cpoLeft.get(l.clientPoLineId)!);
-      return { soLineId: l.id, lineNo: l.lineNo, kind: l.kind, description: l.description, unit: l.unit, hsnSac: l.hsnSac ?? null, contractQty: contract, delivered: d, billed: b, billable, rate: netRate(dec.rate(l.rate ?? 0), p2(l.discountPct)), gstRate: p2(l.gstRate) };
+      // Bills carry only the first line of the order line (the item name), not its full specs.
+      return { soLineId: l.id, lineNo: l.lineNo, kind: l.kind, description: String(l.description ?? "").split("\n")[0]!.trim(), unit: l.unit, hsnSac: l.hsnSac ?? null, contractQty: contract, delivered: d, billed: b, billable, rate: netRate(dec.rate(l.rate ?? 0), p2(l.discountPct)), gstRate: p2(l.gstRate) };
     });
   return lines;
 }
@@ -112,17 +113,18 @@ export async function soSiteReceivedByLineFs(tx: Rd, orgId: string, soId: string
   const so = await readSo(tx, orgId, soId);
   const out = new Map<string, string>();
   const sos = docs(await getQ(tx, col(orgId, COL.salesOrders).where("projectId", "==", so.projectId).where("status", "in", [...DRIVING_SO]))).sort((a, b) => (a.createdAt?.toMillis?.() ?? 0) - (b.createdAt?.toMillis?.() ?? 0) || String(a.number).localeCompare(String(b.number)));
-  const ibs = [...new Set(((so.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId).map((l) => l.itemBrandId as string))];
+  // Every brand allowed on this order's material lines (any of them received at site counts for the line).
+  const ibs = [...new Set(((so.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId).flatMap((l) => lineBrandIds(l)))];
   if (!ibs.length) return out;
+  const got = new Map<string, number>();
   const pms = await Promise.all(ibs.map((ib) => getD(tx, pmRef(orgId, so.projectId, ib))));
   ibs.forEach((ib, i) => {
     const pm = readPm(pms[i]!.data());
     let left = Math.max(0, pmReceivedAtSite(pm) + pm.offsiteClientDelivery - pmReturned(pm));
-    const lines = sos.flatMap((s) => ((s.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId === ib).map((l) => ({ id: l.id as string, qty: (l.quantity ?? 0) as number })));
-    const got = new Map<string, number>();
+    const lines = sos.flatMap((s) => ((s.lines ?? []) as DocumentData[]).filter((l) => l.kind === "MATERIAL" && l.itemBrandId && lineBrandIds(l).includes(ib)).map((l) => ({ id: l.id as string, qty: (l.quantity ?? 0) as number })));
     for (const l of lines) {
-      const t = Math.min(left, Math.max(0, pm.traced[l.id] ?? 0), l.qty);
-      got.set(l.id, t);
+      const t = Math.min(left, Math.max(0, pm.traced[l.id] ?? 0), Math.max(0, l.qty - (got.get(l.id) ?? 0)));
+      got.set(l.id, (got.get(l.id) ?? 0) + t);
       left -= t;
     }
     for (const l of lines) {

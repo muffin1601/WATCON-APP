@@ -21,6 +21,8 @@ export type ItemBrandOption = {
     hsnCode: string | null;
     gstRate: string | null;
     lastRate: string | null;
+    /** The item's description / specs from the item list (filled into order lines when the item is picked). */
+    itemDescription: string | null;
 };
 
 export interface Api {

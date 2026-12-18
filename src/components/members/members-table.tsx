@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/shared/states";
 import { DataTable, type DataTableColumn } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { SHOW_TASKS } from "@/lib/features";
 import { MemberStatusConfirm } from "./member-actions";
 
 export type MemberRow = {
@@ -95,8 +96,12 @@ export function MembersTable({ rows, canCreate }: { rows: MemberRow[]; canCreate
     },
     { id: "email", header: "Email", cell: ({ row }) => <span className="text-muted-foreground">{row.original.email}</span> },
     { id: "phone", header: "Phone", cell: ({ row }) => <span className="whitespace-nowrap text-muted-foreground">{row.original.phone ?? "—"}</span> },
-    { id: "active", header: "Active tasks", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.activeTasks}</span> },
-    { id: "completed", header: "Completed", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.completedTasks}</span> },
+    ...(SHOW_TASKS
+      ? [
+          { id: "active", header: "Active tasks", className: "text-right", cell: ({ row }: { row: { original: MemberRow } }) => <span className="tabular-nums">{row.original.activeTasks}</span> },
+          { id: "completed", header: "Completed", className: "text-right", cell: ({ row }: { row: { original: MemberRow } }) => <span className="tabular-nums">{row.original.completedTasks}</span> },
+        ]
+      : []),
     { id: "role", header: "Role", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.role}</span> },
     { id: "status", header: "Account", cell: ({ row }) => <RecordStatusBadge status={row.original.status} /> },
     { id: "actions", header: () => <span className="sr-only">Actions</span>, className: "w-10", cell: ({ row }) => <RowActions row={row.original} /> },

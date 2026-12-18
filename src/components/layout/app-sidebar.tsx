@@ -32,6 +32,7 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SHOW_TASKS } from "@/lib/features";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 
@@ -54,7 +55,7 @@ export function navGroups(user: NavUser): Group[] {
         { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
         ...item(has("approvals.view"), { href: "/approvals", label: "Inbox", icon: Inbox }),
         { href: "/projects", label: "Projects", icon: FolderKanban },
-        { href: "/tasks", label: "Tasks", icon: ListChecks },
+        ...item(SHOW_TASKS, { href: "/tasks", label: "Tasks", icon: ListChecks }),
       ],
     },
     {

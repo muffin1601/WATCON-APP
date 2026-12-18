@@ -1,3 +1,4 @@
+import type { ExtraDiscount } from "@/modules/sales/sales-order.shared";
 import type { OrderInstall, SoFormValues, SoLine } from "./so-form";
 
 type SoLike = {
@@ -11,7 +12,8 @@ type SoLike = {
   billingSchedule: string | null;
   paymentTerms: string | null;
   notes: string | null;
-  lines: { id: string; clientPoLineId: string | null; itemBrandId: string | null; kind?: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string | null; hsnSac: string | null; unit: string | null; quantity: string; rate: string; discountPct: string; gstRate: string; deliveredQty: string; invoicedQty: string; installBasis?: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null; installValue?: string | null; part?: string | null }[];
+  extraDiscount?: ExtraDiscount | null;
+  lines: { id: string; clientPoLineId: string | null; itemBrandId: string | null; kind?: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string | null; hsnSac: string | null; unit: string | null; quantity: string; rate: string; discountPct: string; itemDiscountPct?: string; gstRate: string; deliveredQty: string; invoicedQty: string; installBasis?: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null; installValue?: string | null; part?: string | null; allowedItemBrandIds?: string[] }[];
 };
 
 /** Form values for editing a draft order, or proposing an amendment to an approved one. */
@@ -29,6 +31,7 @@ export function soInitial(so: SoLike): SoFormValues {
     notes: so.notes ?? "",
     lines: soLines(so.lines),
     orderInstall: soOrderInstall(so.lines),
+    extraDiscount: so.extraDiscount ? { mode: so.extraDiscount.mode, value: String(Number(so.extraDiscount.value)) } : null,
   };
 }
 
@@ -60,6 +63,7 @@ function toFormLine(l: SoLike["lines"][number]): SoLine {
     id: l.id,
     clientPoLineId: l.clientPoLineId,
     itemBrandId: l.itemBrandId,
+    allowedItemBrandIds: l.allowedItemBrandIds?.length ? l.allowedItemBrandIds : l.itemBrandId ? [l.itemBrandId] : [],
     kind: l.kind ?? null,
     description: l.description ?? "",
     part: l.part ?? "",
@@ -67,7 +71,8 @@ function toFormLine(l: SoLike["lines"][number]): SoLine {
     unit: l.unit ?? "",
     quantity: l.quantity,
     rate: l.rate,
-    discountPct: l.discountPct,
+    // The form edits the line's own discount; the extra discount on the order is applied on top when saving.
+    discountPct: String(Number(l.itemDiscountPct ?? l.discountPct)),
     gstRate: String(Number(l.gstRate)),
     floor: floor > 0 ? String(floor) : undefined,
     note: floor > 0 ? `Delivered ${Number(l.deliveredQty)} — quantity cannot go below ${floor}` : undefined,

@@ -3,7 +3,7 @@ import { ConflictError, ValidationError } from "@/lib/errors";
 import { adminDb } from "@/lib/firebase/admin";
 import { COL } from "@/lib/firebase/paths";
 import { auditTx, claimUnique, col, newId, nowTs } from "@/lib/firebase/store";
-import { cmpQty } from "@/lib/money";
+import { addQty, cmpQty } from "@/lib/money";
 import type { Actor } from "@/lib/permissions/definitions";
 import { parseInput, requirePermission } from "@/modules/commercial/core";
 import { assertProjectUsableFs, dec, enc, itemBrandsById } from "@/modules/commercial/core.fs";
@@ -30,13 +30,19 @@ async function prepare(actor: Actor, lines: PlanLine[]): Promise<{ items: Prepar
   const plan = await getMrp(actor, { scope: "all", view: "open" });
   const byReq = new Map(plan.rows.filter((r) => r.requirementId).map((r) => [r.requirementId!, r]));
   const generalByIb = new Map(plan.rows.filter((r) => r.scope === "GENERAL").map((r) => [r.itemBrandId, r]));
+  // One requirement may be ordered in several of its allowed brands (e.g. 4 of one, 2 of another), once per brand;
+  // together they stay within what still needs ordering.
   const seen = new Set<string>();
+  const perRow = new Map<string, string>();
   const items = lines.map((line, i) => {
     const row = line.requirementId ? byReq.get(line.requirementId) : generalByIb.get(line.itemBrandId);
-    if (!row || row.itemBrandId !== line.itemBrandId) throw new ValidationError(`Line ${i + 1} is no longer in material planning (or not visible to you). Reload the page.`, { [`lines.${i}.requirementId`]: "Not found." });
-    if (seen.has(row.rowKey)) throw new ValidationError(`${row.item.name} is selected twice. Combine the quantities on one line.`, { [`lines.${i}.quantity`]: "Duplicate line." });
-    seen.add(row.rowKey);
-    if (row.scope === "PROJECT" && row.maxOrderQty !== null && cmpQty(line.quantity, row.maxOrderQty) > 0) throw new ValidationError(`${row.item.name} (${row.project!.code}): only ${row.maxOrderQty} ${row.item.unit} still needs ordering — the rest is in stock reserved, on orders, requisitions or enquiries.`, { [`lines.${i}.quantity`]: `Maximum ${row.maxOrderQty}.` });
+    if (!row) throw new ValidationError(`Line ${i + 1} is no longer in material planning (or not visible to you). Reload the page.`, { [`lines.${i}.requirementId`]: "Not found." });
+    if (!row.itemBrandIds.includes(line.itemBrandId)) throw new ValidationError(`${row.item.name}: choose one of the brands allowed for it (${row.brands.map((b) => b.name).join(" / ")}).`, { [`lines.${i}.itemBrandId`]: "Brand not allowed." });
+    if (seen.has(`${row.rowKey}|${line.itemBrandId}`)) throw new ValidationError(`${row.item.name} in the same brand is selected twice. Combine the quantities on one line.`, { [`lines.${i}.quantity`]: "Duplicate line." });
+    seen.add(`${row.rowKey}|${line.itemBrandId}`);
+    const together = addQty(perRow.get(row.rowKey) ?? "0", line.quantity);
+    perRow.set(row.rowKey, together);
+    if (row.scope === "PROJECT" && row.maxOrderQty !== null && cmpQty(together, row.maxOrderQty) > 0) throw new ValidationError(`${row.item.name} (${row.project!.code}): only ${row.maxOrderQty} ${row.item.unit} still needs ordering — the rest is in stock reserved, on orders, requisitions or enquiries.`, { [`lines.${i}.quantity`]: `Maximum ${row.maxOrderQty}.` });
     return { line, row };
   });
   const projects = [...new Set(items.map((x) => x.row.project?.id ?? null))];
@@ -104,7 +110,7 @@ export const createPoFromPlanning: Api["createPoFromPlanning"] = async (actor, i
       orderDate: today.toISOString().slice(0, 10),
       expectedDate: data.expectedDate ?? earliest(items),
       internalRemarks: `From material planning: ${label}`,
-      lines: items.map(({ line, row }) => ({ itemBrandId: row.itemBrandId, quantity: line.quantity, rate: line.rate ?? row.lastPurchaseRate!, discountPct: "0", gstRate: row.gstRate ?? "18", requirementId: line.requirementId, description: projectId ? null : lineNote(row) })),
+      lines: items.map(({ line, row }) => ({ itemBrandId: line.itemBrandId, quantity: line.quantity, rate: line.rate ?? row.lastPurchaseRate!, discountPct: "0", gstRate: row.gstRate ?? "18", requirementId: line.requirementId, description: projectId ? null : lineNote(row) })),
     }),
   );
   return adminDb().runTransaction(async (tx) => {
@@ -129,7 +135,7 @@ export const createRfqFromPlanning: Api["createRfqFromPlanning"] = async (actor,
   let commitGeneral: () => void = () => undefined;
   const rfq = await createRfqWith(
     actor,
-    { projectId, title: data.title ?? `Materials for ${label}`.slice(0, 200), requiredBy: data.requiredBy ?? earliest(items), responseDue: data.responseDue, deliveryLocationId: data.deliveryLocationId, paymentTerms: data.paymentTerms, freightTerms: data.freightTerms, taxTerms: data.taxTerms, supplierIds: data.supplierIds, lines: items.map(({ line, row }) => ({ itemId: row.item.id, itemBrandId: row.itemBrandId, quantity: line.quantity, specifications: lineNote(row), requirementId: line.requirementId })), deliveryAddress: siteAddress },
+    { projectId, title: data.title ?? `Materials for ${label}`.slice(0, 200), requiredBy: data.requiredBy ?? earliest(items), responseDue: data.responseDue, deliveryLocationId: data.deliveryLocationId, paymentTerms: data.paymentTerms, freightTerms: data.freightTerms, taxTerms: data.taxTerms, supplierIds: data.supplierIds, lines: items.map(({ line, row }) => ({ itemId: row.item.id, itemBrandId: line.itemBrandId, quantity: line.quantity, specifications: lineNote(row), requirementId: line.requirementId })), deliveryAddress: siteAddress },
     async (ctx, lines) => {
       const general = items.map((it, i) => ({ it, i })).filter(({ it }) => it.row.scope === "GENERAL");
       const writes = await ensureGeneral(ctx, actor, general.map(({ it, i }) => ({ itemBrandId: it.row.itemBrandId, quantity: enc.qty(it.line.quantity), setRequirementId: (id: string) => (lines[i]!.requirementId = id) })));

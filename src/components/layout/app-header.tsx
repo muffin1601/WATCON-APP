@@ -86,7 +86,7 @@ function GlobalSearch() {
         <span className="truncate">Search projects, orders, bills, parties…</span>
         <kbd className="ml-auto hidden rounded border bg-muted px-1.5 font-mono text-[10px] sm:inline">Ctrl K</kbd>
       </button>
-      <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Search projects, documents by number, tasks, clients, suppliers, items, team members and departments">
+      <CommandDialog open={open} onOpenChange={setOpen} title="Search" description="Search projects, documents by number, clients, suppliers, items, team members and departments">
         {/* Results are server-filtered; disable cmdk's own filtering. */}
         <Command shouldFilter={false}>
         <CommandInput placeholder="Name, code or number (e.g. PO/2026-27/0012 or just 12)…" value={q} onValueChange={setQ} />

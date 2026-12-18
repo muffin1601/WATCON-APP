@@ -29,8 +29,31 @@ describe("paste order lines from Excel", () => {
       ["Water Body", "MATERIAL", null, "2", "149724", "Nos"],
       ["Water Body", "MATERIAL", null, "30", "5500", "Nos"],
     ]);
-    expect(r.lines[4]!.note).toMatch(/several brands/);
+    expect(r.lines[4]!.note).toMatch(/tick the allowed brands/);
+    expect(r.lines[4]!.itemId).toBe("i-Pump 3 HP 20.75 m3/hr"); // item found: the user ticks its brands
     expect(r.lines[5]!.note).toMatch(/not in the item list/);
+  });
+});
+
+describe("several allowed brands in one cell", () => {
+  it("ticks every brand listed as “A / B”", () => {
+    const r = parseSoPaste(row("Swimming Pool", "Pump 3 HP 20.75 m3/hr", "Pentair / Wibi", "Nos", "3", "149724"), options);
+    expect(r.matched).toBe(1);
+    expect(r.lines[0]!.allowedItemBrandIds).toEqual(["p1", "p2"]);
+    expect(r.lines[0]!.description).toBe("Pump 3 HP 20.75 m3/hr");
+  });
+
+  it("fills the item's description from the item list after its name", () => {
+    const withDesc = [...options, { ...opt("n1", "CI NRV - 100 mm", "Advance"), itemDescription: "Non Return Valve" }];
+    const r = parseSoPaste(row("Water Body", "CI NRV - 100 mm", "Advance", "Nos", "2", "9000"), withDesc);
+    expect(r.lines[0]!.description).toBe("CI NRV - 100 mm\nNon Return Valve");
+  });
+
+  it("keeps the brands it knows and says which are not linked", () => {
+    const r = parseSoPaste(row("Swimming Pool", "Pump 3 HP 20.75 m3/hr", "Pentair / Kirloskar", "Nos", "3", "149724"), options);
+    expect(r.toPick).toBe(1);
+    expect(r.lines[0]!.allowedItemBrandIds).toEqual(["p1"]);
+    expect(r.lines[0]!.note).toMatch(/“Kirloskar” not linked/);
   });
 });
 
@@ -49,6 +72,6 @@ describe("Excel cells", () => {
 
   it("keeps the note column on the order line", () => {
     const r = parseSoPaste(row("Water Body", "uPVC Pipe 10kg – 63 mm", "Supreme", "Mtr", "30", "561", "", "BOQ 8 · For conduiting"), options);
-    expect(r.lines[0]!.description).toBe("uPVC Pipe 10kg – 63 mm – Supreme · BOQ 8 · For conduiting");
+    expect(r.lines[0]!.description).toBe("uPVC Pipe 10kg – 63 mm · BOQ 8 · For conduiting");
   });
 });

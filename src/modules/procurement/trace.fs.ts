@@ -3,7 +3,7 @@ import type { DocumentData } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase/admin";
 import { COL } from "@/lib/firebase/paths";
 import { col, ref } from "@/lib/firebase/store";
-import { requiredScopeFilter } from "@/modules/commercial/core.fs";
+import { requiredScopeFilter, lineBrandIds, reqBrandIds } from "@/modules/commercial/core.fs";
 import type { Api, TracedDoc } from "./trace.types";
 
 /**
@@ -20,7 +20,7 @@ export const traceSalesOrders: Api["traceSalesOrders"] = async (actor, opts) => 
   for (const s of snaps) {
     if (!s.exists || !s.get("projectId")) continue;
     const set = wanted.get(s.get("projectId")) ?? new Set<string>();
-    set.add(s.get("itemBrandId"));
+    for (const b of reqBrandIds(s.data())) set.add(b);
     wanted.set(s.get("projectId"), set);
   }
   const visible = await requiredScopeFilter(actor);
@@ -30,7 +30,7 @@ export const traceSalesOrders: Api["traceSalesOrders"] = async (actor, opts) => 
     const sos = await col(orgId, COL.salesOrders).where("projectId", "==", projectId).get();
     for (const so of sos.docs) {
       if (!["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"].includes(so.get("status"))) continue;
-      if (((so.get("lines") ?? []) as DocumentData[]).some((l) => l.itemBrandId && ibs.has(l.itemBrandId))) out.push({ id: so.id, number: so.get("number"), orderDate: so.get("orderDate") ?? "" });
+      if (((so.get("lines") ?? []) as DocumentData[]).some((l) => lineBrandIds(l).some((b) => ibs.has(b)))) out.push({ id: so.id, number: so.get("number"), orderDate: so.get("orderDate") ?? "" });
     }
   }
   return out.sort((a, b) => a.orderDate.localeCompare(b.orderDate)).slice(0, 20).map(({ id, number }) => ({ id, number }));
@@ -40,7 +40,7 @@ export const traceSalesOrders: Api["traceSalesOrders"] = async (actor, opts) => 
 export const procurementForSalesOrder: Api["procurementForSalesOrder"] = async (organizationId, projectId, itemBrandIds) => {
   if (!itemBrandIds.length) return [];
   const reqs = await col(organizationId, COL.requirements).where("projectId", "==", projectId).get();
-  const ids = new Set(reqs.docs.filter((d) => itemBrandIds.includes(d.get("itemBrandId"))).map((d) => d.id));
+  const ids = new Set(reqs.docs.filter((d) => reqBrandIds(d.data()).some((b) => itemBrandIds.includes(b))).map((d) => d.id));
   if (!ids.size) return [];
   const idList = [...ids];
   const out = new Map<string, TracedDoc>();

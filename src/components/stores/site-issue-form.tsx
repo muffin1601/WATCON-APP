@@ -20,27 +20,34 @@ import type { SiteIssueRow } from "@/modules/stores/site-issue";
 const QTY = /^\d{1,11}(\.\d{1,3})?$/;
 
 /** Pick sales-order materials and issue them to the project site in one challan. */
-export function SiteIssueForm({ projectId, projectName, warehouses, fromLocationId, rows }: { projectId: string; projectName: string; warehouses: { id: string; name: string }[]; fromLocationId: string | null; rows: SiteIssueRow[] }) {
+export function SiteIssueForm({ projectId, projectName, warehouses, fromLocationId, rows: allRows }: { projectId: string; projectName: string; warehouses: { id: string; name: string }[]; fromLocationId: string | null; rows: SiteIssueRow[] }) {
+  // Items already fully issued are left out: nothing more can be sent for them.
+  const rows = allRows.filter((r) => Number(r.remaining) > 0);
   const router = useRouter();
   const pathname = usePathname();
   const [clientKey] = useState(() => crypto.randomUUID());
-  const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(rows.map((r) => [r.requirementId, Number(r.suggested) > 0 ? r.suggested : ""])));
-  const [picked, setPicked] = useState<string[]>(() => rows.filter((r) => Number(r.suggested) > 0).map((r) => r.requirementId));
+  const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(rows.map((r) => [r.rowKey, Number(r.suggested) > 0 ? r.suggested : ""])));
+  const [picked, setPicked] = useState<string[]>(() => rows.filter((r) => Number(r.suggested) > 0).map((r) => r.rowKey));
   const [head, setHead] = useState({ vehicleNo: "", driverName: "", driverPhone: "", remarks: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<"draft" | "issue" | null>(null);
   // Several confirmed orders carry the same material: the user says which order this issue is for.
   const [forOrder, setForOrder] = useState<Record<string, string>>({});
 
-  if (!rows.length) return <EmptyState icon={PackageOpen} title="Nothing to issue" description="This project has no open material requirements. They are created automatically when its sales order is approved." />;
+  if (!allRows.length) return <EmptyState icon={PackageOpen} title="Nothing to issue" description="This project has no open material requirements. They are created automatically when its sales order is approved." />;
+  if (!rows.length) return <EmptyState icon={PackageOpen} title="Everything has been issued" description="All material on this project's confirmed sales orders has already been sent to site. Check the site challans to receive it at site." />;
 
-  const lines = rows.filter((r) => picked.includes(r.requirementId)).map((r) => ({ r, q: (qty[r.requirementId] ?? "").trim() }));
-  const problems = lines.filter(({ r, q }) => !QTY.test(q) || Number(q) <= 0 || Number(q) > Number(r.available));
+  const groupSize = (requirementId: string) => rows.filter((x) => x.requirementId === requirementId).length;
+  const lines = rows.filter((r) => picked.includes(r.rowKey)).map((r) => ({ r, q: (qty[r.rowKey] ?? "").trim() }));
+  // Brands of one item share what remains to be issued.
+  const groupTotal = (requirementId: string) => lines.filter((x) => x.r.requirementId === requirementId).reduce((a, x) => a + (Number(x.q) || 0), 0);
+  const overGroup = (r: SiteIssueRow) => r.brandCount > 1 && groupTotal(r.requirementId) > Number(r.remaining) + 1e-9;
+  const problems = lines.filter(({ r, q }) => !QTY.test(q) || Number(q) <= 0 || Number(q) > Number(r.available) || overGroup(r));
 
   async function submit(issueNow: boolean) {
     if (!fromLocationId) return toast.error("No active warehouse to issue from.");
     setBusy(issueNow ? "issue" : "draft");
-    const res = await callAction(issueMaterialToSiteAction, { projectId, fromLocationId, clientKey, issueNow, ...head, lines: lines.map(({ r, q }) => ({ itemBrandId: r.itemBrandId, requirementId: r.requirementId, soLineId: forOrder[r.requirementId] || null, quantity: q })) });
+    const res = await callAction(issueMaterialToSiteAction, { projectId, fromLocationId, clientKey, issueNow, ...head, lines: lines.map(({ r, q }) => ({ itemBrandId: r.itemBrandId, requirementId: r.requirementId, soLineId: forOrder[r.rowKey] || null, quantity: q })) });
     setBusy(null);
     if (!res.ok) {
       setErrors(res.fieldErrors ?? {});
@@ -83,13 +90,14 @@ export function SiteIssueForm({ projectId, projectName, warehouses, fromLocation
           </thead>
           <tbody className="divide-y">
             {rows.map((r, i) => {
-              const on = picked.includes(r.requirementId);
-              const q = qty[r.requirementId] ?? "";
+              const on = picked.includes(r.rowKey);
+              const q = qty[r.rowKey] ?? "";
               const over = on && QTY.test(q) && Number(q) > Number(r.available);
+              const firstOfItem = rows.findIndex((x) => x.requirementId === r.requirementId) === i;
               return (
-                <tr key={r.requirementId} className={cn("align-top", on && "bg-primary/[0.03]")}>
+                <tr key={r.rowKey} className={cn("align-top", on && "bg-primary/[0.03]")}>
                   <td className="px-2 py-2.5">
-                    <Checkbox aria-label={`Issue ${r.item.name}`} checked={on} disabled={Number(r.available) <= 0} onCheckedChange={(v) => setPicked((p) => (v === true ? [...p, r.requirementId] : p.filter((x) => x !== r.requirementId)))} />
+                    <Checkbox aria-label={`Issue ${r.item.name}`} checked={on} disabled={Number(r.available) <= 0} onCheckedChange={(v) => setPicked((p) => (v === true ? [...p, r.rowKey] : p.filter((x) => x !== r.rowKey)))} />
                   </td>
                   <td className="px-2 py-2">
                     {r.item.image ? (
@@ -100,10 +108,10 @@ export function SiteIssueForm({ projectId, projectName, warehouses, fromLocation
                     )}
                   </td>
                   <td className="px-2 py-2">
-                    <div className="font-medium">{r.item.name}</div>
-                    <div className="text-xs text-muted-foreground">{r.brand} · {r.item.code}</div>
+                    <div className={cn("font-medium", !firstOfItem && "text-muted-foreground")}>{r.item.name}</div>
+                    <div className="text-xs text-muted-foreground">{r.brandCount > 1 ? <>Brand: <b className="text-foreground">{r.brand}</b> (any of {r.brandCount} allowed)</> : r.brand} · {r.item.code}</div>
                     {r.orders.length > 1 ? (
-                      <select aria-label={`Sales order for ${r.item.name}`} className="mt-1 h-7 max-w-full rounded-md border bg-background px-1 text-xs" value={forOrder[r.requirementId] ?? ""} onChange={(e) => setForOrder((s) => ({ ...s, [r.requirementId]: e.target.value }))}>
+                      <select aria-label={`Sales order for ${r.item.name}`} className="mt-1 h-7 max-w-full rounded-md border bg-background px-1 text-xs" value={forOrder[r.rowKey] ?? ""} onChange={(e) => setForOrder((s) => ({ ...s, [r.rowKey]: e.target.value }))}>
                         <option value="">For: oldest order first</option>
                         {r.orders.map((o) => (
                           <option key={o.soLineId} value={o.soLineId}>For SO {o.number} ({formatQty(o.quantity)})</option>
@@ -113,14 +121,20 @@ export function SiteIssueForm({ projectId, projectName, warehouses, fromLocation
                       r.salesOrder && <Link href={`/sales-orders/${r.salesOrder.id}`} className="text-xs text-primary hover:underline">SO {r.salesOrder.number}</Link>
                     )}
                   </td>
-                  <td className="px-2 py-2 text-right tabular-nums">{formatQty(r.required)} <span className="text-xs text-muted-foreground">{r.item.unit}</span></td>
-                  <td className="px-2 py-2 text-right tabular-nums">{formatQty(r.issued)}{Number(r.inTransit) > 0 && <div className="text-xs text-muted-foreground">{formatQty(r.inTransit)} in transit</div>}</td>
-                  <td className="px-2 py-2 text-right font-medium tabular-nums">{formatQty(r.remaining)}</td>
+                  {/* Required / issued / remaining belong to the item: shown once, across its brand rows. */}
+                  {firstOfItem && (
+                    <>
+                      <td rowSpan={groupSize(r.requirementId)} className="px-2 py-2 text-right tabular-nums">{formatQty(r.required)} <span className="text-xs text-muted-foreground">{r.item.unit}</span></td>
+                      <td rowSpan={groupSize(r.requirementId)} className="px-2 py-2 text-right tabular-nums">{formatQty(r.issued)}{Number(r.inTransit) > 0 && <div className="text-xs text-muted-foreground">{formatQty(r.inTransit)} in transit</div>}</td>
+                      <td rowSpan={groupSize(r.requirementId)} className="px-2 py-2 text-right font-medium tabular-nums">{formatQty(r.remaining)}{r.brandCount > 1 && <div className="text-xs font-normal text-muted-foreground">all brands</div>}</td>
+                    </>
+                  )}
                   <td className={cn("px-2 py-2 text-right tabular-nums", Number(r.available) <= 0 && "text-muted-foreground")}>{formatQty(r.available)}</td>
                   <td className="px-2 py-2 text-right tabular-nums">{Number(r.reservedForProject) > 0 ? formatQty(r.reservedForProject) : "—"}</td>
                   <td className="px-2 py-2">
-                    <Input aria-label={`Quantity of ${r.item.name}`} inputMode="decimal" className="text-right" disabled={!on} value={q} onChange={(e) => setQty((s) => ({ ...s, [r.requirementId]: e.target.value }))} aria-invalid={over || !!errors[`lines.${i}.quantity`]} />
+                    <Input aria-label={`Quantity of ${r.item.name}`} inputMode="decimal" className="text-right" disabled={!on} value={q} onChange={(e) => setQty((s) => ({ ...s, [r.rowKey]: e.target.value }))} aria-invalid={over || (on && overGroup(r)) || !!errors[`lines.${i}.quantity`]} />
                     {over && <p className="mt-1 text-right text-xs text-destructive">Only {formatQty(r.available)} available</p>}
+                    {!over && on && overGroup(r) && <p className="mt-1 text-right text-xs text-destructive">All brands together: max {formatQty(r.remaining)}</p>}
                   </td>
                 </tr>
               );

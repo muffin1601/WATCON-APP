@@ -1,2 +1,4 @@
-/** Tasks are temporarily hidden from the project screens. Set to true to show them again. */
-export const SHOW_PROJECT_TASKS = false;
+import { SHOW_TASKS } from "@/lib/features";
+
+/** Tasks on the project screens follow the app-wide switch in `@/lib/features`. */
+export const SHOW_PROJECT_TASKS = SHOW_TASKS;

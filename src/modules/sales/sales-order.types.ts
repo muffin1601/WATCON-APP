@@ -31,6 +31,7 @@ export interface Api {
     deliverySchedule: string | null;
     billingSchedule: string | null;
     paymentTerms: string | null;
+    extraDiscount: import("./sales-order.shared").ExtraDiscount | null;
     taxMode: import("@/lib/enums").TaxMode;
     revision: number;
     statusNote: string | null;
@@ -79,6 +80,8 @@ export interface Api {
             quantity: string;
             rate: string;
             discountPct: string;
+            /** The line's own discount; discountPct also includes the order's extra discount. */
+            itemDiscountPct: string;
             gstRate: string;
             taxable: string;
             taxAmount: string;
@@ -115,6 +118,10 @@ export interface Api {
             installBasis: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null;
             part: string | null;
             installValue: string | null;
+            /** Brands allowed on the line: any of them may be bought and sent to site. */
+            allowedItemBrandIds: string[];
+            /** Their brand names, in the same order (for "Make: A / B"). */
+            allowedBrands: string[];
         }[];
         amendmentRequests: {
             proposed: {
@@ -201,6 +208,8 @@ export interface Api {
         deliverySchedule: string | null;
         billingSchedule: string | null;
         paymentTerms: string | null;
+        /** Extra discount on the order total (on top of line discounts), or null. */
+        extraDiscount: import("./sales-order.shared").ExtraDiscount | null;
         taxMode: import("@/lib/enums").TaxMode;
         revision: number;
         statusNote: string | null;
@@ -300,6 +309,8 @@ export interface Api {
     lines: {
         clientPoLineId: string;
         description: string;
+        /** Catalogue item and allowed brands from the contract line (empty when it is plain text). */
+        allowedItemBrandIds: string[];
         hsnSac: string | null;
         unit: string;
         quantity: string;

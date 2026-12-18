@@ -198,15 +198,15 @@ export default async function ProjectDetailPage({ params, searchParams }: PagePr
       {tab === "planning" && <MrpSection user={user} sp={sp} projectId={project.id} basePath={`/projects/${project.id}?tab=planning`} />}
       {tab === "stock" && <SiteStock user={user} projectId={project.id} sp={sp} />}
       {tab === "accounts" && <AccountsTab user={user} projectId={project.id} />}
-      {tab === "tasks" && <ProjectTasks projectId={project.id} userId={user} sp={sp} canCreate={capabilities.canCreateTask} />}
+      {SHOW_PROJECT_TASKS && tab === "tasks" && <ProjectTasks projectId={project.id} userId={user} sp={sp} canCreate={capabilities.canCreateTask} />}
       {tab === "documents" && <Documents user={user} projectId={project.id} sp={sp} />}
       {tab === "activity" && (
         <div className="space-y-6">
           {documents && <CommercialActivity user={user} projectId={project.id} />}
-          <div>
+          {SHOW_PROJECT_TASKS && <div>
             <h2 className="mb-2 text-sm font-semibold">Task activity</h2>
             <Activity userId={user} projectId={project.id} />
-          </div>
+          </div>}
         </div>
       )}
       {tab === "history" && <StatusHistory userId={user} projectId={project.id} page={Number(sp.page) || 1} />}

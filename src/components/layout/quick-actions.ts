@@ -1,3 +1,4 @@
+import { SHOW_TASKS } from "@/lib/features";
 import type { PermissionKey } from "@/lib/permissions/definitions";
 
 /**
@@ -14,7 +15,7 @@ const withProject = (path: string, projectId: string | null, extra = "") => {
   return qs ? `${path}?${qs}` : path;
 };
 
-export const QUICK_ACTIONS: QuickAction[] = [
+const ALL_QUICK_ACTIONS: QuickAction[] = [
   { key: "project", label: "Project", group: "Work", perm: "projects.create", href: () => "/projects/new" },
   { key: "task", label: "Task", group: "Work", perm: "tasks.create", href: (p) => withProject("/tasks/new", p) },
   { key: "document", label: "Upload document", group: "Work", perm: "projects.edit", href: (p) => (p ? `/projects/${p}?tab=documents` : "/documents") },
@@ -29,3 +30,6 @@ export const QUICK_ACTIONS: QuickAction[] = [
   { key: "receiptIn", label: "Client payment received", group: "Accounts", perm: "payments.manage", href: (p) => withProject("/payments/new", p, "direction=IN") },
   { key: "paymentOut", label: "Supplier payment", group: "Accounts", perm: "payments.manage", href: (p) => withProject("/payments/new", p, "direction=OUT") },
 ];
+
+/** Tasks are temporarily switched off (see `@/lib/features`). */
+export const QUICK_ACTIONS = ALL_QUICK_ACTIONS.filter((a) => SHOW_TASKS || a.key !== "task");

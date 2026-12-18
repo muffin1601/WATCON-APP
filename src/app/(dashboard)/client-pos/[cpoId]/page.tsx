@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { LineText } from "@/components/shared/line-text";
 import Link from "next/link";
 import { RelatedDocs } from "@/components/commercial/related-docs";
 import { DetailGrid, DocStatusBadge, Money, Section, SummaryCards } from "@/components/commercial/ui";
@@ -84,7 +85,7 @@ export default async function ClientPoPage({ params }: PageProps<"/client-pos/[c
 
           <Section title="Contract lines & progress" bodyClassName="p-0">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-sm">
+              <table className="w-full min-w-[720px] text-sm">
                 <thead className="bg-muted/40 text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">#</th>
@@ -102,8 +103,8 @@ export default async function ClientPoPage({ params }: PageProps<"/client-pos/[c
                     <tr key={l.id}>
                       <td className="px-3 py-2 text-xs text-muted-foreground">{l.lineNo}</td>
                       <td className="px-3 py-2">
-                        <div className="font-medium">{l.description}</div>
-                        <div className="text-xs text-muted-foreground">{[l.boqRef && `BOQ ${l.boqRef}`, l.hsnSac && `HSN/SAC ${l.hsnSac}`].filter(Boolean).join(" · ")}</div>
+                        <LineText text={l.description} />
+                        <div className="text-xs text-muted-foreground">{[l.allowedBrands.length && `Make: ${l.allowedBrands.join(" / ")}`, l.boqRef && `BOQ ${l.boqRef}`, l.hsnSac && `HSN/SAC ${l.hsnSac}`].filter(Boolean).join(" · ")}</div>
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.quantity)} {l.unit}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatINR(l.rate)}{Number(l.discountPct) ? <div className="text-xs text-muted-foreground">−{Number(l.discountPct)}%</div> : null}</td>

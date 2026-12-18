@@ -3,8 +3,12 @@
 import type { z } from "zod";
 import type { Actor } from "@/lib/permissions/definitions";
 export type SiteIssueRow = {
+    /** Unique per row: requirement + brand (a requirement covers every brand allowed for its item). */
+    rowKey: string;
     requirementId: string;
     itemBrandId: string;
+    /** How many brands the requirement allows (rows of one requirement share required / issued / remaining). */
+    brandCount: number;
     item: {
         id: string;
         code: string;

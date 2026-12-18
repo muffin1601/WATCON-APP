@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/shared/states";
 import { DataTable, type DataTableColumn } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { SHOW_TASKS } from "@/lib/features";
 import { EditDepartmentDialog, type DepartmentDefaults } from "./department-form";
 import { DepartmentStatusConfirm } from "./department-status-button";
 
@@ -77,7 +78,7 @@ export function DepartmentsTable({ rows, canManage, people }: { rows: Department
     { id: "code", header: "Code", sortKey: "code", cell: ({ row }) => <span className="font-mono text-xs text-muted-foreground">{row.original.code}</span> },
     { id: "head", header: "Head", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.head ?? "—"}</span> },
     { id: "members", header: "Members", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.memberCount}</span> },
-    { id: "tasks", header: "Tasks", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.taskCount}</span> },
+    ...(SHOW_TASKS ? [{ id: "tasks", header: "Tasks", className: "text-right", cell: ({ row }: { row: { original: DepartmentRow } }) => <span className="tabular-nums">{row.original.taskCount}</span> }] : []),
     { id: "pending", header: "Pending", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.pendingCount}</span> },
     { id: "completed", header: "Completed", className: "text-right", cell: ({ row }) => <span className="tabular-nums">{row.original.completedCount}</span> },
     { id: "status", header: "Status", cell: ({ row }) => <RecordStatusBadge status={row.original.status} /> },

@@ -35,7 +35,7 @@ export default async function NewSalesOrderPage({ searchParams }: PageProps<"/sa
     paymentTerms: "",
     notes: "",
     milestones: DEFAULT_CLIENT_MILESTONES.map((m) => ({ ...m })),
-    lines: pre.lines.map((l) => ({ key: newId(), clientPoLineId: l.clientPoLineId, description: l.description, hsnSac: l.hsnSac ?? "", unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, note: l.note })),
+    lines: pre.lines.map((l) => ({ key: newId(), clientPoLineId: l.clientPoLineId, ...(l.allowedItemBrandIds.length ? { kind: "MATERIAL" as const, itemBrandId: l.allowedItemBrandIds[0], allowedItemBrandIds: l.allowedItemBrandIds } : {}), description: l.description, hsnSac: l.hsnSac ?? "", unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, note: l.note })),
   };
   const project = projects.find((p) => p.id === initial.projectId);
   return (

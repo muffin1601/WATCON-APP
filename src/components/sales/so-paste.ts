@@ -1,4 +1,4 @@
-import type { ItemBrandOpt } from "@/components/commercial/lines-editor";
+import { itemLineText, type ItemBrandOpt } from "@/components/commercial/lines-editor";
 import { parseTsv } from "@/lib/tsv";
 import { newId } from "@/lib/utils";
 import type { SoLine } from "./so-form";
@@ -18,7 +18,8 @@ const GST_OK = ["0", "0.25", "3", "5", "12", "18", "28"];
 
 /**
  * Excel rows → order lines. Brand "Service" makes a service line (billed, never planned). Items are matched by
- * item name or code + brand name (brand may be left empty when the item has only one brand). Rows without a
+ * item name or code; the brand cell may list several allowed brands ("A / B") and may be left empty when the item
+ * has only one brand. Rows without a
  * numeric quantity (e.g. "RO" rate-only rows) are skipped and listed; a first row with headings is ignored.
  */
 export function parseSoPaste(text: string, options: ItemBrandOpt[]): PasteResult {
@@ -26,7 +27,7 @@ export function parseSoPaste(text: string, options: ItemBrandOpt[]): PasteResult
   parseTsv(text).forEach((cells, i) => {
     const raw = cells.join(" ");
     const [part = "", item = "", brand = "", unit = "", qtyS = "", rateS = "", gstS = "", note = ""] = cells;
-    const withNote = (d: string) => (note ? `${d} · ${note}` : d).slice(0, 500);
+    const withNote = (d: string) => (note ? `${d} · ${note}` : d).slice(0, 1500);
     const qty = num(qtyS);
     const rate = num(rateS);
     if (!qty || Number(qty) <= 0) {
@@ -45,15 +46,21 @@ export function parseSoPaste(text: string, options: ItemBrandOpt[]): PasteResult
       return;
     }
     const sameItem = options.filter((o) => norm(o.itemName) === norm(item) || norm(o.itemCode) === norm(item));
-    const hit = brand ? sameItem.find((o) => norm(o.brandName) === norm(brand)) : sameItem.length === 1 ? sameItem[0] : undefined;
-    if (hit) {
+    // Several allowed brands in one cell: "Audco (L&T) / Advance" ticks both.
+    const wanted = brand.split("/").map((b) => b.trim()).filter(Boolean);
+    const hits = wanted.length ? wanted.map((b) => sameItem.find((o) => norm(o.brandName) === norm(b))) : sameItem.length === 1 ? [sameItem[0]] : [];
+    const found = hits.filter((h): h is ItemBrandOpt => !!h);
+    const missing = wanted.filter((_, j) => !hits[j]);
+    const first = found[0] ?? sameItem[0];
+    const itemLine = { ...base, kind: "MATERIAL" as const, itemId: first?.itemId ?? null, allowedItemBrandIds: found.map((h) => h.id), itemBrandId: found[0]?.id ?? null, description: withNote(first ? itemLineText(first) : item), unit: unit || first?.unit || "", hsnSac: first?.hsnCode ?? "", gstRate: gst(first?.gstRate) };
+    if (found.length && !missing.length) {
       out.matched++;
-      out.lines.push({ ...base, kind: "MATERIAL", itemBrandId: hit.id, description: withNote(`${hit.itemName} – ${hit.brandName}`), unit: unit || hit.unit, hsnSac: hit.hsnCode ?? "", gstRate: gst(hit.gstRate) });
+      out.lines.push(itemLine);
       return;
     }
     out.toPick++;
-    const why = !sameItem.length ? "not in the item list" : brand ? `brand “${brand}” not linked to this item` : "item has several brands";
-    out.lines.push({ ...base, kind: "MATERIAL", itemBrandId: null, description: withNote(brand ? `${item} – ${brand}` : item), unit, gstRate: gst(null), note: `Pasted: ${why} — pick the material (or “Add new item”).` });
+    const why = !sameItem.length ? "not in the item list" : missing.length ? `brand${missing.length > 1 ? "s" : ""} “${missing.join(" / ")}” not linked to this item` : "tick the allowed brands";
+    out.lines.push({ ...itemLine, description: withNote(sameItem.length ? itemLineText(first!) : brand ? `${item} – ${brand}` : item), note: `Pasted: ${why}${sameItem.length ? " — tick the brands below (or “+ Add brand”)." : " — pick the item (or “Add new item”)."}` });
   });
   return out;
 }

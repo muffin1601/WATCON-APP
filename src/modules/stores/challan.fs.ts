@@ -14,6 +14,7 @@ import {
   assertProjectUsableFs,
   assertTransition,
   assertWithinAuthority,
+  lineBrandIds,
   dec,
   enc,
   ensureSiteLocationFs,
@@ -134,10 +135,12 @@ async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: A
     if (!so || !["APPROVED", "PARTIALLY_FULFILLED"].includes(so.status)) throw new ValidationError("Deliveries can only be made against an approved sales order.", { soId: "Not approved." });
     if (d.projectId && so.projectId !== d.projectId) throw new ValidationError("The sales order belongs to a different project.", { soId: "Different project." });
     const soLines = (so.lines ?? []) as DocumentData[];
+    // Any brand allowed on a sales order line may be delivered against it.
+    const allows = (x: DocumentData, ib: string) => lineBrandIds(x).includes(ib);
     d.lines.forEach((l, i) => {
-      if (!soLines.some((x) => x.itemBrandId === l.itemBrandId)) throw new ValidationError("This material is not on the sales order.", { [`lines.${i}.itemBrandId`]: "Not on the sales order." });
-      if (l.soLineId && !soLines.some((x) => x.id === l.soLineId && x.itemBrandId === l.itemBrandId)) throw new ValidationError("Line does not match the sales order.", { [`lines.${i}.soLineId`]: "Mismatch." });
-      if (!l.soLineId) l.soLineId = soLines.find((x) => x.itemBrandId === l.itemBrandId)?.id ?? null;
+      if (!soLines.some((x) => allows(x, l.itemBrandId))) throw new ValidationError("This material (in this brand) is not on the sales order.", { [`lines.${i}.itemBrandId`]: "Not on the sales order." });
+      if (l.soLineId && !soLines.some((x) => x.id === l.soLineId && allows(x, l.itemBrandId))) throw new ValidationError("Line does not match the sales order (item or brand not allowed on that line).", { [`lines.${i}.soLineId`]: "Mismatch." });
+      if (!l.soLineId) l.soLineId = soLines.find((x) => allows(x, l.itemBrandId))?.id ?? null;
     });
     partyId = so.partyId;
     projectId = so.projectId;
@@ -148,7 +151,7 @@ async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: A
     d.lines.forEach((l, i) => {
       if (!l.soLineId) return;
       const x = all.find((s) => s.id === l.soLineId);
-      if (!x || x.itemBrandId !== l.itemBrandId) throw new ValidationError("Line does not match a sales order of this project.", { [`lines.${i}.soLineId`]: "Mismatch." });
+      if (!x || !lineBrandIds(x).includes(l.itemBrandId)) throw new ValidationError("Line does not match a sales order of this project (item or brand not allowed on that line).", { [`lines.${i}.soLineId`]: "Mismatch." });
     });
   }
   if (d.poId) {
@@ -521,7 +524,7 @@ export const challanFormData: Api["challanFormData"] = async (actor) => {
       .filter((s) => required(s.get("projectId")))
       .sort((a, b) => String(b.get("orderDate")).localeCompare(String(a.get("orderDate"))))
       .slice(0, 300)
-      .map((s) => ({ id: s.id, number: s.get("number") as string, partyId: s.get("partyId") as string, projectId: s.get("projectId") as string, lines: ((s.get("lines") ?? []) as DocumentData[]).filter((l) => l.itemBrandId).map((l) => ({ itemBrandId: l.itemBrandId as string, pending: dec.qty((l.quantity ?? 0) - ((l.deliveredQty ?? 0) - (l.returnedQty ?? 0))) })) }))
+      .map((s) => ({ id: s.id, number: s.get("number") as string, partyId: s.get("partyId") as string, projectId: s.get("projectId") as string, lines: ((s.get("lines") ?? []) as DocumentData[]).filter((l) => l.itemBrandId).map((l) => ({ itemBrandId: l.itemBrandId as string, brands: lineBrandIds(l), pending: dec.qty((l.quantity ?? 0) - ((l.deliveredQty ?? 0) - (l.returnedQty ?? 0))) })) }))
       .filter((s) => s.lines.some((l) => Number(l.pending) > 0)),
   } as unknown as Awaited<ReturnType<Api["challanFormData"]>>;
 };

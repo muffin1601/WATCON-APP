@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { LineText } from "@/components/shared/line-text";
 import Link from "next/link";
 import { RelatedDocs } from "@/components/commercial/related-docs";
 import { DetailGrid, DocStatusBadge, Money, Section } from "@/components/commercial/ui";
@@ -93,7 +94,7 @@ export default async function QuotationPage({ params }: PageProps<"/quotations/[
 
           <Section title="Items & services" bodyClassName="p-0">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-sm">
+              <table className="w-full min-w-[600px] text-sm">
                 <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 font-medium">#</th>
@@ -111,8 +112,8 @@ export default async function QuotationPage({ params }: PageProps<"/quotations/[
                     <tr key={l.id}>
                       <td className="px-3 py-2 text-muted-foreground">{l.lineNo}</td>
                       <td className="px-3 py-2">
-                        <span className="font-medium">{l.description}</span>
-                        {l.brand && <span className="block text-xs text-muted-foreground">Brand: {l.brand}{l.itemBrand ? ` · ${l.itemBrand.item.code}` : ""}</span>}
+                        <LineText text={l.description} />
+                        {l.brand && <span className="block text-xs text-muted-foreground">Make: {l.brand}{l.itemBrand ? ` · ${l.itemBrand.item.code}` : ""}</span>}
                       </td>
                       <td className="px-3 py-2">{l.hsnSac ?? "—"}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.quantity)} {l.unit}</td>

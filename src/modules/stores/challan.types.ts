@@ -242,6 +242,8 @@ export interface Api {
         projectId: string;
         lines: {
             itemBrandId: string;
+            /** Brands allowed on the line: any of them may be delivered against it. */
+            brands: string[];
             pending: string;
         }[];
     }[];

@@ -1,4 +1,5 @@
 import "server-only";
+import type { ExtraDiscount } from "./sales-order.shared";
 import type { PdfColumn, PdfDoc } from "@/components/documents/pdf/types";
 import { formatDate } from "@/lib/format";
 import { stateName } from "@/lib/gst";
@@ -84,8 +85,9 @@ export async function salesOrderPdf(actor: Actor, id: string): Promise<PdfDoc> {
     ],
     tableTitle: "Order items",
     columns: soColumns(so.lines),
-    rows: so.lines.map((l) => ({ n: String(l.lineNo), item: l.part ? { text: l.description, sub: l.part } : l.description, hsn: l.hsnSac ?? "", qty: qty(l.quantity), unit: l.unit, rate: rate(l.rate), disc: isZero(l.discountPct) ? "—" : pct(l.discountPct), gst: pct(l.gstRate), amt: rate(l.taxable) })),
-    totals: [...soBuildUp(so.lines), { label: "Taxable value", value: rs(so.taxable) }, { label: "GST", value: rs(so.taxAmount) }, { label: "Order total", value: rs(so.total), kind: "grand" }],
+    // Disc and Amount show the line's own discount; an extra discount on the order is its own row in the totals.
+    rows: so.lines.map((l) => ({ n: String(l.lineNo), item: soItemCell(l), hsn: l.hsnSac ?? "", qty: qty(l.quantity), unit: l.unit, rate: rate(l.rate), disc: isZero(l.itemDiscountPct) ? "—" : pct(l.itemDiscountPct), gst: pct(l.gstRate), amt: rate(ownValue(l)) })),
+    totals: [...soBuildUp(so.lines, so.extraDiscount), { label: "Taxable value", value: rs(so.taxable) }, { label: "GST", value: rs(so.taxAmount) }, { label: "Order total", value: rs(so.total), kind: "grand" }],
     amountInWords: amountInWords(so.total),
     taxSummary: taxByRate(so.lines),
     sections: sections(termsSection("Delivery schedule", so.deliverySchedule), termsSection("Billing schedule", so.billingSchedule), termsSection("Notes", so.notes)),
@@ -97,28 +99,42 @@ export async function salesOrderPdf(actor: Actor, id: string): Promise<PdfDoc> {
   };
 }
 
-type SoPdfLine = { part: string | null; quantity: string; rate: string; discountPct: string; taxable: string; installBasis: string | null; installValue: string | null };
+/** Item cell: description, with the part and the allowed brands ("Make: Audco (L&T) / Advance") underneath. */
+function soItemCell(l: { description: string; part: string | null; allowedBrands: string[] }) {
+  const sub = [l.part, l.allowedBrands.length ? `Make: ${l.allowedBrands.join(" / ")}` : null].filter(Boolean).join(" · ");
+  return sub ? { text: l.description, sub } : l.description;
+}
+
+type SoPdfLine = { part: string | null; quantity: string; rate: string; discountPct: string; itemDiscountPct: string; taxable: string; installBasis: string | null; installValue: string | null };
+
+/** Line value after its own discount (before any extra discount on the order). */
+const ownValue = (l: SoPdfLine) => lineAmounts({ qty: l.quantity, rate: l.rate, discountPct: l.itemDiscountPct, gstRate: "0" }, "INTER").taxable;
 
 /** Adds a Disc column only when some line has a discount. */
 function soColumns(lines: SoPdfLine[]): PdfColumn[] {
-  if (lines.every((l) => isZero(l.discountPct))) return priced;
+  if (lines.every((l) => isZero(l.itemDiscountPct))) return priced;
   return priced.flatMap((c) => (c.key === "item" ? [{ ...c, width: 32 }] : c.key === "gst" ? [{ key: "disc", label: "Disc", width: 5, align: "right" as const }, c] : [c]));
 }
 
-/** Part totals and total → less discount → after discount → installation (only the rows that apply). */
-function soBuildUp(lines: SoPdfLine[]): NonNullable<PdfDoc["totals"]> {
+/** Part totals and total → less line discounts → less extra discount → after discount → installation (only the rows that apply). */
+function soBuildUp(lines: SoPdfLine[], extra: ExtraDiscount | null): NonNullable<PdfDoc["totals"]> {
   const supply = lines.filter((l) => l.installBasis !== "ORDER_PERCENT");
   const inst = lines.find((l) => l.installBasis === "ORDER_PERCENT");
   const gross = (l: SoPdfLine) => lineAmounts({ qty: l.quantity, rate: l.rate, discountPct: "0", gstRate: "0" }, "INTER").gross;
   const byPart = new Map<string, string>();
   for (const l of supply) byPart.set(l.part || "Other", addMoney(byPart.get(l.part || "Other") ?? "0.00", gross(l)));
   const total = addMoney("0.00", ...supply.map(gross));
+  const afterOwn = addMoney("0.00", ...supply.map(ownValue));
   const after = addMoney("0.00", ...supply.map((l) => l.taxable));
+  const lineDisc = subMoney(total, afterOwn);
+  const extraDisc = subMoney(afterOwn, after);
   const out: NonNullable<PdfDoc["totals"]> = [];
   if (supply.some((l) => l.part)) for (const [k, v] of byPart) out.push({ label: k, value: rs(v), kind: "info" });
   if (!isZero(subMoney(total, after)) || inst) {
     out.push({ label: "Total", value: rs(total) });
-    if (!isZero(subMoney(total, after))) out.push({ label: "Less discount", value: `- ${rs(subMoney(total, after))}`, kind: "deduction" }, { label: "Total after discount", value: rs(after) });
+    if (!isZero(lineDisc)) out.push({ label: extraDisc && !isZero(extraDisc) ? "Less line discounts" : "Less discount", value: `- ${rs(lineDisc)}`, kind: "deduction" });
+    if (!isZero(extraDisc)) out.push({ label: extra?.mode === "PERCENT" ? `Less extra discount @${Number(extra.value)}%` : "Less extra discount", value: `- ${rs(extraDisc)}`, kind: "deduction" });
+    if (!isZero(subMoney(total, after))) out.push({ label: "Total after discount", value: rs(after) });
     if (inst) out.push({ label: `Drawings, installation, testing & commissioning @${Number(inst.installValue)}%`, value: rs(inst.taxable) });
   }
   return out;
@@ -272,7 +288,7 @@ export async function quotationPdf(actor: Actor, id: string): Promise<PdfDoc> {
       { key: "gst", label: "GST", width: 5.5, align: "right" },
       { key: "amt", label: "Amount (₹)", width: 12.5, align: "right" },
     ],
-    rows: q.lines.map((l) => ({ n: String(l.lineNo), item: { text: l.description, sub: l.brand ? `Brand: ${l.brand}` : null }, hsn: l.hsnSac ?? "", qty: qty(l.quantity), unit: l.unit, rate: rate(l.rate), disc: isZero(l.discountPct) ? "—" : pct(l.discountPct), gst: pct(l.gstRate), amt: rate(l.taxable) })),
+    rows: q.lines.map((l) => ({ n: String(l.lineNo), item: { text: l.description, sub: l.brand ? `Make: ${l.brand}` : null }, hsn: l.hsnSac ?? "", qty: qty(l.quantity), unit: l.unit, rate: rate(l.rate), disc: isZero(l.discountPct) ? "—" : pct(l.discountPct), gst: pct(l.gstRate), amt: rate(l.taxable) })),
     totals: [
       { label: "Taxable value", value: rs(q.taxable) },
       { label: intra ? "CGST + SGST" : "IGST", value: rs(q.taxAmount) },

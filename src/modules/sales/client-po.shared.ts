@@ -12,8 +12,11 @@ const optMoneyNull = z.union([z.string(), z.number(), z.null()]).optional().tran
 const cpoLineSchema = z.object({
   id: optId,
   boqRef: optionalText("BOQ ref", 40),
-  description: text("Description", 500),
+  /** Item name on the first line, then its specs (multi-line). */
+  description: text("Description", 1500),
+  /** Catalogue item (optional) and the brands allowed for it — carried into sales orders made from this contract. */
   itemId: optId,
+  allowedItemBrandIds: z.array(uuid).max(30, "Up to 30 brands per line.").optional(),
   hsnSac: optionalText("HSN/SAC", 10),
   unit: text("Unit", 20),
   quantity: qtyField,
@@ -69,7 +72,7 @@ export function cpoFormValues(cpo: Awaited<ReturnType<Api["getClientPo"]>>["cpo"
     advanceRecoveryPct: cpo.advanceRecoveryPct === "0.00" ? "" : String(Number(cpo.advanceRecoveryPct)),
     placeOfSupply: cpo.placeOfSupply,
     notes: cpo.notes ?? "",
-    lines: cpo.lines.map((l) => ({ key: l.id, id: l.id, description: l.description, hsnSac: l.hsnSac ?? "", unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: String(Number(l.discountPct)), gstRate: String(Number(l.gstRate)), links: { boqRef: l.boqRef, itemId: l.itemId }, note: cmpQty(l.progress.ordered, "0") > 0 || cmpQty(l.progress.certified, "0") > 0 ? `Ordered ${l.progress.ordered} · certified ${l.progress.certified}` : undefined })),
+    lines: cpo.lines.map((l) => ({ key: l.id, id: l.id, description: l.description, hsnSac: l.hsnSac ?? "", unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: String(Number(l.discountPct)), gstRate: String(Number(l.gstRate)), itemId: l.itemId, allowedItemBrandIds: l.allowedItemBrandIds, links: { boqRef: l.boqRef, itemId: l.itemId }, note: cmpQty(l.progress.ordered, "0") > 0 || cmpQty(l.progress.certified, "0") > 0 ? `Ordered ${l.progress.ordered} · certified ${l.progress.certified}` : undefined })),
     milestones: cpo.milestones.map((m) => ({ key: m.id, id: m.id, name: m.name, percent: m.percent ? String(Number(m.percent)) : "", amount: m.percent ? "" : (m.amount ?? ""), dueDate: m.dueDate?.toISOString().slice(0, 10) ?? "" })),
   };
 }

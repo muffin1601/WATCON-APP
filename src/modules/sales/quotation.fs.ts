@@ -89,10 +89,13 @@ function quoteRow(d: D) {
     updatedAt: toDateReq(d.updatedAt),
     lines: [...((d.lines ?? []) as DocumentData[])]
       .sort((a, b) => a.lineNo - b.lineNo)
-      .map((l) => ({ id: l.id, quotationId: d.id, lineNo: l.lineNo, itemBrandId: str(l.itemBrandId), description: l.description, brand: str(l.brand), hsnSac: str(l.hsnSac), unit: l.unit, quantity: decQ(l.quantity), rate: decR(l.rate), discountPct: decP(l.discountPct), gstRate: decP(l.gstRate), taxable: decM(l.taxable), taxAmount: decM(l.taxAmount), total: decM(l.total) })),
+      .map((l) => ({ id: l.id, quotationId: d.id, lineNo: l.lineNo, itemBrandId: str(l.itemBrandId), allowedItemBrandIds: allowedList(l), description: l.description, brand: str(l.brand), hsnSac: str(l.hsnSac), unit: l.unit, quantity: decQ(l.quantity), rate: decR(l.rate), discountPct: decP(l.discountPct), gstRate: decP(l.gstRate), taxable: decM(l.taxable), taxAmount: decM(l.taxAmount), total: decM(l.total) })),
     milestones: [...((d.milestones ?? []) as DocumentData[])].sort((a, b) => a.sortOrder - b.sortOrder).map((m) => milestoneRow(m, { quotationId: d.id, organizationId: d.organizationId })),
   };
 }
+
+/** Allowed brands of a stored line (older lines: just their one brand, if any). */
+const allowedList = (l: DocumentData): string[] => (Array.isArray(l.allowedItemBrandIds) && l.allowedItemBrandIds.length ? (l.allowedItemBrandIds as string[]) : l.itemBrandId ? [l.itemBrandId as string] : []);
 
 async function loadScoped(actor: Actor, id: string): Promise<D> {
   const s = await qRef(actor.organizationId, id).get();
@@ -107,8 +110,16 @@ async function build(actor: Actor, data: QuotationData) {
   if (!party.stateCode) throw new ValidationError(`Set the state on ${party.name} first — it decides CGST + SGST or IGST.`, { partyId: "Client has no state." });
   const mode = taxModeFor(settings.stateCode, party.stateCode);
   const ibs = await itemBrandsById(actor.organizationId);
-  if (data.lines.some((l) => l.itemBrandId && !ibs.has(l.itemBrandId))) throw new ValidationError("An item no longer exists.");
-  const priced = priceDocument(data.lines, mode, { roundToRupee: true });
+  // Catalogue lines: every ticked brand must be a brand of the same item; the brand text is their names ("A / B").
+  const lines = data.lines.map((l, i) => {
+    const allowed = [...new Set(l.allowedItemBrandIds?.length ? l.allowedItemBrandIds : l.itemBrandId ? [l.itemBrandId] : [])];
+    for (const id of allowed) {
+      if (!ibs.has(id)) throw new ValidationError("An item no longer exists.", { [`lines.${i}.itemBrandId`]: "Not found." });
+      if (ibs.get(id)!.itemId !== ibs.get(allowed[0]!)!.itemId) throw new ValidationError("All brands ticked on a line must belong to the same item.", { [`lines.${i}.itemBrandId`]: "Brands of different items." });
+    }
+    return { ...l, itemBrandId: allowed[0] ?? null, allowedItemBrandIds: allowed, brand: allowed.length ? allowed.map((id) => ibs.get(id)!.brand.name).join(" / ") : l.brand };
+  });
+  const priced = priceDocument(lines, mode, { roundToRupee: true });
   const t = priced.totals;
   const errors = validateSchedule(t.total, data.milestones as MilestoneInput[]);
   if (errors.length) throw new ValidationError(errors[0]!, { milestones: errors.join(" ") });
@@ -118,7 +129,7 @@ async function build(actor: Actor, data: QuotationData) {
     party,
     total: t.total,
     header: { projectId: data.projectId, partyId: data.partyId, partyName: party.name, subject: data.subject, quoteDate: data.quoteDate, validUntil: data.validUntil, deliveryTerms: data.deliveryTerms, paymentTermsText: data.paymentTermsText, terms: data.terms, notes: data.notes, taxMode: mode, placeOfSupply: party.stateCode, taxable: enc.money(t.taxable), taxAmount: enc.money(t.tax), roundOff: enc.money(t.roundOff), total: enc.money(t.total) },
-    lines: priced.lines.map((l, i) => ({ id: newId(), lineNo: i + 1, itemBrandId: l.itemBrandId, description: l.description, brand: l.brand, hsnSac: l.hsnSac, unit: l.unit, quantity: enc.qty(l.quantity), rate: enc.rate(l.rate), discountPct: enc.pct(l.discountPct), gstRate: enc.pct(l.gstRate), taxable: enc.money(l.amounts.taxable), taxAmount: enc.money(l.amounts.tax), total: enc.money(l.amounts.total) })),
+    lines: priced.lines.map((l, i) => ({ id: newId(), lineNo: i + 1, itemBrandId: l.itemBrandId, allowedItemBrandIds: l.allowedItemBrandIds, description: l.description, brand: l.brand, hsnSac: l.hsnSac, unit: l.unit, quantity: enc.qty(l.quantity), rate: enc.rate(l.rate), discountPct: enc.pct(l.discountPct), gstRate: enc.pct(l.gstRate), taxable: enc.money(l.amounts.taxable), taxAmount: enc.money(l.amounts.tax), total: enc.money(l.amounts.total) })),
     milestones: milestoneDocs(schedule.rows, newId),
   };
 }
@@ -179,7 +190,7 @@ function snapshotOf(q: DocumentData): QuotationSnapshot {
     deliveryTerms: q.deliveryTerms ?? null,
     paymentTermsText: q.paymentTermsText ?? null,
     terms: q.terms ?? null,
-    lines: [...((q.lines ?? []) as DocumentData[])].sort((a, b) => a.lineNo - b.lineNo).map((l) => ({ lineNo: l.lineNo, itemBrandId: l.itemBrandId ?? null, description: l.description, brand: l.brand ?? null, hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), taxable: dec.money(l.taxable), taxAmount: dec.money(l.taxAmount), total: dec.money(l.total) })),
+    lines: [...((q.lines ?? []) as DocumentData[])].sort((a, b) => a.lineNo - b.lineNo).map((l) => ({ lineNo: l.lineNo, itemBrandId: l.itemBrandId ?? null, allowedItemBrandIds: allowedList(l), description: l.description, brand: l.brand ?? null, hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), taxable: dec.money(l.taxable), taxAmount: dec.money(l.taxAmount), total: dec.money(l.total) })),
     milestones: [...((q.milestones ?? []) as DocumentData[])].sort((a, b) => a.sortOrder - b.sortOrder).map((m) => ({ label: m.label, basis: m.basis, percent: m.percent === null || m.percent === undefined ? null : dec.rate(m.percent), amount: dec.money(m.amount), trigger: m.trigger, dueDate: m.dueDate ?? null, days: m.days ?? null, note: m.note ?? null })),
   } as unknown as QuotationSnapshot;
 }
@@ -285,7 +296,7 @@ export const convertToSalesOrder: Api["convertToSalesOrder"] = async (actor, id)
         billingSchedule: snapV.paymentTermsText,
         deliverySchedule: snapV.deliveryTerms,
         notes: `From quotation ${q.number}${snapV.revision ? ` rev ${snapV.revision}` : ""}, accepted ${q.acceptedAt ? formatDate(toDateReq(q.acceptedAt)) : ""}.`,
-        lines: snapV.lines.map((l) => ({ itemBrandId: l.itemBrandId, description: l.description, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate })),
+        lines: snapV.lines.map((l) => ({ itemBrandId: l.itemBrandId, allowedItemBrandIds: l.allowedItemBrandIds?.length ? l.allowedItemBrandIds : undefined, description: l.description, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate })),
       },
       project.code,
       ` (from quotation ${q.number})`,

@@ -1,189 +1,168 @@
-import { AlertTriangle, Building2, CheckCircle2, CircleDashed, FolderKanban, FolderOpen, ListChecks, Loader, Plus, Users } from "lucide-react";
+import {
+  BarChart3,
+  Boxes,
+  Building2,
+  FileCheck2,
+  FileSpreadsheet,
+  FileText,
+  FolderKanban,
+  HandCoins,
+  PackageCheck,
+  PackageSearch,
+  Plus,
+  ScrollText,
+  ShoppingCart,
+  Tags,
+  Truck,
+  Wallet,
+  Warehouse,
+  type LucideIcon,
+} from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PriorityBadge, ProgressBar, StatusBadge } from "@/components/shared/badges";
 import { MyWork } from "@/components/insights/my-work";
+import { QUICK_ACTIONS, type QuickActionKey } from "@/components/layout/quick-actions";
+import { StatusBadge } from "@/components/shared/badges";
 import { PageHeader } from "@/components/shared/page-header";
-import { StatCard } from "@/components/shared/stat-card";
 import { EmptyState } from "@/components/shared/states";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/lib/auth/session";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDate } from "@/lib/format";
+import { can, type PermissionKey } from "@/lib/permissions/definitions";
 import { getDashboard } from "@/modules/dashboard/service";
-import type { TaskListRow } from "@/modules/tasks/service";
+import { getShortcutStats } from "@/modules/dashboard/shortcut-stats";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
-const ACTION_TEXT: Record<string, string> = {
-  CREATED: "created",
-  EDITED: "edited",
-  ASSIGNEES_CHANGED: "changed the assignees of",
-  DEPARTMENTS_CHANGED: "changed the departments of",
-  OWNER_CHANGED: "changed the owner of",
-  STATUS_CHANGED: "changed the status of",
-  PROGRESS_CHANGED: "updated progress on",
-  DUE_DATE_CHANGED: "changed the due date of",
-  COMMENT_ADDED: "commented on",
-  COMPLETED: "completed",
-  REOPENED: "reopened",
-};
+type QuickLink = { href: string; label: string; icon: LucideIcon; perm?: PermissionKey; hint?: string };
 
-function TaskList({ tasks, empty }: { tasks: TaskListRow[]; empty: string }) {
-  if (!tasks.length) return <p className="px-5 py-8 text-center text-sm text-muted-foreground">{empty}</p>;
-  return (
-    <ul className="divide-y">
-      {tasks.map((t) => (
-        <li key={t.id} className="flex flex-col gap-1.5 px-5 py-3 sm:flex-row sm:items-center sm:gap-3">
-          <div className="min-w-0 flex-1">
-            <Link href={`/tasks/${t.id}`} className="block truncate text-sm font-medium hover:text-primary hover:underline">
-              {t.title}
-            </Link>
-            <span className="block truncate text-xs text-muted-foreground">
-              {t.code} · {t.project.name}
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <PriorityBadge priority={t.priority} />
-            <StatusBadge status={t.status} />
-            <span className="w-24 text-right text-xs whitespace-nowrap text-muted-foreground">Due {formatDate(t.dueDate)}</span>
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
+/** Frequently used pages, in sidebar order (sales → purchases → stock → accounts), shown as one grid of cards. Each card shows only when the user may open it. */
+const LINK_GROUPS: { title: string; links: QuickLink[] }[] = [
+  {
+    title: "Sales",
+    links: [
+      { href: "/projects", label: "Projects", icon: FolderKanban },
+      { href: "/sales-orders", label: "Sales Orders", icon: FileText, perm: "so.view" },
+      { href: "/running-bills", label: "Running Bills", icon: FileSpreadsheet, perm: "rabill.view" },
+      { href: "/parties?type=client", label: "Clients", icon: Building2, perm: "parties.view" },
+    ],
+  },
+  {
+    title: "Purchases",
+    links: [
+      { href: "/material-planning", label: "Material Planning", icon: PackageSearch, perm: "mrp.view" },
+      { href: "/purchase-orders", label: "Purchase Orders", icon: ShoppingCart, perm: "po.view" },
+      { href: "/supplier-bills", label: "Supplier Bills", icon: FileCheck2, perm: "bills.view" },
+      { href: "/parties?type=supplier", label: "Suppliers", icon: Truck, perm: "parties.view" },
+    ],
+  },
+  {
+    title: "Stock & products",
+    links: [
+      { href: "/stock", label: "Stock", icon: Warehouse, perm: "items.view" },
+      { href: "/items", label: "Items / Products", icon: Boxes, perm: "items.view" },
+      { href: "/brands", label: "Brands", icon: Tags, perm: "items.view" },
+      { href: "/site-receipts", label: "Material Receipts", icon: PackageCheck, perm: "grn.view" },
+      { href: "/challans", label: "Site Challans", icon: ScrollText, perm: "grn.view" },
+    ],
+  },
+  {
+    title: "Accounts",
+    links: [
+      { href: "/payments", label: "Payments & Receipts", icon: HandCoins, perm: "payments.view" },
+      { href: "/accounts", label: "Project Accounts", icon: Wallet, perm: "accounts.view", hint: "Profit, billing & costs per project" },
+      { href: "/reports", label: "Reports", icon: BarChart3, perm: "reports.commercial", hint: "Sales, purchase & stock reports" },
+    ],
+  },
+];
 
-function Panel({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <section className="overflow-hidden rounded-xl border bg-card" aria-label={title}>
-      <div className="flex items-center justify-between border-b px-5 py-3">
-        <h2 className="text-sm font-semibold">{title}</h2>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
+/** The few "create" shortcuts worth a button on the dashboard; the header "+ New" menu has the rest. */
+const CREATE_KEYS: QuickActionKey[] = ["project", "salesOrder", "po", "challan", "receiptIn"];
 
 export default async function DashboardPage({ searchParams }: PageProps<"/dashboard">) {
   const user = await requireUser();
-  const d = await getDashboard(user);
-  const m = d.metrics;
+  const [d, stats] = await Promise.all([getDashboard(user), getShortcutStats(user)]);
   const denied = (await searchParams).denied === "1";
-  const qa = d.quickActions;
-  const anyQuick = qa.createProject || qa.createTask || qa.addDepartment || qa.addMember;
+
+  const creates = CREATE_KEYS.map((k) => QUICK_ACTIONS.find((a) => a.key === k)).filter((a): a is (typeof QUICK_ACTIONS)[number] => !!a && can(user, a.perm));
+  const links = LINK_GROUPS.flatMap((g) => g.links).filter((l) => !l.perm || can(user, l.perm));
 
   return (
     <>
-      <PageHeader title={`Welcome, ${user.fullName.split(" ")[0]}`} description="Live overview of the projects and tasks you can access." />
+      <PageHeader title={`Welcome, ${user.fullName.split(" ")[0]}`} description="Your shortcuts and what needs your attention." />
       {denied && <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">You do not have permission to open that page.</p>}
-      {/* Commercial work queues (approvals, deliveries) appear once those modules run on the active backend. */}
-      <MyWork user={user} />
 
-      {anyQuick && (
-        <div className="mb-6 flex flex-wrap gap-2" aria-label="Quick actions">
-          {qa.createProject && (
-            <Button asChild size="sm">
-              <Link href="/projects/new"><Plus /> Create project</Link>
+      {creates.length > 0 && (
+        <div className="mb-6 flex flex-wrap gap-2" aria-label="Create new">
+          {creates.map((a, i) => (
+            <Button key={a.key} asChild size="sm" variant={i === 0 ? "default" : "outline"}>
+              <Link href={a.href(null)}>
+                <Plus /> {a.label}
+              </Link>
             </Button>
-          )}
-          {qa.createTask && (
-            <Button asChild size="sm" variant="outline">
-              <Link href="/tasks/new"><Plus /> Create task</Link>
-            </Button>
-          )}
-          {qa.addDepartment && (
-            <Button asChild size="sm" variant="outline">
-              <Link href="/departments?new=1"><Plus /> Add department</Link>
-            </Button>
-          )}
-          {qa.addMember && (
-            <Button asChild size="sm" variant="outline">
-              <Link href="/team-members/new"><Plus /> Add team member</Link>
-            </Button>
-          )}
+          ))}
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Total projects" value={m.totalProjects} icon={FolderKanban} href="/projects" />
-        <StatCard label="Active projects" value={m.activeProjects} icon={FolderOpen} tone="info" href="/projects?status=ACTIVE" />
-        <StatCard label="Completed projects" value={m.completedProjects} icon={CheckCircle2} tone="success" href="/projects?status=COMPLETED" />
-        <StatCard label="Total tasks" value={m.totalTasks} icon={ListChecks} href="/tasks" />
-        <StatCard label="Pending tasks" value={m.pendingTasks} icon={CircleDashed} href="/tasks?status=TODO,BLOCKED" hint="To Do + Blocked" />
-        <StatCard label="In progress" value={m.inProgressTasks} icon={Loader} tone="info" href="/tasks?status=IN_PROGRESS" />
-        <StatCard label="Completed tasks" value={m.completedTasks} icon={CheckCircle2} tone="success" href="/tasks?status=COMPLETED" />
-        <StatCard label="Overdue tasks" value={m.overdueTasks} icon={AlertTriangle} tone="danger" href="/tasks?overdue=1" />
-        <StatCard label="Departments" value={m.totalDepartments} icon={Building2} href="/departments" />
-        {m.totalMembers !== null && <StatCard label="Team members" value={m.totalMembers} icon={Users} href="/team-members" />}
-      </div>
+      <MyWork user={user} />
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-2">
-        <Panel title="My tasks" action={<Link href="/tasks?mine=1" className="text-xs text-primary hover:underline">View all</Link>}>
-          <TaskList tasks={d.myTasks} empty="No open tasks are assigned to you." />
-        </Panel>
-        <Panel title="Overdue tasks" action={<Link href="/tasks?overdue=1" className="text-xs text-primary hover:underline">View all</Link>}>
-          <TaskList tasks={d.overdueTasks} empty="Nothing is overdue." />
-        </Panel>
-      </div>
+      {links.length > 0 && (
+        <nav aria-label="Shortcuts" className="mb-6">
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {links.map((l) => (
+              <li key={l.href}>
+                <Link
+                  href={l.href}
+                  className="group flex h-full min-h-16 items-start gap-3 rounded-xl border bg-card p-3 text-sm font-medium shadow-xs transition hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none sm:p-4"
+                >
+                  <div className="flex w-full flex-col gap-3">
+                    <div className="flex items-center gap-3">
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary transition group-hover:bg-primary group-hover:text-primary-foreground">
+                        <l.icon className="size-[18px]" aria-hidden />
+                      </span>
+                      <span className="min-w-0 leading-tight">{l.label}</span>
+                    </div>
+                    {stats[l.href] ? (
+                      <div className="min-w-0">
+                        <p className="flex items-baseline gap-1.5">
+                          <span className={stats[l.href].alert ? "text-xl font-semibold tabular-nums text-amber-700 dark:text-amber-300" : "text-xl font-semibold tabular-nums"}>{stats[l.href].value}</span>
+                          <span className="truncate text-xs font-normal text-muted-foreground">{stats[l.href].caption}</span>
+                        </p>
+                        {stats[l.href].detail && <p className="mt-0.5 truncate text-xs font-normal text-muted-foreground">{stats[l.href].detail}</p>}
+                      </div>
+                    ) : (
+                      l.hint && <p className="text-xs font-normal text-muted-foreground">{l.hint}</p>
+                    )}
+                  </div>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+      )}
 
-      <div className="mt-6 grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <div className="min-w-0 xl:col-span-2">
-          <Panel title="Recent projects" action={<Link href="/projects" className="text-xs text-primary hover:underline">All projects</Link>}>
-            {d.recentProjects.length ? (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-muted/40 text-xs text-muted-foreground">
-                    <tr>
-                      <th className="px-5 py-2 text-left font-medium">Project</th>
-                      <th className="px-3 py-2 text-left font-medium">Status</th>
-                      <th className="px-3 py-2 text-right font-medium">Tasks</th>
-                      <th className="px-3 py-2 text-right font-medium">Done</th>
-                      <th className="min-w-32 px-3 py-2 text-left font-medium">Progress</th>
-                      <th className="px-5 py-2 text-right font-medium">Updated</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y">
-                    {d.recentProjects.map((p) => (
-                      <tr key={p.id}>
-                        <td className="px-5 py-2.5">
-                          <Link href={`/projects/${p.id}`} className="font-medium hover:text-primary hover:underline">{p.name}</Link>
-                          <div className="max-w-64 truncate text-xs text-muted-foreground">{p.siteAddress}</div>
-                        </td>
-                        <td className="px-3 py-2.5"><StatusBadge kind="project" status={p.status} /></td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{p.counts.total}</td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">{p.counts.completed}</td>
-                        <td className="px-3 py-2.5"><ProgressBar value={p.counts.progress} /></td>
-                        <td className="px-5 py-2.5 text-right text-xs whitespace-nowrap text-muted-foreground">{formatDate(p.updatedAt)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="p-5"><EmptyState icon={FolderKanban} title="No projects yet" /></div>
-            )}
-          </Panel>
+      <section className="overflow-hidden rounded-xl border bg-card" aria-label="Recent projects">
+        <div className="flex items-center justify-between border-b px-5 py-3">
+          <h2 className="text-sm font-semibold">Recent projects</h2>
+          <Link href="/projects" className="text-xs text-primary hover:underline">All projects</Link>
         </div>
-        <Panel title="Recent activity">
-          {d.activity.length ? (
-            <ul className="divide-y">
-              {d.activity.map((a) => (
-                <li key={a.id} className="px-5 py-3 text-sm">
-                  <p>
-                    <span className="font-medium">{a.actor.fullName}</span> {ACTION_TEXT[a.action] ?? a.action.toLowerCase()}{" "}
-                    <Link href={`/tasks/${a.task.id}`} className="font-medium hover:text-primary hover:underline">{a.task.code}</Link>
-                  </p>
-                  <p className="truncate text-xs text-muted-foreground">{a.task.title} · {a.task.project.name}</p>
-                  <p className="text-xs text-muted-foreground">{formatDateTime(a.createdAt)}</p>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="px-5 py-8 text-center text-sm text-muted-foreground">No recent activity.</p>
-          )}
-        </Panel>
-      </div>
+        {d.recentProjects.length ? (
+          <ul className="divide-y">
+            {d.recentProjects.map((p) => (
+              <li key={p.id} className="flex items-center gap-3 px-5 py-2.5">
+                <div className="min-w-0 flex-1">
+                  <Link href={`/projects/${p.id}`} className="block truncate text-sm font-medium hover:text-primary hover:underline">{p.name}</Link>
+                  <span className="block truncate text-xs text-muted-foreground">{p.siteAddress}</span>
+                </div>
+                <StatusBadge kind="project" status={p.status} />
+                <span className="hidden w-24 text-right text-xs whitespace-nowrap text-muted-foreground sm:block">{formatDate(p.updatedAt)}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="p-5"><EmptyState icon={FolderKanban} title="No projects yet" /></div>
+        )}
+      </section>
     </>
   );
 }

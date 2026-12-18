@@ -14,6 +14,7 @@ import { Pagination } from "@/components/tables/pagination";
 import { TaskTable } from "@/components/tasks/task-table";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/lib/auth/session";
+import { SHOW_TASKS } from "@/lib/features";
 import { formatDate } from "@/lib/format";
 import { orNotFound } from "@/lib/pages";
 import { can } from "@/lib/permissions/definitions";
@@ -51,7 +52,7 @@ export default async function DepartmentDetailPage({ params, searchParams }: Pag
         }
         actions={
           <>
-            {can(user, "tasks.create") && active && (
+            {SHOW_TASKS && can(user, "tasks.create") && active && (
               <Button asChild size="sm">
                 <Link href="/tasks/new">
                   <Plus /> Create task
@@ -90,14 +91,14 @@ export default async function DepartmentDetailPage({ params, searchParams }: Pag
               </div>
             </dl>
             {department.description && <p className="mt-4 border-t pt-4 text-sm whitespace-pre-line text-foreground/90">{department.description}</p>}
-            {!active && <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">This department is inactive. Its history is kept, but it cannot receive new members or tasks.</p>}
+            {!active && <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">This department is inactive. Its history is kept, but it cannot receive new members{SHOW_TASKS ? " or tasks" : ""}.</p>}
           </div>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {SHOW_TASKS && <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <StatCard label="Assigned tasks" value={counts.total} />
             <StatCard label="Pending" value={counts.pending} tone="info" />
             <StatCard label="Completed" value={counts.completed} tone="success" />
             <StatCard label="Overdue" value={counts.overdue} tone="danger" />
-          </div>
+          </div>}
         </div>
         <DepartmentMembers
           departmentId={department.id}
@@ -119,7 +120,7 @@ export default async function DepartmentDetailPage({ params, searchParams }: Pag
         />
       </div>
 
-      <section aria-labelledby="dept-tasks">
+      {SHOW_TASKS && <section aria-labelledby="dept-tasks">
         <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 id="dept-tasks" className="text-base font-semibold">
             Department tasks
@@ -133,7 +134,7 @@ export default async function DepartmentDetailPage({ params, searchParams }: Pag
         </FilterBar>
         <TaskTable rows={tasks.rows.map((r) => toTaskRow(r))} hide={["departments", "startDate"]} />
         <Pagination total={tasks.total} page={tasks.page} pageSize={tasks.pageSize} />
-      </section>
+      </section>}
     </>
   );
 }

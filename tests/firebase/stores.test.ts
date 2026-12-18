@@ -17,7 +17,9 @@ describe.skipIf(!hasEmulators)("Firestore stores & inventory (emulator)", async 
   const { COL } = await import("@/lib/firebase/paths");
   const { enc } = await import("@/lib/firebase/numbers");
   const { systemLocationsFs, ensureSiteLocationFs } = await import("@/modules/commercial/core.fs");
-  const { projectRequirementId } = await import("@/modules/planning/requirements.fs");
+  const { projectItemRequirementId } = await import("@/modules/planning/requirements.fs");
+  // Project requirements are per item (all its allowed brands).
+  const projectRequirementId = (o: string, projectId: string, ib: string) => projectItemRequirementId(o, projectId, ib === c.ib.pipeFinolex ? c.items.pipe.id : c.items.cable.id);
   const grn = await import("@/modules/stores/grn");
   const challan = await import("@/modules/stores/challan");
   const siteIssue = await import("@/modules/stores/site-issue");
@@ -249,5 +251,36 @@ describe.skipIf(!hasEmulators)("Firestore stores & inventory (emulator)", async 
     await adminDb().doc(`orgs/${orgId}/stockBalances/${link.id}__${sys.WAREHOUSE}`).update({ onHand: 4000 });
     const report = await inventoryIntegrityReport(orgId);
     expect(report.issues.map((i) => i.code)).toEqual(expect.arrayContaining(["ledger_vs_balance", "balance_vs_total"]));
+  });
+
+  it("allowed brands at site: issue any allowed brand against the line, the order counts them together", async () => {
+    const sales = await import("@/modules/sales/sales-order");
+    const sys = await systemLocationsFs(orgId);
+    // 4 Finolex + 5 Polycab in the warehouse; the order allows either for 6 m.
+    await seedStock(admin, { itemBrandId: c.ib.cableFinolex, quantity: "4" });
+    await seedStock(admin, { itemBrandId: c.ib.cablePolycab, quantity: "5" });
+    const so = await sales.createSalesOrder(admin, { projectId: c.projectA.id, partyId: c.client.id, orderDate: "2026-12-01", lines: [{ itemBrandId: c.ib.cablePolycab, allowedItemBrandIds: [c.ib.cablePolycab, c.ib.cableFinolex], quantity: "6", rate: "100", gstRate: "18" }] });
+    await sales.salesOrderAction(admin, so.id, "submit", { version: (await sales.getSalesOrder(admin, so.id)).so.version });
+
+    // The issue screen shows one row per allowed brand, sharing the 6 still to issue.
+    const data = await siteIssue.siteIssueData(admin, c.projectA.id, sys.WAREHOUSE);
+    expect(data.rows.map((r) => [r.itemBrandId, r.brandCount, r.remaining])).toEqual([[c.ib.cablePolycab, 2, "6"], [c.ib.cableFinolex, 2, "6"]]);
+    expect(Number(data.rows[0]!.suggested) + Number(data.rows[1]!.suggested)).toBe(6);
+
+    // Together the brands may not exceed the order; 2 Polycab + 4 Finolex on one challan is fine.
+    const issue = (lines: { itemBrandId: string; quantity: string }[]) => siteIssue.issueMaterialToSite(admin, { projectId: c.projectA.id, fromLocationId: sys.WAREHOUSE, clientKey: randomUUID(), issueNow: true, lines });
+    await expect(issue([{ itemBrandId: c.ib.cablePolycab, quantity: "3" }, { itemBrandId: c.ib.cableFinolex, quantity: "4" }])).rejects.toThrow(/only 6 is still authorised/);
+    await expect(issue([{ itemBrandId: c.ib.pipeFinolex, quantity: "1" }])).rejects.toThrow(/not on a confirmed Sales Order/);
+    const ch = await issue([{ itemBrandId: c.ib.cablePolycab, quantity: "2" }, { itemBrandId: c.ib.cableFinolex, quantity: "4" }]);
+    const lines = (await challan.getChallan(admin, ch.id)).challan.lines;
+    // Both brands were traced to the order's one line.
+    const soLineId = (await sales.getSalesOrder(admin, so.id)).so.lines[0]!.id;
+    expect(lines.map((l) => l.soLineId)).toEqual([soLineId, soLineId]);
+
+    // The order line counts both brands: 6 of 6 delivered, order fulfilled, nothing more may be sent.
+    const after = await sales.getSalesOrder(admin, so.id);
+    expect(after.so.lines[0]).toMatchObject({ deliveredQty: "6" });
+    expect(after.so.status).toBe("FULFILLED");
+    await expect(issue([{ itemBrandId: c.ib.cablePolycab, quantity: "1" }])).rejects.toThrow(/only 0 is still authorised/);
   });
 });

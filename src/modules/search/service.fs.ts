@@ -2,6 +2,7 @@ import "server-only";
 import type { DocumentData, Query } from "firebase-admin/firestore";
 import { DOC_TYPES, fiscalYearOf } from "@/lib/doc-numbering";
 import { can, type Actor, type PermissionKey } from "@/lib/permissions/definitions";
+import { SHOW_TASKS } from "@/lib/features";
 import { departmentsById, memberVisible, projectsById, projectVisible, usersById, visibleTasks } from "@/lib/firebase/masters";
 import { COL, type CollectionName } from "@/lib/firebase/paths";
 import { col, has } from "@/lib/firebase/store";
@@ -40,7 +41,7 @@ export async function globalSearch(actor: Actor, raw: string): Promise<SearchHit
   const org = actor.organizationId;
   // A single digit would match half of every name and code: look up document numbers only.
   if (q.length < 2) return searchDocuments(actor, q, await projectsById(org));
-  const [projects, tasks, users, departments] = await Promise.all([projectsById(org), visibleTasks(actor), usersById(org), departmentsById(org)]);
+  const [projects, tasks, users, departments] = await Promise.all([projectsById(org), SHOW_TASKS ? visibleTasks(actor) : Promise.resolve([]), usersById(org), departmentsById(org)]);
   const projectHits = [...projects.values()].filter((p) => projectVisible(actor, p) && (has(p.name, q) || has(p.code, q) || has(p.siteAddress, q))).slice(0, 5);
   const taskHits = tasks.filter((t) => has(t.title, q) || has(t.code, q)).slice(0, 6);
   const memberHits = [...users.values()].filter((u) => memberVisible(actor, u) && (has(u.fullName, q) || has(u.employeeCode, q) || has(u.email, q))).slice(0, 5);

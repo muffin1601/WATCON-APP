@@ -14,7 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
 import { callAction } from "@/lib/call-action";
 import { formatQty } from "@/lib/format";
-import { cmpQty } from "@/lib/money";
+import { cmpQty, addQty } from "@/lib/money";
 import { cn, newId } from "@/lib/utils";
 import { createChallanAction } from "@/modules/stores/actions";
 
@@ -31,7 +31,7 @@ const TYPES: { key: ChallanType; title: string; help: string; icon: typeof Truck
 export type ChallanFormData = {
   stock: { itemBrandId: string; locationId: string; onHand: string }[];
   pos: { id: string; number: string; partyId: string; projectId: string | null }[];
-  sos: { id: string; number: string; partyId: string; projectId: string; lines: { itemBrandId: string; pending: string }[] }[];
+  sos: { id: string; number: string; partyId: string; projectId: string; lines: { itemBrandId: string; brands: string[]; pending: string }[] }[];
 };
 
 type Line = { key: string; itemBrandId: string | null; quantity: string; remarks: string };
@@ -74,7 +74,9 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
   const project = projects.find((p) => p.id === projectId);
   const projectSos = data.sos.filter((s) => s.projectId === projectId);
   const so = data.sos.find((s) => s.id === soId);
-  const soPending = new Map(so?.lines.map((l) => [l.itemBrandId, l.pending]) ?? []);
+  // Any brand allowed on an order line may be delivered against it (its pending quantity shows on each of them).
+  const soPending = new Map<string, string>();
+  for (const l of so?.lines ?? []) for (const b of l.brands.length ? l.brands : [l.itemBrandId]) soPending.set(b, addQty(soPending.get(b) ?? "0", l.pending));
   const itemChoices = (type === "CLIENT_DELIVERY" && so ? options.filter((o) => soPending.has(o.id)) : options).map((o) => ({ value: o.id, label: `${o.itemName} — ${o.brandName}`, hint: `${stockAt.has(o.id) ? `${formatQty(stockAt.get(o.id))} ${o.unit} here` : "none at source"}${soPending.has(o.id) ? ` · ${formatQty(soPending.get(o.id))} to deliver` : ""}` }));
 
   const fromChoices = (() => {

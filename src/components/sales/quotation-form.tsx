@@ -5,9 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { TotalsPanel, safeAmounts, safeTotals, type EditableLine, type ItemBrandOpt } from "@/components/commercial/lines-editor";
+import { TotalsPanel, itemLineText, safeAmounts, safeTotals, type EditableLine, type ItemBrandOpt } from "@/components/commercial/lines-editor";
 import { MilestoneBuilder, type SavedTemplate } from "@/components/commercial/milestone-builder";
+import { BrandChecks, allowedOf, pickItem, toggleBrand, useItemBrands } from "@/components/commercial/item-brands";
 import { SingleSelect } from "@/components/forms/combobox";
+import { QuickAddItemDialog } from "@/components/inventory/quick-add-item";
 import { Field, FormSection } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,7 +22,7 @@ import type { MilestoneInput } from "@/modules/commercial/payment-terms";
 import { createQuotationAction, updateQuotationAction } from "@/modules/sales/quotation-actions";
 import type { ClientOpt, ProjectOpt } from "./cpo-form";
 
-export type QuoteLine = EditableLine & { brand?: string };
+export type QuoteLine = EditableLine & { brand?: string; itemId?: string | null; allowedItemBrandIds?: string[] };
 export type QuotationFormValues = {
   projectId: string | null;
   partyId: string | null;
@@ -54,16 +56,31 @@ export function QuotationForm({ initial, quotationId, version, projects, clients
   const client = clients.find((c) => c.id === v.partyId);
   const mode = taxModeFor(companyStateCode, client?.stateCode);
   const totals = useMemo(() => safeTotals(v.lines, mode, { roundToRupee: true }), [v.lines, mode]);
-  const optMap = useMemo(() => new Map(options.map((o) => [o.id, o])), [options]);
-  const comboOptions = useMemo(() => options.map((o) => ({ value: o.id, label: `${o.itemName} — ${o.brandName}`, hint: o.itemCode })), [options]);
+  // Items added with "+ Add brand" join the list at once. The search lists each item once; brands are ticked below.
+  const [added, setAdded] = useState<ItemBrandOpt[]>([]);
+  const allOptions = useMemo(() => [...new Map([...options, ...added].map((o) => [o.id, o])).values()], [options, added]);
+  const ib = useItemBrands(allOptions);
+  const [quickAdd, setQuickAdd] = useState<{ line: number; name: string } | null>(null);
+  const choose = (i: number, itemId: string | null, tick?: ItemBrandOpt) => {
+    const l = v.lines[i]!;
+    if (!itemId) return setLine(i, { itemId: null, itemBrandId: null, allowedItemBrandIds: [] });
+    const { patch, first, sameItem } = pickItem(l, itemId, ib, tick);
+    setLine(i, { ...patch, description: sameItem && l.description ? l.description : first ? itemLineText(first) : l.description, unit: first?.unit ?? l.unit, hsnSac: first?.hsnCode ?? l.hsnSac, gstRate: first?.gstRate ? String(Number(first.gstRate)) : l.gstRate });
+  };
   const project = projects.find((p) => p.id === v.projectId);
 
   async function save() {
+    const noBrand = v.lines.findIndex((l) => ib.itemIdOf(l) && !allowedOf(l).length);
+    if (noBrand >= 0) {
+      setErrors({ [`lines.${noBrand}.itemBrandId`]: "Tick at least one allowed brand." });
+      toast.error(`Line ${noBrand + 1}: tick at least one allowed brand.`);
+      return;
+    }
     setBusy(true);
     const payload = {
       ...v,
       validUntil: v.validUntil || null,
-      lines: v.lines.map((l) => ({ itemBrandId: l.itemBrandId || null, description: l.description, brand: l.brand || null, hsnSac: l.hsnSac || null, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct || "0", gstRate: l.gstRate })),
+      lines: v.lines.map((l) => ({ itemBrandId: allowedOf(l)[0] ?? null, allowedItemBrandIds: allowedOf(l), description: l.description, brand: allowedOf(l).length ? null : l.brand || null, hsnSac: l.hsnSac || null, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct || "0", gstRate: l.gstRate })),
     };
     const res = quotationId ? await callAction(updateQuotationAction, quotationId, version!, payload) : await callAction(createQuotationAction, payload);
     setBusy(false);
@@ -115,22 +132,36 @@ export function QuotationForm({ initial, quotationId, version, projects, clients
               <div key={l.key} className="rounded-xl border bg-card p-3">
                 <div className="flex items-start gap-2">
                   <span className="mt-2 w-5 text-xs text-muted-foreground">{i + 1}</span>
-                  <div className="grid flex-1 gap-2 md:grid-cols-12">
-                    <div className="md:col-span-5">
+                  <div className="grid min-w-0 flex-1 gap-2 md:grid-cols-12">
+                    <div className="min-w-0 md:col-span-5">
                       <SingleSelect
-                        options={comboOptions}
-                        value={l.itemBrandId ?? null}
+                        ariaLabel={`Line ${i + 1} item`}
+                        options={ib.itemChoices}
+                        value={ib.itemIdOf(l)}
                         placeholder="Catalogue item (optional)"
-                        searchPlaceholder="Search item, code or brand…"
-                        onChange={(x) => {
-                          const o = x ? optMap.get(x) : undefined;
-                          setLine(i, { itemBrandId: x, description: o ? o.itemName : l.description, brand: o ? o.brandName : l.brand, unit: o?.unit ?? l.unit, hsnSac: o?.hsnCode ?? l.hsnSac, gstRate: o?.gstRate ? String(Number(o.gstRate)) : l.gstRate })
-                        }}
+                        searchPlaceholder="Type item, code or brand…"
+                        onChange={(x) => choose(i, x)}
+                        onCreate={(text) => setQuickAdd({ line: i, name: text })}
+                        createLabel="Add new item"
                       />
-                      <Input aria-label={`Line ${i + 1} description`} className="mt-1" placeholder="Description / specification" value={l.description ?? ""} onChange={(e) => setLine(i, { description: e.target.value })} aria-invalid={!!err("description")} />
+                      {ib.itemIdOf(l) && (
+                        <BrandChecks
+                          line={i}
+                          brands={ib.brandsByItem.get(ib.itemIdOf(l)!) ?? []}
+                          ticked={allowedOf(l)}
+                          error={err("itemBrandId")}
+                          onToggle={(id, on) => setLine(i, toggleBrand(l, id, on))}
+                          onAddBrand={() => setQuickAdd({ line: i, name: ib.brandsByItem.get(ib.itemIdOf(l)!)?.[0]?.itemName ?? "" })}
+                        />
+                      )}
+                      <Textarea aria-label={`Line ${i + 1} description`} rows={1} className="mt-1 max-h-48 min-h-9" placeholder="Description / specification" value={l.description ?? ""} onChange={(e) => setLine(i, { description: e.target.value })} aria-invalid={!!err("description")} />
                       {err("description") && <p className="mt-1 text-xs text-destructive">{err("description")}</p>}
                     </div>
-                    <Input aria-label={`Line ${i + 1} brand`} className="md:col-span-2" placeholder="Brand" value={l.brand ?? ""} onChange={(e) => setLine(i, { brand: e.target.value })} />
+                    {ib.itemIdOf(l) ? (
+                      <p className="flex h-9 items-center truncate px-1 text-xs text-muted-foreground md:col-span-2" title="Ticked brands">{ib.brandNames(l).join(" / ") || "Tick brands"}</p>
+                    ) : (
+                      <Input aria-label={`Line ${i + 1} brand`} className="md:col-span-2" placeholder="Brand" value={l.brand ?? ""} onChange={(e) => setLine(i, { brand: e.target.value })} />
+                    )}
                     <Input aria-label={`Line ${i + 1} HSN/SAC`} className="md:col-span-2" placeholder="HSN/SAC" value={l.hsnSac ?? ""} onChange={(e) => setLine(i, { hsnSac: e.target.value })} />
                     <Input aria-label={`Line ${i + 1} unit`} className="md:col-span-1" placeholder="Unit" value={l.unit ?? ""} onChange={(e) => setLine(i, { unit: e.target.value })} aria-invalid={!!err("unit")} />
                     <div className="hidden md:col-span-2 md:block" />
@@ -216,6 +247,16 @@ export function QuotationForm({ initial, quotationId, version, projects, clients
           </Button>
         </div>
       </div>
+      <QuickAddItemDialog
+        open={!!quickAdd}
+        onOpenChange={(o) => !o && setQuickAdd(null)}
+        initialName={quickAdd?.name ?? ""}
+        options={allOptions}
+        onAdded={(opt) => {
+          setAdded((a) => [...a, opt]);
+          if (quickAdd) choose(quickAdd.line, opt.itemId, opt);
+        }}
+      />
     </form>
   );
 }

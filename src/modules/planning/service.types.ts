@@ -6,6 +6,12 @@ export type MrpRow = {
     /** Stable row id: the requirement id, or `gen:<itemBrandId>` for a general-stock line without one yet. */
     rowKey: string;
     scope: "PROJECT" | "GENERAL";
+    /**
+     * Brands this row covers. Project rows are per item: every brand allowed on the Sales Order (any may be bought);
+     * `itemBrandId` / `brand` are the first / all names joined. General-stock rows: just their one brand.
+     */
+    itemBrandIds: string[];
+    brands: { id: string; itemBrandId: string; name: string }[];
     requirementId: string | null;
     project: {
         id: string;

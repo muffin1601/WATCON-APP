@@ -32,7 +32,7 @@ import { prepareRequirementSync } from "@/modules/planning/requirements.fs";
 import { startOfToday } from "@/modules/tasks/rules";
 import { dayOf, decM, decP, decQ, decR, loadClientFs, milestoneDocs, partySelect, readClientPo, soQtyByLineFs, userRefs, type D } from "./fs-shared";
 import type { Api } from "./sales-order.types";
-import { orderInstallAmount, soAmendmentSchema, soListQuerySchema, soSchema } from "./sales-order.shared";
+import { applyExtraDiscount, orderInstallAmount, soAmendmentSchema, soListQuerySchema, soSchema, type ExtraDiscount } from "./sales-order.shared";
 
 /**
  * Sales orders on Firestore — `salesOrders/{id}` (SalesOrder + embedded `lines[]` SoLine +
@@ -55,7 +55,7 @@ const PENDING_GUARD = "so_amendment_pending";
 
 const soRef = (orgId: string, id: string) => ref(orgId, COL.salesOrders, id);
 
-type BuiltLine = { id: string | null; lineNo: number; clientPoLineId: string | null; itemBrandId: string | null; kind: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string; part: string | null; hsnSac: string | null; unit: string; quantity: string; rate: string; discountPct: string; gstRate: string; taxable: string; taxAmount: string; total: string; installBasis: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null; installValue: string | null };
+type BuiltLine = { id: string | null; lineNo: number; clientPoLineId: string | null; itemBrandId: string | null; itemId: string | null; allowedItemBrandIds: string[]; kind: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string; part: string | null; hsnSac: string | null; unit: string; quantity: string; rate: string; discountPct: string; itemDiscountPct: string; gstRate: string; taxable: string; taxAmount: string; total: string; installBasis: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null; installValue: string | null };
 
 /** sales-order.buildSo — validates, prices and resolves the lines; client-PO ceiling (reads the contract + its orders in `tx`). */
 async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, excludeSoId?: string) {
@@ -75,30 +75,48 @@ async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, exc
   const resolved = data.lines.map((l0, i) => {
     let l = l0;
     const f = (k: string) => `lines.${i}.${k}`;
-    if (l.itemBrandId) {
-      const ib = ibMap.get(l.itemBrandId);
+    // Allowed brands: every one must be an active brand of the same item; the first also fills itemBrandId.
+    let allowed = [...new Set(l.allowedItemBrandIds?.length ? l.allowedItemBrandIds : l.itemBrandId ? [l.itemBrandId] : [])];
+    if (allowed.length) l = { ...l, itemBrandId: allowed[0]! };
+    for (const id of allowed) {
+      const ib = ibMap.get(id);
       if (!ib) throw new ValidationError("Item–brand not found.", { [f("itemBrandId")]: "Not found." });
       if (ib.item.status !== "ACTIVE" || ib.brand.status !== "ACTIVE") throw new ValidationError(`${ib.item.name} (${ib.brand.name}) is inactive.`, { [f("itemBrandId")]: "Inactive." });
+      if (ib.itemId !== ibMap.get(allowed[0]!)!.itemId) throw new ValidationError("All brands ticked on a line must belong to the same item.", { [f("itemBrandId")]: "Brands of different items." });
     }
     if (l.clientPoLineId && !cpoLines.has(l.clientPoLineId)) throw new ValidationError("A line does not belong to the selected client PO.", { [f("clientPoLineId")]: "Not on this client PO." });
     const kind = l.kind ?? (l.itemBrandId ? "MATERIAL" : "SERVICE");
-    if (kind === "MATERIAL" && !l.itemBrandId) throw new ValidationError("Pick the item – brand for material lines (it drives material planning), or mark the line as a service / installation.", { [f("itemBrandId")]: "Pick the material." });
-    if (kind !== "MATERIAL") l = { ...l, itemBrandId: null };
+    if (kind === "MATERIAL" && !l.itemBrandId) throw new ValidationError("Pick the item and tick at least one brand for material lines (they drive material planning), or mark the line as a service / installation.", { [f("itemBrandId")]: "Pick the material and its brands." });
+    if (kind !== "MATERIAL") {
+      l = { ...l, itemBrandId: null };
+      allowed = [];
+    }
     const ib = l.itemBrandId ? ibMap.get(l.itemBrandId) : undefined;
     const cl = l.clientPoLineId ? cpoLines.get(l.clientPoLineId) : undefined;
-    const description = l.description ?? (ib ? `${ib.item.name} – ${ib.brand.name}` : (cl?.description as string | undefined)) ?? null;
+    const description = l.description ?? (ib ? (allowed.length > 1 ? ib.item.name : `${ib.item.name} – ${ib.brand.name}`) : (cl?.description as string | undefined)) ?? null;
     const unit = l.unit ?? ib?.item.unit ?? (cl?.unit as string | undefined) ?? null;
     if (!description) throw new ValidationError("Pick an item or describe the line.", { [f("description")]: "Required." });
     if (!unit) throw new ValidationError("Give the unit for this line.", { [f("unit")]: "Required." });
     const install = kind === "INSTALLATION" && l.installBasis && l.installValue ? { installBasis: l.installBasis, installValue: l.installValue } : { installBasis: null, installValue: null };
-    return { ...l, ...install, kind, description, unit, part: install.installBasis === "ORDER_PERCENT" ? null : (l.part ?? null), hsnSac: l.hsnSac ?? ib?.item.hsnCode ?? (cl?.hsnSac as string | null | undefined) ?? null };
+    return { ...l, ...install, itemId: ib?.itemId ?? null, allowedItemBrandIds: allowed, kind, description, unit, part: install.installBasis === "ORDER_PERCENT" ? null : (l.part ?? null), hsnSac: l.hsnSac ?? ib?.item.hsnCode ?? (cl?.hsnSac as string | null | undefined) ?? null };
   });
+  // Extra discount on the order total: each line's applied discount is always worked out here from its own
+  // discount and the extra discount (never trusted from the client). Without one, the line discount is as given.
+  const extra: ExtraDiscount | null = data.extraDiscount && Number(data.extraDiscount.value) > 0 ? { mode: data.extraDiscount.mode, value: String(Number(data.extraDiscount.value)) } : null;
+  for (const l of resolved) l.itemDiscountPct = extra ? l.itemDiscountPct : l.discountPct;
+  if (extra) {
+    const applied = applyExtraDiscount(resolved, extra);
+    if (applied.error) throw new ValidationError(applied.error, { extraDiscount: applied.error });
+    resolved.forEach((l, i) => {
+      if (l.installBasis !== "ORDER_PERCENT") l.discountPct = applied.pcts[i]!;
+    });
+  }
   // Order-level installation: at most one line; its amount is always recalculated here from the other lines.
   const orderInstall = resolved.filter((l) => l.installBasis === "ORDER_PERCENT");
   if (orderInstall.length > 1) throw new ValidationError("Only one order-level installation charge is allowed.", { lines: "Only one order-level installation charge." });
   for (const l of orderInstall) {
     if (Number(l.installValue) > 100) throw new ValidationError("The installation % must be 100 or less.", { orderInstall: "100 or less." });
-    Object.assign(l, { quantity: "1", discountPct: "0", rate: orderInstallAmount(resolved, l.installValue!) });
+    Object.assign(l, { quantity: "1", discountPct: "0", itemDiscountPct: "0", rate: orderInstallAmount(resolved, l.installValue!) });
   }
   if (cpo) {
     const others = await soQtyByLineFs(tx, orgId, cpo.id, excludeSoId);
@@ -127,13 +145,16 @@ async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, exc
     billingSchedule: data.billingSchedule,
     paymentTerms: data.paymentTerms ?? (party.paymentTermsDays !== null ? `${party.paymentTermsDays} days from invoice` : null),
     notes: data.notes,
+    extraDiscount: extra,
     taxMode: mode,
     taxable: priced.totals.taxable,
     taxAmount: priced.totals.tax,
     total: priced.totals.total,
   };
-  const lines: BuiltLine[] = priced.lines.map((l, i) => ({ id: l.id, lineNo: i + 1, clientPoLineId: l.clientPoLineId, itemBrandId: l.itemBrandId, kind: l.kind, description: l.description, part: l.part, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, gstRate: l.gstRate, taxable: l.amounts.taxable, taxAmount: l.amounts.tax, total: l.amounts.total, installBasis: l.installBasis, installValue: l.installValue }));
-  return { header, lines, party };
+  const lines: BuiltLine[] = priced.lines.map((l, i) => ({ id: l.id, lineNo: i + 1, clientPoLineId: l.clientPoLineId, itemBrandId: l.itemBrandId, itemId: l.itemId, allowedItemBrandIds: l.allowedItemBrandIds, kind: l.kind, description: l.description, part: l.part, hsnSac: l.hsnSac, unit: l.unit, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, itemDiscountPct: l.itemDiscountPct, gstRate: l.gstRate, taxable: l.amounts.taxable, taxAmount: l.amounts.tax, total: l.amounts.total, installBasis: l.installBasis, installValue: l.installValue }));
+  /** Item of a stored line (older lines have no itemId: look it up from their brand). */
+  const itemOf = (old: DocumentData) => (old.itemId as string | undefined) ?? (old.itemBrandId ? (ibMap.get(old.itemBrandId)?.itemId ?? null) : null);
+  return { header, lines, party, itemOf };
 }
 
 /** Header strings → stored fields. */
@@ -145,7 +166,7 @@ function headerDoc(h: Awaited<ReturnType<typeof buildSoFs>>["header"]) {
  * sales-order.applyLines — new line set matched by id; delivered lines keep their history and can
  * neither drop below the delivered quantity nor change item, nor be removed.
  */
-function applyLinesFs(before: DocumentData[], lines: BuiltLine[]): DocumentData[] {
+function applyLinesFs(before: DocumentData[], lines: BuiltLine[], itemOf: (old: DocumentData) => string | null): DocumentData[] {
   const existing = new Map(before.map((l) => [l.id as string, l]));
   const kept = new Set<string>();
   const out = lines.map((l) => {
@@ -155,7 +176,8 @@ function applyLinesFs(before: DocumentData[], lines: BuiltLine[]): DocumentData[
       kept.add(old.id);
       const delivered = dec.qty(old.deliveredQty ?? 0);
       if (cmpQty(l.quantity, delivered) < 0) throw new ValidationError(`Line ${l.lineNo}: quantity cannot be below what was already delivered (${delivered}).`, { [`lines.${l.lineNo - 1}.quantity`]: `Minimum ${delivered}.` });
-      if (old.itemBrandId !== l.itemBrandId && cmpQty(delivered, "0") > 0) throw new ValidationError(`Line ${l.lineNo}: the item of a delivered line cannot change.`);
+      // Brands may change (any allowed brand can go to site); the item itself may not once delivered.
+      if (itemOf(old) !== l.itemId && cmpQty(delivered, "0") > 0) throw new ValidationError(`Line ${l.lineNo}: the item of a delivered line cannot change.`);
     }
     return lineDoc(l, old);
   });
@@ -172,6 +194,8 @@ function lineDoc(l: BuiltLine, old?: DocumentData) {
     lineNo: l.lineNo,
     clientPoLineId: l.clientPoLineId,
     itemBrandId: l.itemBrandId,
+    itemId: l.itemId,
+    allowedItemBrandIds: l.allowedItemBrandIds,
     kind: l.kind,
     description: l.description,
     part: l.part,
@@ -180,6 +204,7 @@ function lineDoc(l: BuiltLine, old?: DocumentData) {
     quantity: enc.qty(l.quantity),
     rate: enc.rate(l.rate),
     discountPct: enc.pct(l.discountPct),
+    itemDiscountPct: enc.pct(l.itemDiscountPct),
     gstRate: enc.pct(l.gstRate),
     taxable: enc.money(l.taxable),
     taxAmount: enc.money(l.taxAmount),
@@ -235,6 +260,15 @@ export async function prepareSalesOrderCreate(tx: Transaction, actor: Actor, inp
   };
 }
 
+/** Allowed brands of a stored line (older lines: just their one brand). */
+const allowedOf = (l: DocumentData): string[] => (Array.isArray(l.allowedItemBrandIds) && l.allowedItemBrandIds.length ? (l.allowedItemBrandIds as string[]) : l.itemBrandId ? [l.itemBrandId as string] : []);
+
+/** Stored extra discount → { mode, value }, or null (older orders have none). */
+function extraDiscountOf(v: unknown): ExtraDiscount | null {
+  const x = v as { mode?: unknown; value?: unknown } | null | undefined;
+  return x && (x.mode === "PERCENT" || x.mode === "AMOUNT") && Number(x.value) > 0 ? { mode: x.mode, value: String(x.value) } : null;
+}
+
 function soRow(d: D) {
   return {
     id: d.id,
@@ -249,6 +283,7 @@ function soRow(d: D) {
     deliverySchedule: str(d.deliverySchedule),
     billingSchedule: str(d.billingSchedule),
     paymentTerms: str(d.paymentTerms),
+    extraDiscount: extraDiscountOf(d.extraDiscount),
     taxMode: d.taxMode,
     taxable: decM(d.taxable),
     taxAmount: decM(d.taxAmount),
@@ -302,8 +337,8 @@ export const updateSalesOrder: Api["updateSalesOrder"] = async (actor, id, versi
     const snap = await tx.get(soRef(actor.organizationId, id));
     assertTransition(snap.data(), EDITABLE, version, "sales order");
     const cur = snap.data()!;
-    const { header, lines } = await buildSoFs(tx, actor, data, id);
-    const lineDocs = applyLinesFs(cur.lines ?? [], lines);
+    const { header, lines, itemOf } = await buildSoFs(tx, actor, data, id);
+    const lineDocs = applyLinesFs(cur.lines ?? [], lines, itemOf);
     let milestones = (cur.milestones ?? []) as DocumentData[];
     if (data.milestones !== undefined) milestones = soMilestoneDocs(header.total, data.milestones as MilestoneInput[]);
     else if (milestones.length && milestones.every((m) => m.basis === "PERCENT")) milestones = soMilestoneDocs(header.total, milestones.map(toMilestoneInput)).map((m, i) => ({ ...m, id: milestones[i]!.id }));
@@ -328,7 +363,7 @@ async function prepareWithdrawPending(tx: Transaction, orgId: string, soId: stri
   };
 }
 
-const materialLinesOf = (lines: DocumentData[]) => lines.filter((l) => l.kind === "MATERIAL" && l.itemBrandId).map((l) => ({ itemBrandId: l.itemBrandId as string, quantity: (l.quantity ?? 0) as number }));
+const materialLinesOf = (lines: DocumentData[]) => lines.filter((l) => l.kind === "MATERIAL" && l.itemBrandId).map((l) => ({ itemBrandId: l.itemBrandId as string, quantity: (l.quantity ?? 0) as number, brands: allowedOf(l) }));
 
 /** Re-checks the client-PO ceiling for an order at confirmation time (contract + its orders locked). */
 async function recheckCeiling(tx: Transaction, orgId: string, so: D) {
@@ -443,16 +478,16 @@ type Snapshot = { header: Record<string, unknown>; lines: Record<string, unknown
 /** sales-order.snapshotOf on a stored order. */
 function snapshotOf(so: DocumentData): Snapshot {
   return {
-    header: { revision: so.revision ?? 0, deliveryDate: so.deliveryDate ?? null, deliveryAddress: so.deliveryAddress ?? null, deliverySchedule: so.deliverySchedule ?? null, billingSchedule: so.billingSchedule ?? null, paymentTerms: so.paymentTerms ?? null, notes: so.notes ?? null, total: dec.money(so.total) },
-    lines: [...((so.lines ?? []) as DocumentData[])].sort((a, b) => a.lineNo - b.lineNo).map((l) => ({ id: l.id, lineNo: l.lineNo, clientPoLineId: l.clientPoLineId ?? null, itemBrandId: l.itemBrandId ?? null, kind: l.kind, description: l.description, hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), total: dec.money(l.total), deliveredQty: dec.qty(l.deliveredQty), invoicedQty: dec.qty(l.invoicedQty) })),
+    header: { revision: so.revision ?? 0, deliveryDate: so.deliveryDate ?? null, deliveryAddress: so.deliveryAddress ?? null, deliverySchedule: so.deliverySchedule ?? null, billingSchedule: so.billingSchedule ?? null, paymentTerms: so.paymentTerms ?? null, notes: so.notes ?? null, extraDiscount: extraDiscountOf(so.extraDiscount), total: dec.money(so.total) },
+    lines: [...((so.lines ?? []) as DocumentData[])].sort((a, b) => a.lineNo - b.lineNo).map((l) => ({ id: l.id, lineNo: l.lineNo, clientPoLineId: l.clientPoLineId ?? null, itemBrandId: l.itemBrandId ?? null, kind: l.kind, description: l.description, hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), itemDiscountPct: Number(dec.pct(l.itemDiscountPct ?? l.discountPct)).toFixed(2), allowedItemBrandIds: allowedOf(l), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), total: dec.money(l.total), deliveredQty: dec.qty(l.deliveredQty), invoicedQty: dec.qty(l.invoicedQty) })),
   };
 }
 
-const normalise = (lines: Record<string, unknown>[]) => lines.map((l) => [l.id ?? null, l.itemBrandId ?? null, l.clientPoLineId ?? null, l.description, l.unit, String(Number(l.quantity)), String(Number(l.rate)), String(Number(l.discountPct)), String(Number(l.gstRate))]);
-const sameHeader = (a: Record<string, unknown>, b: Record<string, unknown>) => ["deliveryAddress", "deliverySchedule", "billingSchedule", "paymentTerms", "notes", "deliveryDate"].every((k) => (a[k] ?? null) === (b[k] ?? null));
+const normalise = (lines: Record<string, unknown>[]) => lines.map((l) => [l.id ?? null, l.itemBrandId ?? null, l.clientPoLineId ?? null, l.description, l.unit, String(Number(l.quantity)), String(Number(l.rate)), String(Number(l.discountPct)), String(Number(l.itemDiscountPct ?? l.discountPct)), String(Number(l.gstRate)), JSON.stringify(l.allowedItemBrandIds ?? (l.itemBrandId ? [l.itemBrandId] : []))]);
+const sameHeader = (a: Record<string, unknown>, b: Record<string, unknown>) => ["deliveryAddress", "deliverySchedule", "billingSchedule", "paymentTerms", "notes", "deliveryDate"].every((k) => (a[k] ?? null) === (b[k] ?? null)) && JSON.stringify(a.extraDiscount ?? null) === JSON.stringify(b.extraDiscount ?? null);
 
 /** sales-order.validateAgainstHistory (stored lines). */
-function validateAgainstHistory(before: DocumentData[], lines: BuiltLine[]) {
+function validateAgainstHistory(before: DocumentData[], lines: BuiltLine[], itemOf: (old: DocumentData) => string | null) {
   for (const old of before) {
     const delivered = dec.qty(old.deliveredQty ?? 0);
     const next = lines.find((l) => l.id === old.id);
@@ -461,7 +496,7 @@ function validateAgainstHistory(before: DocumentData[], lines: BuiltLine[]) {
       continue;
     }
     if (cmpQty(next.quantity, delivered) < 0) throw new ValidationError(`Line ${old.lineNo}: quantity cannot go below what was already delivered (${delivered}).`, { [`lines.${next.lineNo - 1}.quantity`]: `Minimum ${delivered}.` });
-    if (next.itemBrandId !== old.itemBrandId && cmpQty(delivered, "0") > 0) throw new ValidationError(`Line ${old.lineNo}: the item of a delivered line cannot change.`);
+    if (itemOf(old) !== next.itemId && cmpQty(delivered, "0") > 0) throw new ValidationError(`Line ${old.lineNo}: the item of a delivered line cannot change.`);
   }
   for (const l of lines) if (l.id && !before.some((b) => b.id === l.id)) throw new ValidationError("A line does not belong to this sales order.");
 }
@@ -480,9 +515,9 @@ export const requestSoAmendment: Api["requestSoAmendment"] = async (actor, soId,
   const admins = await superAdminIds(orgId, actor.id);
   const result = await adminDb().runTransaction(async (tx) => {
     const full = { ...(await tx.get(soRef(orgId, soId))).data()!, id: soId } as D;
-    const proposedInput = proposedInputOf(full, { deliveryDate: data.deliveryDate, deliveryAddress: data.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: data.paymentTerms, notes: data.notes }, data.lines);
-    const { header, lines } = await buildSoFs(tx, actor, proposedInput, soId);
-    validateAgainstHistory(full.lines ?? [], lines);
+    const proposedInput = proposedInputOf(full, { deliveryDate: data.deliveryDate, deliveryAddress: data.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: data.paymentTerms, notes: data.notes, extraDiscount: data.extraDiscount ?? null }, data.lines);
+    const { header, lines, itemOf } = await buildSoFs(tx, actor, proposedInput, soId);
+    validateAgainstHistory(full.lines ?? [], lines, itemOf);
     const before = snapshotOf(full);
     if (JSON.stringify(normalise(before.lines)) === JSON.stringify(normalise(lines as unknown as Record<string, unknown>[])) && sameHeader(before.header, header)) throw new ValidationError("Nothing has changed. Edit at least one line or detail.");
     const commitGuard = await claimUnique(tx, orgId, PENDING_GUARD, soId, reqId, () => new ConflictError("There is already a pending amendment request for this sales order. Withdraw it or wait for the decision."));
@@ -496,7 +531,7 @@ export const requestSoAmendment: Api["requestSoAmendment"] = async (actor, soId,
       projectId: so.projectId,
       requestNo,
       reason: data.reason,
-      proposed: JSON.parse(JSON.stringify({ header: { deliveryDate: data.deliveryDate, deliveryAddress: data.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: header.paymentTerms, notes: data.notes, total: header.total }, lines: lines.map((l) => ({ ...l, id: l.id ?? null })) })),
+      proposed: JSON.parse(JSON.stringify({ header: { deliveryDate: data.deliveryDate, deliveryAddress: data.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: header.paymentTerms, notes: data.notes, extraDiscount: header.extraDiscount, total: header.total }, lines: lines.map((l) => ({ ...l, id: l.id ?? null })) })),
       beforeSnapshot: JSON.parse(JSON.stringify(before)),
       status: "PENDING",
       requestedById: actor.id,
@@ -558,11 +593,11 @@ export const decideSoAmendment: Api["decideSoAmendment"] = async (actor, request
       return { applied: false as const };
     }
     if (!(LOCKED as readonly string[]).includes(so.status)) throw new ValidationError("The sales order is no longer open for amendment.");
-    const p = req.proposed as { header: Record<string, string | null>; lines: unknown[] };
+    const p = req.proposed as { header: Record<string, unknown>; lines: unknown[] };
     const data = proposedInputOf(so, { ...p.header, total: undefined }, p.lines);
-    const { header, lines } = await buildSoFs(tx, actor, data, so.id);
-    validateAgainstHistory(so.lines ?? [], lines);
-    const lineDocs = applyLinesFs(so.lines ?? [], lines);
+    const { header, lines, itemOf } = await buildSoFs(tx, actor, data, so.id);
+    validateAgainstHistory(so.lines ?? [], lines, itemOf);
+    const lineDocs = applyLinesFs(so.lines ?? [], lines, itemOf);
     const revision = (so.revision ?? 0) + 1;
     let milestones = (so.milestones ?? []) as DocumentData[];
     if (milestones.length && milestones.every((m) => m.basis === "PERCENT")) milestones = soMilestoneDocs(header.total, milestones.map(toMilestoneInput)).map((m, i) => ({ ...m, id: milestones[i]!.id, achievedAt: milestones[i]!.achievedAt ?? null, achievedById: milestones[i]!.achievedById ?? null }));
@@ -637,7 +672,7 @@ export const getSalesOrder: Api["getSalesOrder"] = async (actor, id) => {
   const pos = poSnap.docs.map((d) => ({ ...d.data(), id: d.id }) as D).filter((p) => !["CANCELLED", "DRAFT", "REJECTED"].includes(p.status));
   const uniq = <T extends { id: string }>(xs: T[]) => [...new Map(xs.map((x) => [x.id, x])).values()];
   const fulfilment = lines.map((l) => {
-    const poLines = pos.flatMap((p) => ((p.lines ?? []) as DocumentData[]).filter((x) => l.itemBrandId && x.itemBrandId === l.itemBrandId).map((x) => ({ x, po: { id: p.id, number: p.number as string, status: p.status as string } })));
+    const poLines = pos.flatMap((p) => ((p.lines ?? []) as DocumentData[]).filter((x) => l.itemBrandId && allowedOf(l).includes(x.itemBrandId)).map((x) => ({ x, po: { id: p.id, number: p.number as string, status: p.status as string } })));
     const traced = challans.filter((c) => c.status !== "CANCELLED" && ((c.lines ?? []) as DocumentData[]).some((x) => x.soLineId === l.id)).map((c) => ({ id: c.id, number: c.number as string, status: c.status as string }));
     return {
       lineId: l.id as string,
@@ -690,6 +725,8 @@ export const getSalesOrder: Api["getSalesOrder"] = async (actor, id) => {
           quantity: dec.qty(l.quantity),
           rate: dec.rate(l.rate),
           discountPct: Number(dec.pct(l.discountPct)).toFixed(2),
+          /** The line's own discount; differs from discountPct only when the order has an extra discount. */
+          itemDiscountPct: Number(dec.pct(l.itemDiscountPct ?? l.discountPct)).toFixed(2),
           gstRate: Number(dec.pct(l.gstRate)).toFixed(2),
           taxable: dec.money(l.taxable),
           taxAmount: dec.money(l.taxAmount),
@@ -702,6 +739,9 @@ export const getSalesOrder: Api["getSalesOrder"] = async (actor, id) => {
           installBasis: l.installBasis === "PERCENT" || l.installBasis === "PER_UNIT" || l.installBasis === "ORDER_PERCENT" ? (l.installBasis as "PERCENT" | "PER_UNIT" | "ORDER_PERCENT") : null,
           part: str(l.part),
           installValue: str(l.installValue),
+          /** Brands allowed on the line (any may be bought and sent to site), with their names for "Make: A / B". */
+          allowedItemBrandIds: allowedOf(l),
+          allowedBrands: allowedOf(l).map((x) => names.get(x)?.brand.name ?? "").filter(Boolean),
         };
       }),
       amendmentRequests: requests,
@@ -772,7 +812,7 @@ export const salesOrderPrefill: Api["salesOrderPrefill"] = async (actor, opts) =
   let projectId = opts.projectId ?? null;
   let partyId: string | null = null;
   let clientPoId: string | null = null;
-  let lines: { clientPoLineId: string; description: string; hsnSac: string | null; unit: string; quantity: string; rate: string; discountPct: string; gstRate: string; note: string }[] = [];
+  let lines: { clientPoLineId: string; description: string; allowedItemBrandIds: string[]; hsnSac: string | null; unit: string; quantity: string; rate: string; discountPct: string; gstRate: string; note: string }[] = [];
   if (opts.clientPoId) {
     const cpo = await readClientPo(null, orgId, opts.clientPoId);
     const visible = await requiredScopeFilter(actor);
@@ -786,7 +826,7 @@ export const salesOrderPrefill: Api["salesOrderPrefill"] = async (actor, opts) =
       .sort((a, b) => a.lineNo - b.lineNo)
       .map((l) => ({ l, left: subQty(dec.qty(l.quantity), used.get(l.id) ?? "0") }))
       .filter(({ left }) => cmpQty(left, "0") > 0)
-      .map(({ l, left }) => ({ clientPoLineId: l.id, description: l.description, hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: left, rate: dec.rate(l.rate), discountPct: String(Number(dec.pct(l.discountPct))), gstRate: String(Number(dec.pct(l.gstRate))), note: `Contract line ${l.lineNo}${l.boqRef ? ` (${l.boqRef})` : ""}: ${dec.qty(l.quantity)} ${l.unit}, ${used.get(l.id) ?? "0"} already on orders` }));
+      .map(({ l, left }) => ({ clientPoLineId: l.id, description: l.description, allowedItemBrandIds: (l.allowedItemBrandIds ?? []) as string[], hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: left, rate: dec.rate(l.rate), discountPct: String(Number(dec.pct(l.discountPct))), gstRate: String(Number(dec.pct(l.gstRate))), note: `Contract line ${l.lineNo}${l.boqRef ? ` (${l.boqRef})` : ""}: ${dec.qty(l.quantity)} ${l.unit}, ${used.get(l.id) ?? "0"} already on orders` }));
   } else if (projectId) {
     await assertProjectVisibleFs(actor, projectId);
     const cpos = (await col(orgId, COL.clientPos).where("projectId", "==", projectId).get()).docs.filter((d) => d.get("status") === "ACTIVE").sort((a, b) => String(b.get("poDate")).localeCompare(String(a.get("poDate"))));

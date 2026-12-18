@@ -104,7 +104,7 @@ export function SoBilling({ soId, billing, savedTemplates }: { soId: string; bil
             ))}
           </div>
           <div className="overflow-x-auto rounded-lg border">
-            <table className="w-full min-w-[760px] text-sm">
+            <table className="w-full min-w-[600px] text-sm">
               <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
                 <tr>
                   <th className="px-3 py-2 font-medium">Milestone</th>
@@ -113,7 +113,6 @@ export function SoBilling({ soId, billing, savedTemplates }: { soId: string; bil
                   <th className="px-3 py-2 text-right font-medium">Received</th>
                   <th className="px-3 py-2 text-right font-medium">Due now</th>
                   <th className="px-3 py-2 font-medium">Status</th>
-                  <th className="px-3 py-2" />
                 </tr>
               </thead>
               <tbody className="divide-y">
@@ -139,12 +138,11 @@ export function SoBilling({ soId, billing, savedTemplates }: { soId: string; bil
                     <td className="px-3 py-2 text-right tabular-nums">{formatINR(m.received)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatINR(m.dueNow)}</td>
                     <td className="px-3 py-2">
-                      <DocStatusBadge status={m.state} />
-                    </td>
-                    <td className="px-3 py-2 text-right">
-                      <div className="flex flex-col items-end gap-1">
+                      {/* Status, with the "Confirm reached" action under it (keeps the table within the page). */}
+                      <div className="flex flex-col items-start gap-1">
+                        <DocStatusBadge status={m.state} />
                         {b.can.markAchieved && !m.achievedAt && EVENT_TRIGGERS.includes(m.trigger) && m.eligible !== m.amount && (
-                          <Button size="sm" variant="ghost" onClick={() => achieved(m)} disabled={busy === m.id}>
+                          <Button size="sm" variant="ghost" className="-ml-2 h-7 px-2" onClick={() => achieved(m)} disabled={busy === m.id}>
                             {busy === m.id ? <Loader2 className="animate-spin" /> : <CheckCircle2 />} Confirm reached
                           </Button>
                         )}

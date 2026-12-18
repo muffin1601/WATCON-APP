@@ -261,7 +261,7 @@ export const getRaBill: Api["getRaBill"] = async (actor, id) => {
   const cpoLines = new Map(((cpo?.lines ?? []) as DocumentData[]).map((l) => [l.id as string, l]));
   const refOf = (l: DocumentData) => {
     const cl = l.clientPoLineId ? cpoLines.get(l.clientPoLineId) : null;
-    if (cl) return { lineNo: cl.lineNo as number, boqRef: (cl.boqRef ?? null) as string | null, description: cl.description as string, unit: cl.unit as string, hsnSac: (cl.hsnSac ?? null) as string | null, kind: "CONTRACT" };
+    if (cl) return { lineNo: cl.lineNo as number, boqRef: (cl.boqRef ?? null) as string | null, description: String(cl.description ?? "").split("\n")[0]!.trim(), unit: cl.unit as string, hsnSac: (cl.hsnSac ?? null) as string | null, kind: "CONTRACT" };
     const sl = soLines.get(l.soLineId) ?? {};
     return { lineNo: (sl.lineNo ?? 0) as number, boqRef: null, description: (sl.description ?? "") as string, unit: (sl.unit ?? "") as string, hsnSac: (sl.hsnSac ?? null) as string | null, kind: (sl.kind ?? "MATERIAL") as string };
   };
@@ -387,7 +387,7 @@ export const raPrefill: Api["raPrefill"] = async (actor, clientPoId) => {
     lines: [...((cpo.lines ?? []) as DocumentData[])].sort((a, b) => a.lineNo - b.lineNo).map((l) => {
       const used = billed.get(l.id) ?? "0";
       const left = subQty(q3(l.quantity), used);
-      return { clientPoLineId: l.id as string, lineNo: l.lineNo as number, boqRef: (l.boqRef ?? null) as string | null, description: l.description as string, unit: l.unit as string, contractQty: q3(l.quantity), prevCertifiedQty: prev.get(l.id) ?? "0", billedQty: used, leftQty: cmpQty(left, "0") > 0 ? left : "0", rate: netRate(r4(l.rate), p2(l.discountPct)), gstRate: p2(l.gstRate) };
+      return { clientPoLineId: l.id as string, lineNo: l.lineNo as number, boqRef: (l.boqRef ?? null) as string | null, description: String(l.description ?? "").split("\n")[0]!.trim(), unit: l.unit as string, contractQty: q3(l.quantity), prevCertifiedQty: prev.get(l.id) ?? "0", billedQty: used, leftQty: cmpQty(left, "0") > 0 ? left : "0", rate: netRate(r4(l.rate), p2(l.discountPct)), gstRate: p2(l.gstRate) };
     }),
   } as unknown as Awaited<ReturnType<Api["raPrefill"]>>;
 };

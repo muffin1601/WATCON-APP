@@ -1,4 +1,5 @@
 import { Lock } from "lucide-react";
+import { LineText, firstLine } from "@/components/shared/line-text";
 import { ClientAccountCard, RecordClientPaymentButton } from "@/components/payables/client-account";
 import { clientAccount, soBillingLists } from "@/modules/sales/client-account";
 import type { Metadata } from "next";
@@ -17,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { requirePagePermission } from "@/lib/auth/session";
 import { formatDate, formatDateTime, formatQty } from "@/lib/format";
 import { stateName } from "@/lib/gst";
-import { formatINR } from "@/lib/money";
+import { addMoney, formatINR, lineAmounts, subMoney } from "@/lib/money";
 import { orNotFound } from "@/lib/pages";
 import { entityActivity } from "@/modules/documents/activity";
 import { listAttachments } from "@/modules/documents/attachments";
@@ -62,6 +63,8 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
     ? await Promise.all([getMrp(user, { projectId: so.projectId }).then((m) => m.rows.filter((r) => (r.salesOrder?.id === so.id || itemBrandIds.includes(r.itemBrandId)) && Number(r.maxOrderQty ?? 0) > 0)), partyOptions(user, "supplier"), listLocationOptions(user)])
     : [[], [], []];
   const intra = so.taxMode === "INTRA";
+  // Extra discount actually taken off: each line's value after its own discount minus what it carries now.
+  const extraTaken = so.extraDiscount ? addMoney("0.00", ...so.lines.filter((l) => l.installBasis !== "ORDER_PERCENT").map((l) => subMoney(lineAmounts({ qty: l.quantity, rate: l.rate, discountPct: l.itemDiscountPct, gstRate: "0" }, "INTER").taxable, l.taxable))) : null;
   const account = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED", "CLOSED"].includes(so.status) ? await clientAccount(user, { projectId: so.projectId, soId: so.id }) : null;
   const locked = ["APPROVED", "PARTIALLY_FULFILLED", "FULFILLED"].includes(so.status);
   const fMap = new Map(fulfilment.map((f) => [f.lineId, f]));
@@ -93,7 +96,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
     after: toLines(r.proposed.lines as L[]),
   }));
   const pendingView = pendingRequest ? views.find((v) => v.id === pendingRequest.id) : undefined;
-  const summary = `Sales Order ${so.number}${so.revision ? ` (Rev ${so.revision})` : ""}\nClient: ${so.party.name}\nDate: ${formatDate(so.orderDate)}\nValue: ${formatINR(so.total)}\n\n${so.lines.map((l) => `• ${l.description ?? l.itemBrand?.item.name ?? "Item"} – ${formatQty(l.quantity)} ${l.unit ?? ""} @ ₹${l.rate}`).join("\n")}\n\nThe PDF is attached.`;
+  const summary = `Sales Order ${so.number}${so.revision ? ` (Rev ${so.revision})` : ""}\nClient: ${so.party.name}\nDate: ${formatDate(so.orderDate)}\nValue: ${formatINR(so.total)}\n\n${so.lines.map((l) => `• ${firstLine(l.description ?? l.itemBrand?.item.name ?? "Item")} – ${formatQty(l.quantity)} ${l.unit ?? ""} @ ₹${l.rate}`).join("\n")}\n\nThe PDF is attached.`;
 
   return (
     <>
@@ -170,7 +173,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
 
           <Section title="Lines" bodyClassName="p-0">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-sm">
+              <table className="w-full min-w-[600px] text-sm">
                 <thead className="bg-muted/40 text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">#</th>
@@ -186,10 +189,10 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                     <tr key={l.id}>
                       <td className="px-3 py-2 text-xs text-muted-foreground">{l.lineNo}</td>
                       <td className="px-3 py-2">
-                        <div className="font-medium">{l.description ?? l.itemBrand?.item.name}</div>
+                        <LineText text={l.description ?? l.itemBrand?.item.name} />
                         <div className="text-xs text-muted-foreground">
                           {l.itemBrand
-                            ? (l.description === `${l.itemBrand.item.name} – ${l.itemBrand.brand.name}` ? "Material" : `${l.itemBrand.item.name} – ${l.itemBrand.brand.name}`)
+                            ? `${l.description?.startsWith(l.itemBrand.item.name) ? "" : `${l.itemBrand.item.name} · `}Make: ${l.allowedBrands.join(" / ")}`
                             : l.kind === "INSTALLATION" ? "Installation (not planned)" : "Service (not planned)"}
                           {l.part ? ` · ${l.part}` : ""}
                           {l.hsnSac ? ` · HSN/SAC ${l.hsnSac}` : ""}
@@ -197,7 +200,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                         </div>
                       </td>
                       <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.quantity)} {l.unit}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(l.rate)}{l.discountPct !== "0.00" && <div className="text-xs text-muted-foreground">−{Number(l.discountPct)}%</div>}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{formatINR(l.rate)}{Number(l.itemDiscountPct) !== 0 && <div className="text-xs text-muted-foreground">−{Number(l.itemDiscountPct)}%</div>}</td>
                       <td className="px-3 py-2 text-right tabular-nums">{Number(l.gstRate)}%</td>
                       <td className="px-3 py-2 text-right tabular-nums"><Money value={l.total} /></td>
                     </tr>
@@ -207,6 +210,9 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
             </div>
             <div className="flex justify-end border-t px-4 py-3">
               <dl className="w-72 space-y-1 text-sm">
+                {so.extraDiscount && (
+                  <div className="flex justify-between gap-3 text-xs"><dt className="text-muted-foreground">Includes extra discount on the total{so.extraDiscount.mode === "PERCENT" ? ` (${Number(so.extraDiscount.value)}%)` : ""}</dt><dd className="tabular-nums">− {formatINR(extraTaken)}</dd></div>
+                )}
                 <div className="flex justify-between"><dt className="text-muted-foreground">Taxable value</dt><dd className="tabular-nums">{formatINR(so.taxable)}</dd></div>
                 <div className="flex justify-between"><dt className="text-muted-foreground">{intra ? "CGST + SGST" : "IGST"}</dt><dd className="tabular-nums">{formatINR(so.taxAmount)}</dd></div>
                 <div className="flex justify-between border-t pt-1 text-base font-semibold"><dt>Total</dt><dd className="tabular-nums">{formatINR(so.total)}</dd></div>
@@ -224,10 +230,10 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                     { label: `Pending ${perUnit((l) => l.qty - l.done)}`, value: 0, className: "bg-muted" },
                   ]}
                 />
-                <p className="mt-1 text-xs text-muted-foreground">Material is bought project-wide; each column counts that item–brand across the project.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Material is bought project-wide; each column counts the item across the project, in any of its allowed brands.</p>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] text-sm">
+                <table className="w-full min-w-[560px] text-sm">
                   <thead className="bg-muted/40 text-xs text-muted-foreground">
                     <tr>
                       <th className="px-3 py-2 text-left font-medium">Line</th>
@@ -243,7 +249,7 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
                       const mat = !!l.itemBrandId;
                       return (
                         <tr key={l.id}>
-                          <td className="px-3 py-2">{l.lineNo}. {l.description ?? l.itemBrand?.item.name}</td>
+                          <td className="px-3 py-2">{l.lineNo}. {firstLine(l.description ?? l.itemBrand?.item.name)}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{formatQty(l.quantity)}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{mat && f ? formatQty(f.ordered) : "—"}</td>
                           <td className="px-3 py-2 text-right tabular-nums">{mat && f ? formatQty(f.received) : "—"}</td>

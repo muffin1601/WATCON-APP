@@ -174,4 +174,51 @@ describe.skipIf(!hasEmulators)("Firestore sales (emulator)", async () => {
     expect((await reservations(c.projectA.id)).map((x) => x.quantity)).toEqual([6000]);
     expect(await balanceOf(orgId, c.ib.cablePolycab, WH)).toMatchObject({ reserved: "6" });
   });
+
+  it("several allowed brands on one line + extra discount on the total: saved, reloaded, and checked by the server", async () => {
+    const so = await sales.createSalesOrder(sa, {
+      projectId: c.projectA.id,
+      partyId: c.client.id,
+      orderDate: "2026-12-01",
+      extraDiscount: { mode: "AMOUNT", value: "100" },
+      lines: [
+        { itemBrandId: c.ib.cablePolycab, allowedItemBrandIds: [c.ib.cablePolycab, c.ib.cableFinolex], quantity: "10", rate: "100", discountPct: "10", itemDiscountPct: "10", gstRate: "18" },
+        { itemBrandId: c.ib.pipeFinolex, quantity: "5", rate: "200", discountPct: "0", itemDiscountPct: "0", gstRate: "18" },
+      ],
+    });
+    const { so: got } = await sales.getSalesOrder(sa, so.id);
+    expect(got.lines[0]).toMatchObject({ itemBrandId: c.ib.cablePolycab, allowedItemBrandIds: [c.ib.cablePolycab, c.ib.cableFinolex], allowedBrands: ["Polycab", "Finolex"], description: "Copper cable 2.5mm", itemDiscountPct: "10.00" });
+    expect(got.lines[1]).toMatchObject({ allowedItemBrandIds: [c.ib.pipeFinolex], allowedBrands: ["Finolex"] });
+    expect(got.extraDiscount).toEqual({ mode: "AMOUNT", value: "100" });
+    // 900 + 1000 after line discounts = 1900; ₹100 extra off → 1800 taxable.
+    expect(got.taxable).toBe("1800.00");
+
+    // Brands of two different items on one line are refused.
+    await expect(sales.createSalesOrder(sa, soInput(c.projectA.id, [{ itemBrandId: c.ib.cablePolycab, quantity: "1" }].map((l) => ({ ...l, allowedItemBrandIds: [c.ib.cablePolycab, c.ib.pipeFinolex] }))))).rejects.toThrow(/same item/);
+    // An extra discount above the order value is refused.
+    await expect(sales.createSalesOrder(sa, soInput(c.projectA.id, [{ itemBrandId: c.ib.cablePolycab, quantity: "1" }], { extraDiscount: { mode: "AMOUNT", value: "5000" } }))).rejects.toThrow(/more than the order value/);
+  });
+
+  it("allowed brands travel: quotation → sales order, and client PO → new sales order", async () => {
+    const both = [c.ib.cablePolycab, c.ib.cableFinolex];
+    const q = await quotations.createQuotation(sa, { projectId: c.projectA.id, partyId: c.client.id, quoteDate: "2026-12-01", lines: [{ allowedItemBrandIds: both, description: "Copper cable 2.5mm\nFRLS, 1100 V", unit: "Mtr", quantity: "10", rate: "100", gstRate: "18" }], milestones: [{ label: "Advance", basis: "PERCENT", value: "100", trigger: "ADVANCE" }] });
+    const ql = (await quotations.getQuotation(sa, q.id)).q.lines[0]!;
+    expect(ql).toMatchObject({ itemBrandId: c.ib.cablePolycab, allowedItemBrandIds: both, brand: "Polycab / Finolex" });
+    let v = (await quotations.getQuotation(sa, q.id)).q.version;
+    await quotations.quotationAction(sa, q.id, "submit", { version: v });
+    v = (await quotations.getQuotation(sa, q.id)).q.version;
+    await quotations.recordAcceptance(sa, q.id, v, { acceptedByName: "Mr Client", note: "Signed copy received" });
+    const { soId } = await quotations.convertToSalesOrder(sa, q.id);
+    expect((await sales.getSalesOrder(sa, soId)).so.lines[0]).toMatchObject({ allowedItemBrandIds: both, allowedBrands: ["Polycab", "Finolex"], description: "Copper cable 2.5mm\nFRLS, 1100 V" });
+    // Brands of two items on one quotation line are refused.
+    await expect(quotations.createQuotation(sa, { projectId: c.projectA.id, partyId: c.client.id, quoteDate: "2026-12-01", lines: [{ allowedItemBrandIds: [c.ib.cablePolycab, c.ib.pipeFinolex], description: "x", unit: "Nos", quantity: "1", rate: "1", gstRate: "18" }], milestones: [{ label: "Advance", basis: "PERCENT", value: "100", trigger: "ADVANCE" }] })).rejects.toThrow(/same item/);
+
+    const cpo = await cpos.createClientPo(sa, { projectId: c.projectA.id, partyId: c.client.id, clientPoNumber: "ACME/BR", poDate: "2026-11-30", lines: [{ allowedItemBrandIds: [c.ib.cableFinolex], description: "Copper cable 2.5mm", unit: "Mtr", quantity: "10", rate: "100", gstRate: "18" }, { description: "Laying charges", unit: "Job", quantity: "1", rate: "500", gstRate: "18" }] });
+    await cpos.clientPoAction(sa, cpo.id, "submit", { version: 1 });
+    const cl = (await cpos.getClientPo(sa, cpo.id)).cpo.lines;
+    expect(cl[0]).toMatchObject({ itemId: c.items.cable.id, allowedItemBrandIds: [c.ib.cableFinolex], allowedBrands: ["Finolex"] });
+    expect(cl[1]).toMatchObject({ itemId: null, allowedItemBrandIds: [] });
+    const pre = await sales.salesOrderPrefill(sa, { clientPoId: cpo.id });
+    expect(pre.lines.map((l) => l.allowedItemBrandIds)).toEqual([[c.ib.cableFinolex], []]);
+  });
 });

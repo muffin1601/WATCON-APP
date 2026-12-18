@@ -4,16 +4,23 @@ import { Plus, Trash2 } from "lucide-react";
 import { SingleSelect } from "@/components/forms/combobox";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { formatQty } from "@/lib/format";
 import { documentTotals, formatINR, lineAmounts, type DocTotals, type LineAmounts, type TaxMode } from "@/lib/money";
 import { cn, newId } from "@/lib/utils";
 
-export type ItemBrandOpt = { id: string; itemId: string; itemCode: string; itemName: string; brandName: string; unit: string; currentQty: string; hsnCode: string | null; gstRate: string | null; lastRate: string | null };
+export type ItemBrandOpt = { id: string; itemId: string; itemCode: string; itemName: string; brandName: string; unit: string; currentQty: string; hsnCode: string | null; gstRate: string | null; lastRate: string | null; itemDescription?: string | null };
+
+/** Line text for a picked item: its name, then its description from the item list on the lines below (line breaks kept). */
+export const itemLineText = (o: { itemName: string; itemDescription?: string | null }, max = 1500) => (o.itemDescription?.trim() ? `${o.itemName}\n${o.itemDescription.trim()}` : o.itemName).slice(0, max);
 
 export type EditableLine = {
   key: string;
   id?: string | null;
   itemBrandId?: string | null;
+  /** Catalogue item + the brands allowed for it (Client PO lines; see item-brands.tsx). */
+  itemId?: string | null;
+  allowedItemBrandIds?: string[];
   description?: string;
   hsnSac?: string;
   unit?: string;
@@ -54,7 +61,7 @@ export function safeTotals(lines: EditableLine[], mode: TaxMode, opts: { charges
  * `variant="text"` uses free-text work items (BOQ / services). Totals are a preview only — the
  * server recomputes and stores its own figures.
  */
-export function LinesEditor({ lines, onChange, variant = "item", options = [], mode, priced = true, errors = {}, allowAdd = true, lockItems = false, onPick, maxQty }: { lines: EditableLine[]; onChange: (l: EditableLine[]) => void; variant?: "item" | "text"; options?: ItemBrandOpt[]; mode: TaxMode; priced?: boolean; errors?: Record<string, string>; allowAdd?: boolean; lockItems?: boolean; onPick?: (line: EditableLine, opt: ItemBrandOpt) => EditableLine; /** Upper limit per line (e.g. what a project's Sales Order still needs); typing more is capped. */ maxQty?: (line: EditableLine) => string | null }) {
+export function LinesEditor({ lines, onChange, variant = "item", options = [], mode, priced = true, errors = {}, allowAdd = true, lockItems = false, onPick, maxQty, renderItem }: { lines: EditableLine[]; onChange: (l: EditableLine[]) => void; variant?: "item" | "text"; options?: ItemBrandOpt[]; mode: TaxMode; priced?: boolean; errors?: Record<string, string>; allowAdd?: boolean; lockItems?: boolean; onPick?: (line: EditableLine, opt: ItemBrandOpt) => EditableLine; /** Upper limit per line (e.g. what a project's Sales Order still needs); typing more is capped. */ maxQty?: (line: EditableLine) => string | null; /** Text variant: optional catalogue item picker shown above the description (the description then becomes multi-line). */ renderItem?: (line: EditableLine, index: number, set: (patch: Partial<EditableLine>) => void) => React.ReactNode }) {
   const optMap = new Map(options.map((o) => [o.id, o]));
   const set = (i: number, patch: Partial<EditableLine>) => onChange(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const err = (i: number, f: string) => errors[`lines.${i}.${f}`];
@@ -63,7 +70,7 @@ export function LinesEditor({ lines, onChange, variant = "item", options = [], m
   return (
     <div className="space-y-2">
       <div className="overflow-x-auto rounded-xl border bg-card">
-        <table className="w-full min-w-[760px] text-sm">
+        <table className={cn("w-full min-w-[760px] text-sm", renderItem && "table-fixed")}>
           <thead className="bg-muted/40 text-xs text-muted-foreground">
             <tr>
               <th className="w-8 px-2 py-2 text-left font-medium">#</th>
@@ -103,6 +110,11 @@ export function LinesEditor({ lines, onChange, variant = "item", options = [], m
                           set(i, next);
                         }}
                       />
+                    ) : renderItem ? (
+                      <>
+                        {renderItem(l, i, (patch) => set(i, patch))}
+                        <Textarea aria-label={`Line ${i + 1} description`} rows={1} className="mt-1 max-h-48 min-h-9 text-sm md:text-xs" placeholder="Description / BOQ item" value={l.description ?? ""} onChange={(e) => set(i, { description: e.target.value })} aria-invalid={!!err(i, "description")} />
+                      </>
                     ) : (
                       <Input aria-label={`Line ${i + 1} description`} value={l.description ?? ""} onChange={(e) => set(i, { description: e.target.value })} aria-invalid={!!err(i, "description")} />
                     )}

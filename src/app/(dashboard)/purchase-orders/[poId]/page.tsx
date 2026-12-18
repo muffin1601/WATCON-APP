@@ -141,7 +141,7 @@ export default async function PoPage({ params }: PageProps<"/purchase-orders/[po
           )}
           <Section title="Items" bodyClassName="p-0">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-sm">
+              <table className="w-full min-w-[660px] text-sm">
                 <thead className="bg-muted/40 text-xs text-muted-foreground">
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">#</th>

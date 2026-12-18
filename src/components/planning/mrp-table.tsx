@@ -102,7 +102,7 @@ export function MrpTable({ rows, caps, projects, positions, locations, suppliers
             <tr>
               {canSelect && <th className="w-8 px-2" />}
               <th className="w-12 px-2" aria-label="Image" />
-              <th className="px-2 py-2 text-left font-medium">Item – brand</th>
+              <th className="px-2 py-2 text-left font-medium">Item – allowed brands</th>
               {showProject && !general && <th className="px-2 py-2 text-left font-medium">For</th>}
               {general && <th className="px-2 py-2 text-right font-medium" title="Minimum stock (reorder level)">Min</th>}
               {general && <th className="px-2 py-2 text-right font-medium" title="Order-up-to level">Target</th>}
@@ -291,7 +291,9 @@ function RowMenu({ r, caps, projects, positions, locations, suppliers }: { r: Mr
 // ─────────────────────────── Order dialog (PO / RFQ from selected lines) ───────────────────────────
 
 /** `supplierIds`: rate enquiries only — who is asked for this item. Items with the same suppliers share one enquiry. */
-type OrderLine = { key: string; requirementId: string | null; itemBrandId: string; label: string; sub: string; unit: string; max: string | null; quantity: string; rate: string; included: boolean; supplierIds: string[] };
+type OrderLine = { key: string; rowKey: string; requirementId: string | null; itemBrandId: string; brands: { itemBrandId: string; name: string }[]; itemName: string; label: string; sub: string; unit: string; max: string | null; quantity: string; rate: string; included: boolean; supplierIds: string[] };
+/** "Item — brand" for the brand chosen on the line. */
+const lineLabel = (itemName: string, brands: { itemBrandId: string; name: string }[], itemBrandId: string) => `${itemName} — ${brands.find((b) => b.itemBrandId === itemBrandId)?.name ?? ""}`;
 
 export function OrderDialog({ mode, rows, suppliers, locations = [], presetPartyId = null, onClose }: { mode: "po" | "rfq"; rows: MrpRow[]; suppliers: SupplierOpt[]; locations?: LocationOpt[]; presetPartyId?: string | null; onClose: (done: boolean) => void }) {
   const router = useRouter();
@@ -299,9 +301,13 @@ export function OrderDialog({ mode, rows, suppliers, locations = [], presetParty
   const [lines, setLines] = useState<OrderLine[]>(
     rows.map((r) => ({
       key: r.rowKey,
+      rowKey: r.rowKey,
       requirementId: r.requirementId,
-      itemBrandId: r.itemBrandId,
-      label: `${r.item.name} — ${r.brand.name}`,
+      // Several allowed brands: the user picks which one to buy (and may split the quantity across brands).
+      itemBrandId: r.itemBrandIds[0] ?? r.itemBrandId,
+      brands: r.brands.map((b) => ({ itemBrandId: b.itemBrandId, name: b.name })),
+      itemName: r.item.name,
+      label: lineLabel(r.item.name, r.brands, r.itemBrandIds[0] ?? r.itemBrandId),
       sub: r.project ? r.project.code : "General stock",
       unit: r.item.unit,
       // Project lines: no more than the Sales Order still needs ("to order" — the same limit the server applies).
@@ -322,8 +328,8 @@ export function OrderDialog({ mode, rows, suppliers, locations = [], presetParty
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [createdAny, setCreatedAny] = useState(false);
-  const rowOf = (l: OrderLine) => rows.find((r) => r.rowKey === l.key)!;
-  const chosenRows = mode === "po" ? lines.filter((l) => l.included).map(rowOf) : rows;
+  const rowOf = (l: OrderLine) => rows.find((r) => r.rowKey === l.rowKey)!;
+  const chosenRows = [...new Set(mode === "po" ? lines.filter((l) => l.included).map(rowOf) : rows)];
   const projects = [...new Set(chosenRows.map((r) => r.project?.code ?? "General stock"))];
   const combined = projects.length > 1 || chosenRows.some((r) => !r.project);
   // A single-project order may go to that project's site store or a warehouse; combined / general orders go to a warehouse.
@@ -332,7 +338,20 @@ export function OrderDialog({ mode, rows, suppliers, locations = [], presetParty
   const [addWarehouse, setAddWarehouse] = useState<string | null>(null);
   const locOptions = [...locations, ...newWarehouses.filter((w) => !locations.some((l) => l.id === w.id))].filter((l) => l.status === "ACTIVE" && (l.type === "WAREHOUSE" || (l.type === "SITE" && l.projectId === orderProjectId)));
   const activeLines = lines.filter((l) => Number(l.quantity) > 0 && (mode !== "po" || l.included));
-  const over = (l: OrderLine) => l.max !== null && Number(l.quantity) > Number(l.max);
+  // Lines of one requirement (split across brands) share its limit.
+  const othersOf = (l: OrderLine) => activeLines.filter((x) => x.rowKey === l.rowKey && x.key !== l.key).reduce((a, x) => a + Number(x.quantity || 0), 0);
+  const roomFor = (l: OrderLine) => (l.max === null ? null : Math.max(0, Math.round((Number(l.max) - othersOf(l)) * 1000) / 1000));
+  const over = (l: OrderLine) => l.max !== null && Number(l.quantity) + othersOf(l) > Number(l.max);
+  const splitBrand = (i: number) => {
+    const l = lines[i]!;
+    const used = new Set(lines.filter((x) => x.rowKey === l.rowKey).map((x) => x.itemBrandId));
+    const next = l.brands.find((b) => !used.has(b.itemBrandId));
+    if (!next) return;
+    // The new brand line starts with what is still left after the lines already there (often 0: lower the first, then type here).
+    const taken = lines.filter((x) => x.rowKey === l.rowKey).reduce((a, x) => a + Number(x.quantity || 0), 0);
+    const left = l.max === null ? 0 : Math.max(0, Math.round((Number(l.max) - taken) * 1000) / 1000);
+    setLines((ls) => [...ls.slice(0, i + 1), { ...l, key: `${l.rowKey}|${next.itemBrandId}`, itemBrandId: next.itemBrandId, label: lineLabel(l.itemName, l.brands, next.itemBrandId), quantity: left > 0 ? String(left) : "" }, ...ls.slice(i + 1)]);
+  };
   const anyOver = activeLines.some(over);
   const set = (i: number, p: Partial<OrderLine>) => setLines((ls) => ls.map((l, j) => (j === i ? { ...l, ...p } : l)));
   // Suppliers added from this dialog join the list at once; `addFor` = where the new supplier goes ("all" or a line key).
@@ -465,20 +484,35 @@ export function OrderDialog({ mode, rows, suppliers, locations = [], presetParty
                 {mode === "po" && <input type="checkbox" aria-label={`Include ${l.label} in this PO`} className="mt-1 size-4 accent-primary" checked={l.included} onChange={(e) => set(i, { included: e.target.checked })} />}
                 <div className="min-w-0 text-sm">
                   <div className="flex items-start justify-between gap-2">
-                    <div className="truncate font-medium">{l.label}</div>
+                    <div className="line-clamp-2 font-medium break-words" title={l.label}>{l.label}</div>
                     {lines.length > 1 && (
                       <Button type="button" variant="ghost" size="icon-sm" className="-mt-1 shrink-0" aria-label={`Remove ${l.label}`} title="Remove from this order" onClick={() => setLines((ls) => ls.filter((x) => x.key !== l.key))}>
                         <Trash2 />
                       </Button>
                     )}
                   </div>
-                  <div className="text-xs text-muted-foreground">{l.sub}{l.max !== null ? ` · max ${formatQty(l.max)} ${l.unit}` : ""}</div>
-                  {over(l) ? <p className="text-xs text-destructive">Cannot exceed {formatQty(l.max!)} {l.unit} — a project can only buy what its sales order still needs. Buy extra for the warehouse or office on a separate PO.</p> : (errors[`lines.${i}.quantity`] || errors[`lines.${i}.rate`]) && <p className="text-xs text-destructive">{errors[`lines.${i}.quantity`] ?? errors[`lines.${i}.rate`]}</p>}
+                  <div className="text-xs text-muted-foreground">{l.sub}{l.max !== null ? ` · max ${formatQty(l.max)} ${l.unit}${lines.filter((x) => x.rowKey === l.rowKey).length > 1 ? " for all brands together" : ""}` : ""}</div>
+                  {l.brands.length > 1 && (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                      <label className="flex items-center gap-1 text-muted-foreground">
+                        Brand
+                        <select aria-label={`Brand for ${l.itemName}`} className="h-7 rounded-md border bg-card px-1.5 text-xs text-foreground" value={l.itemBrandId} onChange={(e) => set(i, { itemBrandId: e.target.value, label: lineLabel(l.itemName, l.brands, e.target.value) })}>
+                          {l.brands.map((b) => <option key={b.itemBrandId} value={b.itemBrandId} disabled={b.itemBrandId !== l.itemBrandId && lines.some((x) => x.rowKey === l.rowKey && x.itemBrandId === b.itemBrandId)}>{b.name}</option>)}
+                        </select>
+                      </label>
+                      {lines.filter((x) => x.rowKey === l.rowKey).length < l.brands.length && (
+                        <button type="button" className="text-primary hover:underline" onClick={() => splitBrand(i)}>+ Split across brands</button>
+                      )}
+                    </div>
+                  )}
+                  {errors[`lines.${i}.itemBrandId`] && <p className="text-xs text-destructive">{errors[`lines.${i}.itemBrandId`]}</p>}
+                  {over(l) && lines.filter((x) => x.rowKey === l.rowKey).length > 1 ? <p className="text-xs text-destructive">All brands together can be at most {formatQty(l.max!)} {l.unit}. Lower one of them.</p> : over(l) ? <p className="text-xs text-destructive">Cannot exceed {formatQty(l.max!)} {l.unit} — a project can only buy what its sales order still needs. Buy extra for the warehouse or office on a separate PO.</p> : (errors[`lines.${i}.quantity`] || errors[`lines.${i}.rate`]) && <p className="text-xs text-destructive">{errors[`lines.${i}.quantity`] ?? errors[`lines.${i}.rate`]}</p>}
                 </div>
                 <Input aria-label={`Quantity for ${l.label}`} inputMode="decimal" className="text-right" placeholder={`Qty (${l.unit})`} value={l.quantity}
                   onChange={(e) => {
                     const q = e.target.value;
-                    set(i, { quantity: l.max !== null && q !== "" && Number(q) > Number(l.max) ? l.max : q });
+                    const room = roomFor(l);
+                    set(i, { quantity: room !== null && q !== "" && Number(q) > room ? String(room) : q });
                   }}
                 />
                 {mode === "po" && <Input aria-label={`Rate for ${l.label}`} inputMode="decimal" className="col-span-2 text-right sm:col-span-1" placeholder="Rate ₹" value={l.rate} onChange={(e) => set(i, { rate: e.target.value })} />}

@@ -283,11 +283,18 @@ async function preparePost(tx: Transaction, actor: Actor, grn: Doc, from: string
       for (const [projectId, byIb] of reserveWanted) {
         const ibs = [...byIb.keys()];
         const auth = await soAuthorityFs(tx, orgId, projectId, ibs, names);
-        const balances = await balancesFor(tx, orgId, ibs);
+        const balances = await balancesFor(tx, orgId, [...new Set(ibs.flatMap((ib) => auth.get(ib)!.brands))]);
+        // Brands of one item share the Sales Order's allowance: what is reserved in any of them counts.
+        const roomLeft = new Map<string, number>();
         for (const ib of ibs) {
-          const mine = balances.filter((b) => b.itemBrandId === ib).reduce((a, b) => a + (b.reservedBy?.[projectId] ?? 0), 0);
-          const room = enc.qty(auth.get(ib)!.remaining) - mine;
+          const a = auth.get(ib)!;
+          if (!roomLeft.has(a.group)) roomLeft.set(a.group, enc.qty(a.remaining) - balances.filter((b) => a.brands.includes(b.itemBrandId)).reduce((x, b) => x + (b.reservedBy?.[projectId] ?? 0), 0));
+        }
+        for (const ib of ibs) {
+          const group = auth.get(ib)!.group;
+          const room = roomLeft.get(group)!;
           const take = Math.min(byIb.get(ib)!, room);
+          roomLeft.set(group, room - Math.max(0, take));
           const lineId = lines.find((x) => x.itemBrandId === ib)?.id ?? ib;
           if (take > 0) stock.reserve({ id: deterministicUuid("grn-reserve", orgId, grn.id, lineId), projectId, itemBrandId: ib, locationId: grn.locationId, quantity: dec.qty(take), notes: `Received on ${grn.number} for the project's Sales Order`, auto: true });
         }

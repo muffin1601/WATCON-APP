@@ -3,7 +3,7 @@ import { FieldValue, type DocumentData, type DocumentReference, type Transaction
 import { ValidationError } from "@/lib/errors";
 import { COL } from "@/lib/firebase/paths";
 import { col, nowTs, ref } from "@/lib/firebase/store";
-import { dec, enc, itemBrandsById } from "@/modules/commercial/core.fs";
+import { dec, enc, itemBrandsById, reqBrandIds } from "@/modules/commercial/core.fs";
 import { projectPlan } from "./service.fs";
 
 /**
@@ -42,14 +42,24 @@ export class Allocations {
     for (const s of snaps) if (s.exists) this.reqs.set(s.id, { ref: s.ref, data: s.data()!, allocations: { ...((s.get("allocations") ?? {}) as Record<string, number>) }, changed: false });
   }
 
-  /** READ: requirement id per item–brand of a project (one query, locked). */
+  /**
+   * READ: requirement id per item–brand of a project (one query, locked). A project requirement covers every brand
+   * allowed for its item, so each of those brands maps to it; the item's current requirement wins over an older
+   * per-brand one that is only kept for what was already ordered.
+   */
   async projectRequirements(projectId: string): Promise<Map<string, string>> {
     let m = this.byProject.get(projectId);
     if (m) return m;
     const snap = await this.tx.get(col(this.orgId, COL.requirements).where("projectId", "==", projectId));
     m = new Map();
+    const rank = (d: DocumentData) => (d.perItem ? 2 : 0) + (d.status === "OPEN" ? 1 : 0);
+    const best = new Map<string, number>();
     for (const d of snap.docs) {
-      m.set(d.get("itemBrandId"), d.id);
+      for (const b of reqBrandIds(d.data())) {
+        if ((best.get(b) ?? -1) >= rank(d.data())) continue;
+        best.set(b, rank(d.data()));
+        m.set(b, d.id);
+      }
       if (!this.reqs.has(d.id)) this.reqs.set(d.id, { ref: d.ref, data: d.data(), allocations: { ...((d.get("allocations") ?? {}) as Record<string, number>) }, changed: false });
     }
     this.byProject.set(projectId, m);
@@ -128,6 +138,12 @@ export async function prepareDocAllocations(alloc: Allocations, doc: { kind: "po
         if (l.requirementId) continue;
         const id = byIb.get(l.itemBrandId);
         const label = names.get(l.itemBrandId)?.label ?? `Line ${i + 1}`;
+        if (!id) {
+          // The item is on the Sales Order but this brand is not one of the brands allowed for it.
+          const itemId = names.get(l.itemBrandId)?.itemId;
+          const sameItem = [...alloc.reqs.values()].find((r) => r.data.projectId === doc.projectId && r.data.perItem && r.data.status === "OPEN" && names.get(r.data.itemBrandId)?.itemId === itemId);
+          if (sameItem) throw new ValidationError(`${label}: this brand is not allowed on the Sales Order. Allowed: ${reqBrandIds(sameItem.data).map((b) => names.get(b)?.brand.name ?? "").filter(Boolean).join(" / ")}. Pick one of them, or add the brand to the Sales Order line (amendment).`, { [`lines.${i}.itemBrandId`]: "Brand not allowed on the Sales Order." });
+        }
         if (!id) throw new ValidationError(`${label} is not on a confirmed Sales Order of this project, so it cannot be bought for it. Add it to the Sales Order (amendment), or buy it for the warehouse without a project.`, { [`lines.${i}.itemBrandId`]: "Not on the Sales Order." });
         l.requirementId = id;
       }
@@ -149,7 +165,7 @@ export async function prepareDocAllocations(alloc: Allocations, doc: { kind: "po
     if (!r) throw new ValidationError("A planning requirement linked to this document was not found.", { [`lines.${i}.requirementId`]: "Not found." });
     const itemName = names.get(r.data.itemBrandId)?.item.name ?? label;
     if (r.data.status !== "OPEN") throw new ValidationError(`The requirement for ${itemName} is closed. Reopen it in material planning first.`, { [`lines.${i}.requirementId`]: "Requirement closed." });
-    if (r.data.itemBrandId !== l.itemBrandId) throw new ValidationError(`Line ${i + 1} must be the same item and brand as its planning requirement (${itemName}).`, { [`lines.${i}.itemBrandId`]: "Different item–brand from the requirement." });
+    if (!reqBrandIds(r.data).includes(l.itemBrandId)) throw new ValidationError(`Line ${i + 1} must be ${itemName} in one of the brands allowed for it (${reqBrandIds(r.data).map((b) => names.get(b)?.brand.name ?? "").filter(Boolean).join(" / ")}).`, { [`lines.${i}.itemBrandId`]: "Brand not allowed for the requirement." });
     if (doc.projectId && r.data.projectId !== doc.projectId) throw new ValidationError(`Line ${i + 1} (${itemName}) is planned for another project or general stock, not this project. Raise a combined order without a project instead.`, { [`lines.${i}.requirementId`]: "Different project." });
     let q = enc.qty(l.quantity);
     alloc.set(r.ref.id, allocKey(doc.kind, doc.id, l.lineId), (r.allocations[allocKey(doc.kind, doc.id, l.lineId)] ?? 0) + q);
