@@ -10,6 +10,8 @@ import { addMoney, addQty, cmpMoney, cmpQty, pctOf, qtyTimesRate, subMoney, subQ
 import { can } from "@/lib/permissions/definitions";
 import { isSuperAdmin, parseInput, requireAnyPermission, requirePermission, requireSuperAdmin } from "@/modules/commercial/core";
 import { assertTransition, bump, partiesById, requiredScopeFilter } from "@/modules/commercial/core.fs";
+import { registeredSnapshot, snapshotFrom } from "@/modules/parties/addresses";
+import { ADVANCE_TRIGGERS } from "./billing-terms";
 import { partySelect } from "./fs-shared";
 import { prepareRaPaymentRefresh } from "./ra-settlement.fs";
 import type { Api } from "./ra-bill.types";
@@ -17,7 +19,7 @@ import { certifySchema, raListQuerySchema, raSchema } from "./ra-bill.shared";
 import { RA_CERTIFIED, netRate } from "./shared";
 import { certifySoAmounts, cpoLineBilledFs, docs, getD, lineDoc, previousBillsWithOutstandingFs, readSoBills, soStatementFs } from "./so-running-bill.fs";
 import { totalPayable } from "./so-running-bill.shared";
-import { raSettlementFs } from "./ra-settlement.fs";
+import { computeRaSettlement, raSettlementFs, readSettlementDocs } from "./ra-settlement.fs";
 
 /** Running (RA) bills on Firestore — see ra-bill.pg.ts for the rules; documents per BATCH4-CONTRACT.md. */
 
@@ -96,6 +98,27 @@ async function buildCpoLines(tx: Transaction, orgId: string, visible: (p: string
   return { cpo, lines, gross, gst, amounts, bills };
 }
 
+/** Contract (client PO) bills: the client's registered address, frozen on the bill; place of supply from the contract. */
+async function cpoBillAddresses(orgId: string, cpo: DocumentData) {
+  const party = (await partiesById(orgId)).get(cpo.partyId);
+  const billTo = party ? registeredSnapshot(party) : null;
+  return { billTo, shipTo: null, placeOfSupply: (cpo.placeOfSupply as string | undefined) ?? billTo?.stateCode ?? null };
+}
+
+/**
+ * Contract (client-PO) bills: what earlier bills of the same contract still owe, carried on the new bill as
+ * "previous outstanding" (shown in its total payable, never billed again — payments settle the older bill).
+ */
+async function cpoOutstanding(tx: Transaction, orgId: string, projectId: string, bills: D[], excludeBillId?: string) {
+  const settlement = computeRaSettlement(await readSettlementDocs(tx, orgId, projectId));
+  return addMoney("0.00", ...bills.filter((b) => b.status !== "CANCELLED" && b.id !== excludeBillId).map((b) => {
+    const st = settlement.bills.get(b.id);
+    if (!st) return m2(b.netPayable);
+    const left = subMoney(st.due, st.paid);
+    return cmpMoney(left, "0") > 0 ? left : "0.00";
+  }));
+}
+
 export const createRaBill: Api["createRaBill"] = async (actor, input) => {
   requirePermission(actor, "rabill.manage");
   const data = parseInput(raSchema, input);
@@ -103,6 +126,7 @@ export const createRaBill: Api["createRaBill"] = async (actor, input) => {
   const visible = await requiredScopeFilter(actor);
   const out = await adminDb().runTransaction(async (tx) => {
     const { cpo, lines, gross, gst, amounts, bills } = await buildCpoLines(tx, orgId, visible, data);
+    const carried = await cpoOutstanding(tx, orgId, cpo.projectId, bills);
     const raNumber = Math.max((cpo.raSeq ?? 0) as number, ...bills.map((b) => b.raNumber as number), 0) + 1;
     const guard = await claimUnique(tx, orgId, "ra_cpo", `${cpo.id}:${raNumber}`, cpo.id, () => new ConflictError("Another running bill was created for this contract at the same time. Try again."));
     const number = await allocateDocNumber(tx, orgId, "RAB", dateOf(data.billDate));
@@ -111,8 +135,8 @@ export const createRaBill: Api["createRaBill"] = async (actor, input) => {
     tx.update(ref(orgId, COL.clientPos, cpo.id), { raSeq: raNumber });
     tx.create(ref(orgId, COL.raBills, id), {
       organizationId: orgId, number, raNumber, projectId: cpo.projectId, clientPoId: cpo.id, soId: null, partyId: cpo.partyId,
-      previousValue: 0, previousBilled: 0, previousOutstanding: 0, receivedToDate: 0, isFinal: false,
-      billDate: data.billDate, periodFrom: data.periodFrom, periodTo: data.periodTo, status: "DRAFT", taxMode: cpo.taxMode ?? "INTRA",
+      previousValue: 0, previousBilled: 0, previousOutstanding: enc.money(carried), receivedToDate: 0, isFinal: false,
+      billDate: data.billDate, periodFrom: data.periodFrom, periodTo: data.periodTo, status: "DRAFT", taxMode: cpo.taxMode ?? "INTRA", ...(await cpoBillAddresses(orgId, cpo)),
       claimedAmount: enc.money(gross), certifiedAmount: 0, retentionPct: enc.pct(amounts.retentionPct), retentionAmount: enc.money(amounts.retention), advanceRecovery: enc.money(amounts.advance), otherDeductions: enc.money(data.otherDeductions), shortageCredit: 0, deductionNotes: data.deductionNotes, gstAmount: enc.money(gst), netPayable: enc.money(amounts.net),
       engineerCertifiedById: null, engineerCertifiedAt: null, clientCertRef: null, clientCertDate: null, certifiedById: null, disputeNote: null, statusNote: null, remarks: data.remarks, version: 1, createdById: actor.id, submittedById: null, submittedAt: null,
       lines, createdAt: nowTs(), updatedAt: nowTs(),
@@ -133,9 +157,10 @@ export const updateRaBill: Api["updateRaBill"] = async (actor, id, version, inpu
     if (before.status !== "DRAFT") throw new ValidationError("Only a draft running bill can be edited.");
     if (before.soId) throw new ValidationError("Sales-order running bills are edited with “Refresh bill” on the bill page.");
     if (data.clientPoId !== before.clientPoId) throw new ValidationError("A running bill cannot move to another client PO.");
-    const { lines, gross, gst, amounts } = await buildCpoLines(tx, orgId, visible, data, id);
+    const { lines, gross, gst, amounts, cpo, bills } = await buildCpoLines(tx, orgId, visible, data, id);
+    const carried = await cpoOutstanding(tx, orgId, cpo.projectId, bills, id);
     assertTransition(before, ["DRAFT"], version, "running bill");
-    tx.update(ref(orgId, COL.raBills, id), { billDate: data.billDate, periodFrom: data.periodFrom, periodTo: data.periodTo, claimedAmount: enc.money(gross), retentionPct: enc.pct(amounts.retentionPct), retentionAmount: enc.money(amounts.retention), advanceRecovery: enc.money(amounts.advance), otherDeductions: enc.money(data.otherDeductions), deductionNotes: data.deductionNotes, gstAmount: enc.money(gst), netPayable: enc.money(amounts.net), remarks: data.remarks, lines, ...bump() });
+    tx.update(ref(orgId, COL.raBills, id), { previousOutstanding: enc.money(carried), billDate: data.billDate, periodFrom: data.periodFrom, periodTo: data.periodTo, claimedAmount: enc.money(gross), retentionPct: enc.pct(amounts.retentionPct), retentionAmount: enc.money(amounts.retention), advanceRecovery: enc.money(amounts.advance), otherDeductions: enc.money(data.otherDeductions), deductionNotes: data.deductionNotes, gstAmount: enc.money(gst), netPayable: enc.money(amounts.net), remarks: data.remarks, lines, ...bump() });
     auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "rabill.updated", entityType: "ra_bill", entityId: id, projectId: before.projectId, summary: `Edited ${before.number}: claimed ₹${gross}` });
   });
 };
@@ -196,16 +221,16 @@ export const certifyRaBill: Api["certifyRaBill"] = async (actor, id, version, in
     assertTransition(r, ["SUBMITTED", "DISPUTED"], version, "running bill");
     const byId = new Map(((r.lines ?? []) as DocumentData[]).map((l) => [l.id as string, l]));
     if (data.lines.length !== byId.size) throw new ValidationError("Enter a certified quantity (0 if not certified) for every line.");
-    const certified: { lineId: string; certifiedQty: string; amount: string; gstRate: string }[] = [];
+    const certified: { lineId: string; certifiedQty: string; amount: string; gstRate: string; term: boolean; advanceTerm: boolean }[] = [];
     for (const [i, c] of data.lines.entries()) {
       const l = byId.get(c.lineId);
       if (!l) throw new ValidationError("A line does not belong to this bill.");
       if (cmpQty(c.certifiedQty, q3(l.claimedQty)) > 0) throw new ValidationError(`Certified quantity cannot exceed the claimed quantity (${q3(l.claimedQty)}).`, { [`lines.${i}.certifiedQty`]: `Max ${q3(l.claimedQty)}.` });
-      certified.push({ lineId: l.id, certifiedQty: c.certifiedQty, amount: qtyTimesRate(c.certifiedQty, r4(l.rate)), gstRate: p2(l.gstRate) });
+      certified.push({ lineId: l.id, certifiedQty: c.certifiedQty, amount: qtyTimesRate(c.certifiedQty, r4(l.rate)), gstRate: p2(l.gstRate), term: !!l.termKey, advanceTerm: !!l.termKey && ADVANCE_TRIGGERS.includes(l.termTrigger) });
     }
     let gross = addMoney("0.00", ...certified.map((c) => c.amount));
     let gst = addMoney("0.00", ...certified.map((c) => pctOf(c.amount, c.gstRate)));
-    let amounts: { retention: string; advance: string; net: string };
+    let amounts: { retention: string; advance: string; net: string; advanceGst?: string };
     let statement: Record<string, number> = {};
     if (r.soId) {
       const soSnap = await tx.get(ref(orgId, COL.salesOrders, r.soId));
@@ -225,7 +250,7 @@ export const certifyRaBill: Api["certifyRaBill"] = async (actor, id, version, in
       const c = certified.find((x) => x.lineId === l.id)!;
       return { ...l, certifiedQty: enc.qty(c.certifiedQty), certifiedAmount: enc.money(c.amount) };
     });
-    const patch = { ...statement, status: "CLIENT_CERTIFIED", certifiedAmount: enc.money(gross), gstAmount: enc.money(gst), retentionAmount: enc.money(amounts.retention), advanceRecovery: enc.money(amounts.advance), otherDeductions: enc.money(data.otherDeductions), deductionNotes: data.deductionNotes, netPayable: enc.money(amounts.net), clientCertRef: data.clientCertRef, clientCertDate: data.clientCertDate, certifiedById: actor.id, statusNote: cmpMoney(gross, m2(r.claimedAmount)) < 0 ? `Certified ₹${gross} of ₹${m2(r.claimedAmount)} claimed` : null, lines };
+    const patch = { ...statement, status: "CLIENT_CERTIFIED", certifiedAmount: enc.money(gross), gstAmount: enc.money(gst), retentionAmount: enc.money(amounts.retention), advanceRecovery: enc.money(amounts.advance), advanceRecoveryGst: enc.money(amounts.advanceGst ?? "0"), otherDeductions: enc.money(data.otherDeductions), deductionNotes: data.deductionNotes, netPayable: enc.money(amounts.net), clientCertRef: data.clientCertRef, clientCertDate: data.clientCertDate, certifiedById: actor.id, statusNote: cmpMoney(gross, m2(r.claimedAmount)) < 0 ? `Certified ₹${gross} of ₹${m2(r.claimedAmount)} claimed` : null, lines };
     // The client's advance / unapplied payments now pay this bill automatically (oldest bill first).
     const refresh = await prepareRaPaymentRefresh(tx, orgId, r.projectId, actor.id, { bills: new Map([[id, { ...r, ...patch } as D]]) });
     tx.update(ref(orgId, COL.raBills, id), { ...patch, ...bump() });
@@ -260,6 +285,11 @@ export const getRaBill: Api["getRaBill"] = async (actor, id) => {
   const soLines = new Map(((so?.lines ?? []) as DocumentData[]).map((l) => [l.id as string, l]));
   const cpoLines = new Map(((cpo?.lines ?? []) as DocumentData[]).map((l) => [l.id as string, l]));
   const refOf = (l: DocumentData) => {
+    // Payment-term instalment: per item sits under its order line; on the total, after all lines.
+    if (l.termKey) {
+      const it = l.termSoLineId ? soLines.get(l.termSoLineId) : null;
+      return { lineNo: (it?.lineNo ?? 10000) as number, boqRef: null, description: (l.termText ?? l.termLabel ?? "Payment term") as string, unit: "lot", hsnSac: (it?.hsnSac ?? null) as string | null, kind: "TERM" };
+    }
     const cl = l.clientPoLineId ? cpoLines.get(l.clientPoLineId) : null;
     if (cl) return { lineNo: cl.lineNo as number, boqRef: (cl.boqRef ?? null) as string | null, description: String(cl.description ?? "").split("\n")[0]!.trim(), unit: cl.unit as string, hsnSac: (cl.hsnSac ?? null) as string | null, kind: "CONTRACT" };
     const sl = soLines.get(l.soLineId) ?? {};
@@ -305,6 +335,10 @@ export const getRaBill: Api["getRaBill"] = async (actor, id) => {
     deductionNotes: r.deductionNotes ?? null,
     project: { id: r.projectId, code: proj?.code ?? "", name: proj?.name ?? "" },
     party: (() => { const p = partySelect(parties.get(r.partyId)); return { id: p.id, code: p.code, name: p.name, gstin: p.gstin, stateCode: p.stateCode, address: p.address, city: p.city, phone: p.phone, email: p.email, whatsappNumber: p.whatsappNumber }; })(),
+    /** Frozen on the bill (older bills have none: the PDF then uses the client's registered address). */
+    billTo: snapshotFrom(r.billTo),
+    shipTo: snapshotFrom(r.shipTo),
+    placeOfSupply: (r.placeOfSupply ?? null) as string | null,
     clientPo: cpo ? { id: cpo.id, number: cpo.number, clientPoNumber: cpo.clientPoNumber, retentionPct: p2(cpo.retentionPct), advanceAmount: m2(cpo.advanceAmount), advanceRecoveryPct: p2(cpo.advanceRecoveryPct) } : null,
     salesOrder: so ? { id: so.id, number: so.number, total: m2(so.total), clientPo: so.clientPoId && refs.cpo.get(so.clientPoId) ? { id: so.clientPoId, number: refs.cpo.get(so.clientPoId)!.number, clientPoNumber: refs.cpo.get(so.clientPoId)!.clientPoNumber } : null } : null,
     createdBy: user(r.createdById) ?? { id: r.createdById, fullName: "—" },
@@ -315,6 +349,9 @@ export const getRaBill: Api["getRaBill"] = async (actor, id) => {
     retentionPct: p2(r.retentionPct),
     retentionAmount: m2(r.retentionAmount),
     advanceRecovery: m2(r.advanceRecovery),
+    /** GST taken off with the advance recovered (advance billed with GST on an earlier bill). */
+    advanceRecoveryGst: m2(r.advanceRecoveryGst),
+    billingMethod: (r.billingMethod === "TERMS" ? "TERMS" : "DELIVERY") as "DELIVERY" | "TERMS",
     advanceRecoveryPct: r.advanceRecoveryPct === null || r.advanceRecoveryPct === undefined ? null : p2(r.advanceRecoveryPct),
     otherDeductions: m2(r.otherDeductions),
     shortageCredit: m2(r.shortageCredit),
@@ -329,7 +366,7 @@ export const getRaBill: Api["getRaBill"] = async (actor, id) => {
     statement: { previousValue: m2(r.previousValue), currentValue: gross, cumulativeValue: addMoney(m2(r.previousValue), gross), previousBilled: m2(r.previousBilled), currentBilling: m2(r.netPayable), previousOutstanding: m2(r.previousOutstanding), receivedToDate: m2(r.receivedToDate), totalPayable: totalPayable(m2(r.previousOutstanding), m2(r.netPayable), m2(r.shortageCredit)) },
     previousBills,
     certified: certifiedNow,
-    lines: lines.map(({ l, ref: rf }) => ({ ...l, id: l.id as string, ref: rf, deliveredQty: q3(l.deliveredQty), contractQty: q3(l.contractQty), prevCertifiedQty: q3(l.prevCertifiedQty), rate: r4(l.rate), gstRate: p2(l.gstRate), claimedQty: q3(l.claimedQty), claimedAmount: m2(l.claimedAmount), certifiedQty: l.certifiedQty === null || l.certifiedQty === undefined ? null : q3(l.certifiedQty), certifiedAmount: l.certifiedAmount === null || l.certifiedAmount === undefined ? null : m2(l.certifiedAmount), cumulativeQty: addQty(q3(l.prevCertifiedQty), l.certifiedQty === null || l.certifiedQty === undefined ? q3(l.claimedQty) : q3(l.certifiedQty)) })),
+    lines: lines.map(({ l, ref: rf }) => ({ ...l, id: l.id as string, ref: rf, termPct: (l.termPct ?? null) as string | null, termBase: l.termBase === undefined || l.termBase === null ? null : m2(l.termBase), deliveredQty: q3(l.deliveredQty), contractQty: q3(l.contractQty), prevCertifiedQty: q3(l.prevCertifiedQty), rate: r4(l.rate), gstRate: p2(l.gstRate), claimedQty: q3(l.claimedQty), claimedAmount: m2(l.claimedAmount), certifiedQty: l.certifiedQty === null || l.certifiedQty === undefined ? null : q3(l.certifiedQty), certifiedAmount: l.certifiedAmount === null || l.certifiedAmount === undefined ? null : m2(l.certifiedAmount), cumulativeQty: addQty(q3(l.prevCertifiedQty), l.certifiedQty === null || l.certifiedQty === undefined ? q3(l.claimedQty) : q3(l.certifiedQty)) })),
   };
   const out = {
     payments,

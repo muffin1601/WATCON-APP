@@ -5,7 +5,7 @@ import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { adminDb } from "@/lib/firebase/admin";
 import { lockAttachmentsInTx } from "@/lib/firebase/attachments";
 import { COL } from "@/lib/firebase/paths";
-import { auditTx, claimUnique, col, deterministicUuid, newId, nowTs, ref, releaseUnique, toDate, toDateReq } from "@/lib/firebase/store";
+import { auditTx, claimUnique, col, deterministicUuid, newId, nowTs, ref, releaseUnique, str, toDate, toDateReq } from "@/lib/firebase/store";
 import { usersById } from "@/lib/firebase/masters";
 import { addMoney, cmpMoney, formatINR, subMoney } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
@@ -15,6 +15,7 @@ import { dec, enc, idemRef, partiesById, projectRefs, readIdempotent, requiredSc
 import { moneyField, optMoney } from "@/modules/commercial/pricing";
 import { storeEvidenceFs } from "@/modules/documents/attachments";
 import type { EntityAccess } from "@/modules/documents/access";
+import { registeredSnapshot, snapshotFrom } from "@/modules/parties/addresses";
 import { RA_CERTIFIED, optDate, optId } from "./shared";
 
 /**
@@ -283,7 +284,9 @@ export async function recordInvoiceRecord(actor: Actor, input: unknown, document
       milestoneId,
       invoiceDate: data.invoiceDate,
       dueDate: due,
-      placeOfSupply: party?.stateCode ?? null,
+      // The order's place of supply and bill-to (frozen here); orders made before the address book: the client's.
+      placeOfSupply: str(so.placeOfSupply) ?? snapshotFrom(so.billTo)?.stateCode ?? party?.stateCode ?? null,
+      billTo: snapshotFrom(so.billTo) ?? (party ? registeredSnapshot(party) : null),
       taxMode: cmpMoney(data.igst, "0") > 0 ? "INTER" : "INTRA",
       taxable: enc.money(data.taxable),
       cgst: enc.money(data.cgst),
@@ -364,7 +367,7 @@ export async function invoiceRecordPrefill(actor: Actor, opts: { projectId?: str
       confirmed: true,
       project: refs(so.projectId)!,
       client: party?.name ?? "",
-      clientState: party?.stateCode ?? null,
+      clientState: str(so.placeOfSupply) ?? snapshotFrom(so.billTo)?.stateCode ?? party?.stateCode ?? null,
       paymentTermsDays: party?.paymentTermsDays ?? null,
       total: m2(so.total),
       invoiced: tot.total,

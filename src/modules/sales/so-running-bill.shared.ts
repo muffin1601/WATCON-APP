@@ -20,6 +20,8 @@ export const soRunningBillSchema = z.object({
   remarks: optionalText("Remarks", 2000),
   /** Optional overrides; omitted lines use the default (material: all unbilled delivered qty; services: 0, or the rest on a final bill). */
   lines: z.array(z.object({ soLineId: uuid, claimedQty: qtyOrZero })).max(500).optional(),
+  /** Payment-term instalments due now that are NOT to be claimed on this bill (their keys). */
+  skipTerms: z.array(z.string().max(200)).max(1000).optional(),
 });
 
 /**

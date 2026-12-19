@@ -24,6 +24,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import type { MilestoneInput } from "@/modules/commercial/payment-terms";
 import { createSalesOrderAction, requestSoAmendmentAction, updateSalesOrderAction } from "@/modules/sales/actions";
 import { applyExtraDiscount, orderInstallAmount, type ExtraDiscount, type ExtraDiscountResult } from "@/modules/sales/sales-order.shared";
+import { defaultChoices } from "@/modules/parties/addresses";
+import { AddressPickers } from "./address-pickers";
 import type { ClientOpt, ProjectOpt } from "./cpo-form";
 import { FormDialog } from "@/components/shared/dialogs";
 import { PASTE_COLUMNS, parseSoPaste } from "./so-paste";
@@ -109,6 +111,13 @@ export type SoFormValues = {
   orderDate: string;
   deliveryDate: string;
   deliveryAddress: string;
+  /** Bill-to: a client address id or "REGISTERED"; ship-to: an address id or "MANUAL" (typed delivery address). */
+  billToAddressId: string | null;
+  shipToAddressId: string | null;
+  /** What running bills claim: delivered (challan) value, or payment-term instalments. */
+  billingMethod: "DELIVERY" | "TERMS";
+  /** Labels of addresses the order uses that are no longer active (still shown in the pickers). */
+  addressLabels?: Record<string, string>;
   deliverySchedule: string;
   billingSchedule: string;
   paymentTerms: string;
@@ -147,7 +156,9 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
   };
   const setLine = (i: number, p: Partial<SoLine>) => set({ lines: v.lines.map((l, j) => (j === i ? { ...l, ...p } : l)) });
   const client = clients.find((c) => c.id === v.partyId);
-  const taxMode = taxModeFor(companyStateCode, client?.stateCode);
+  // GST follows the bill-to state (the server also lets a linked client PO's place of supply decide).
+  const billToState = client?.addresses?.find((x) => x.id === v.billToAddressId)?.stateCode ?? client?.stateCode;
+  const taxMode = taxModeFor(companyStateCode, billToState);
   const expanded = useMemo(() => expandLines(v.lines, v.orderInstall, v.extraDiscount), [v.lines, v.orderInstall, v.extraDiscount]);
   const parts = useMemo(() => [...new Set(v.lines.map((l) => (l.part ?? "").trim()).filter(Boolean))], [v.lines]);
   const sameDisc = v.lines.every((l) => Number(l.discountPct || 0) === Number(v.lines[0]?.discountPct || 0)) ? String(Number(v.lines[0]?.discountPct || 0) || "") : "";
@@ -243,8 +254,8 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
       return;
     }
     const lines = expanded.lines.map((l) => ({ id: l.id ?? null, clientPoLineId: l.clientPoLineId ?? null, itemBrandId: kindOf(l) === "MATERIAL" ? (allowedOf(l)[0] ?? null) : null, allowedItemBrandIds: kindOf(l) === "MATERIAL" ? allowedOf(l) : [], kind: kindOf(l), description: l.description || null, part: l.part?.trim() || null, hsnSac: l.hsnSac || null, unit: l.unit || null, quantity: l.quantity, rate: l.rate, discountPct: l.discountPct, itemDiscountPct: l.itemDiscountPct ?? l.discountPct, gstRate: l.gstRate, installBasis: l.installBasis ?? null, installValue: l.installValue ?? null }));
-    const header = { deliveryDate: v.deliveryDate, deliveryAddress: v.deliveryAddress, deliverySchedule: v.deliverySchedule, billingSchedule: v.billingSchedule, paymentTerms: v.paymentTerms, notes: v.notes, extraDiscount: v.extraDiscount ?? null, lines };
-    const base = { ...v, milestones: undefined };
+    const header = { deliveryDate: v.deliveryDate, billingMethod: v.billingMethod, ...(v.partyId ? { billToAddressId: v.billToAddressId ?? undefined, shipToAddressId: v.shipToAddressId ?? undefined } : {}), deliveryAddress: v.deliveryAddress, deliverySchedule: v.deliverySchedule, billingSchedule: v.billingSchedule, paymentTerms: v.paymentTerms, notes: v.notes, extraDiscount: v.extraDiscount ?? null, lines };
+    const base = { ...v, milestones: undefined, addressLabels: undefined };
     const schedule = initial.milestones !== undefined ? (useSchedule ? (v.milestones ?? []) : []) : undefined;
     const res = amend ? await callAction(requestSoAmendmentAction, soId!, { reason, ...header }) : soId ? await callAction(updateSalesOrderAction, soId, version!, { ...base, ...header }, { confirm }) : await callAction(createSalesOrderAction, { ...base, ...header, milestones: schedule }, { confirm });
     if (!res.ok) {
@@ -293,7 +304,7 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
           )}
         </Field>
         <Field id="so-party" label="Client" required error={errors.partyId} help={client ? `Tax: ${taxMode === "INTRA" ? "CGST + SGST (same state)" : "IGST (inter-state)"}` : undefined}>
-          <SingleSelect id="so-party" options={clients.map((c) => ({ value: c.id, label: c.name, hint: c.gstin ?? "Unregistered", disabled: c.status !== "ACTIVE" }))} value={v.partyId} onChange={(x) => set({ partyId: x, clientPoId: null })} allowClear={false} disabled={headerLocked} placeholder="Select client" invalid={!!errors.partyId} />
+          <SingleSelect id="so-party" options={clients.map((c) => ({ value: c.id, label: c.name, hint: c.gstin ?? "Unregistered", disabled: c.status !== "ACTIVE" }))} value={v.partyId} onChange={(x) => set({ partyId: x, clientPoId: null, ...defaultChoices(clients.find((c) => c.id === x)) })} allowClear={false} disabled={headerLocked} placeholder="Select client" invalid={!!errors.partyId} />
           {!headerLocked && <Link href="/parties/new?type=client" className="mt-1 inline-block text-xs text-primary hover:underline">+ New client</Link>}
         </Field>
         <Field id="so-cpo" label="Client PO (optional)" error={errors.clientPoId} help={v.clientPoId && !initial.clientPoId ? "Tip: open the client PO and use “Sales order” to copy all its open lines." : undefined}>
@@ -332,9 +343,7 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
         <Field id="so-del" label="Deliver by" error={errors.deliveryDate} help="Becomes the 'required by' date for material planning.">
           <Input id="so-del" type="date" value={v.deliveryDate} onChange={(e) => set({ deliveryDate: e.target.value })} />
         </Field>
-        <Field id="so-addr" label="Delivery address" error={errors.deliveryAddress}>
-          <Input id="so-addr" value={v.deliveryAddress} onChange={(e) => set({ deliveryAddress: e.target.value })} />
-        </Field>
+        <AddressPickers client={client} billToAddressId={v.billToAddressId} shipToAddressId={v.shipToAddressId} deliveryAddress={v.deliveryAddress} onChange={set} errors={errors} keep={initial.addressLabels} />
       </FormSection>
 
       <section className="space-y-2">
@@ -448,17 +457,44 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
         </div>
       </section>
 
+      <section className="space-y-2 rounded-xl border bg-card p-4">
+        <div>
+          <h2 className="text-sm font-semibold">How running bills claim this order</h2>
+          <p className="text-xs text-muted-foreground">Fixed once the first running bill is raised (a Super Admin amendment can change it only while no bill exists).</p>
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {([
+            ["DELIVERY", "Delivery (challan) value", "Each bill claims the material dispatched and services done, at order rates. Advance-type terms (advance, on order, on drawings) are claimed on the first bill and recovered as a % of each later bill."],
+            ["TERMS", "Payment milestones", "Each bill claims the payment milestones that have fallen due: advance on approval, “on delivery” as material is delivered, other milestones once marked reached. Per item or on the total, as set on each milestone below."],
+          ] as const).map(([key, title, help]) => (
+            <label key={key} className={cn("flex cursor-pointer gap-3 rounded-lg border p-3", v.billingMethod === key ? "border-primary ring-2 ring-primary/30" : "hover:bg-accent")}>
+              <input type="radio" name="so-billing-method" className="mt-1" checked={v.billingMethod === key} onChange={() => set({ billingMethod: key })} />
+              <span>
+                <span className="block text-sm font-medium">{title}</span>
+                <span className="block text-xs text-muted-foreground">{help}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {errors.billingMethod && <p className="text-xs text-destructive">{errors.billingMethod}</p>}
+      </section>
+
       {mode === "create" && initial.milestones !== undefined && (
         <section className="space-y-2 rounded-xl border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold">Payment milestones</h2>
-              <p className="text-xs text-muted-foreground">Default 50% advance · 40% on delivery · 10% on installation — edit freely. Billing by running bills? Keep only the advance here (e.g. 30% advance + 20% on drawings): each running bill then takes back the same % of the advance and the rest of the bill is due.</p>
+              <p className="text-xs text-muted-foreground">{v.billingMethod === "TERMS" ? "Payment-milestone billing: the milestones should add up to 100%. Each running bill claims the milestones that have fallen due — per item or on the total, as set on each one." : "Delivery billing: keep only the advance-type terms here (e.g. 30% advance + 20% on drawings). The first running bill claims them (with GST); later bills claim delivered value and recover the same % of the advance."}</p>
             </div>
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={useSchedule} onCheckedChange={(c) => { setDirty(true); setUseSchedule(c === true); }} /> Bill by payment schedule
             </label>
           </div>
+          {useSchedule && v.billingMethod === "DELIVERY" && (v.milestones ?? []).some((m) => !["ADVANCE", "ON_ORDER", "ON_DRAWINGS"].includes(m.trigger)) && (
+            <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              With delivery billing, only advance-type milestones (advance, on order, on drawings) are claimed on running bills — the others ({(v.milestones ?? []).filter((m) => !["ADVANCE", "ON_ORDER", "ON_DRAWINGS"].includes(m.trigger)).map((m) => m.label || "unnamed").join(", ")}) are for tracking only, because delivered value already covers them. To bill them as instalments, choose “Payment milestones” above.
+            </p>
+          )}
           {useSchedule && <MilestoneBuilder total={totals?.total ?? "0"} value={v.milestones ?? []} onChange={(m) => set({ milestones: m })} requireFull={false} error={errors.milestones} />}
         </section>
       )}

@@ -28,11 +28,17 @@ export interface Api {
     orderDate: Date;
     deliveryDate: Date | null;
     deliveryAddress: string | null;
+    billToAddressId: string | null;
+    shipToAddressId: string | null;
+    billTo: import("@/modules/parties/addresses").AddressSnapshot | null;
+    shipTo: import("@/modules/parties/addresses").AddressSnapshot | null;
     deliverySchedule: string | null;
     billingSchedule: string | null;
     paymentTerms: string | null;
     extraDiscount: import("./sales-order.shared").ExtraDiscount | null;
     taxMode: import("@/lib/enums").TaxMode;
+    placeOfSupply: string | null;
+    billingMethod: "DELIVERY" | "TERMS";
     revision: number;
     statusNote: string | null;
     notes: string | null;
@@ -205,12 +211,20 @@ export interface Api {
         orderDate: Date;
         deliveryDate: Date | null;
         deliveryAddress: string | null;
+        billToAddressId: string | null;
+        shipToAddressId: string | null;
+        billTo: import("@/modules/parties/addresses").AddressSnapshot | null;
+        shipTo: import("@/modules/parties/addresses").AddressSnapshot | null;
         deliverySchedule: string | null;
         billingSchedule: string | null;
         paymentTerms: string | null;
         /** Extra discount on the order total (on top of line discounts), or null. */
         extraDiscount: import("./sales-order.shared").ExtraDiscount | null;
         taxMode: import("@/lib/enums").TaxMode;
+        /** GST place of supply (state code): client PO, else bill-to state, else the client's state. */
+        placeOfSupply: string | null;
+        /** What running bills claim: delivered value, or payment-term instalments. */
+        billingMethod: "DELIVERY" | "TERMS";
         revision: number;
         statusNote: string | null;
         notes: string | null;

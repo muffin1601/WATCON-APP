@@ -4,6 +4,7 @@ import Link from "next/link";
 import { DetailGrid, DocStatusBadge, Money, Section, ToneBadge } from "@/components/commercial/ui";
 import { ActivityTimeline } from "@/components/documents/activity-timeline";
 import { AttachmentsPanel } from "@/components/documents/attachments-panel";
+import { PartyAddresses } from "@/components/parties/party-addresses";
 import { PageHeader } from "@/components/shared/page-header";
 import { Button } from "@/components/ui/button";
 import { requirePagePermission } from "@/lib/auth/session";
@@ -74,6 +75,7 @@ export default async function PartyPage({ params }: PageProps<"/parties/[partyId
               ]}
             />
           </Section>
+          {p.isClient && <PartyAddresses partyId={p.id} registered={{ name: p.name, legalName: p.legalName, gstin: p.gstin, stateCode: p.stateCode, address: p.address, city: p.city, pincode: p.pincode }} addresses={p.addresses} canManage={p.capabilities.canManage} />}
           <ActivityTimeline items={activity} />
         </div>
         <div className="space-y-4">

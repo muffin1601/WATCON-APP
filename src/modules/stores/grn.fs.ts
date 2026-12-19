@@ -411,6 +411,7 @@ export const grnAction: Api["grnAction"] = async (actor, id, action, opts) => {
   }
   // Reverse a posted receipt: opposite stock entries + counters back, never edits the original postings.
   requireSuperAdmin(actor, "reverse a posted receipt");
+  if (grn.directChallanId) throw new ValidationError("This receipt was posted by a direct-supply challan (supplier → client site), and the material was delivered to the client in the same step. It cannot be reversed on its own; record a return from the client instead.");
   if (((grn.lines ?? []) as DocumentData[]).some((l) => (l.billedQty ?? 0) > 0)) throw new ValidationError("Supplier bills are matched to this receipt. Cancel those bills before reversing it.");
   const today = startOfToday();
   await adminDb().runTransaction(async (tx) => {
@@ -548,7 +549,7 @@ export const getGrn: Api["getGrn"] = async (actor, id) => {
   const orgId = actor.organizationId;
   const grn = await loadGrn(actor, id);
   const [{ status: proof }, names, locs, projects, parties, users] = await Promise.all([receiptProofStatusFs(orgId, grn), itemBrandsById(orgId), locationsById(orgId), projectRefs(orgId), partiesById(orgId), userRefs(orgId)]);
-  const [poSnap, chSnap] = await Promise.all([grn.poId ? ref(orgId, COL.purchaseOrders, grn.poId).get() : null, grn.challanId ? ref(orgId, COL.challans, grn.challanId).get() : null]);
+  const [poSnap, chSnap, directSnap] = await Promise.all([grn.poId ? ref(orgId, COL.purchaseOrders, grn.poId).get() : null, grn.challanId ? ref(orgId, COL.challans, grn.challanId).get() : null, grn.directChallanId ? ref(orgId, COL.challans, grn.directChallanId).get() : null]);
   const receiver = can(actor, "grn.create") || can(actor, "grn.post");
   const p = projects(grn.projectId ?? null);
   const loc = locs.get(grn.locationId);
@@ -578,6 +579,8 @@ export const getGrn: Api["getGrn"] = async (actor, id) => {
       party: party ? { id: party.id, name: party.name } : null,
       po: poSnap?.exists ? { id: poSnap.id, number: poSnap.get("number") } : null,
       challan: chSnap?.exists ? { id: chSnap.id, number: chSnap.get("number") } : null,
+      /** Posted by a direct-supply client challan (supplier → client site): its proof is on that challan. */
+      directChallan: directSnap?.exists ? { id: directSnap.id, number: directSnap.get("number") as string } : null,
       createdBy: users(grn.createdById) ?? { id: grn.createdById, fullName: "—" },
       submittedBy: users(grn.submittedById),
       postedBy: users(grn.postedById),

@@ -51,6 +51,8 @@ export default async function GrnPage({ params }: PageProps<"/site-receipts/[grn
           </NextStep>
         );
       case "POSTED":
+        // Direct supply: never stocked — the note below explains it and links the challan.
+        if (grn.directChallan) return <NextStep tone="done" title="Received against the PO — delivered to the client">The purchase order&apos;s received quantities are updated, so accounts can match the supplier bill to this receipt. The material went straight to the client&apos;s site and was never in stock.</NextStep>;
         return (
           <NextStep tone="done" title="Confirmed — accepted material is in stock" links={[{ href: `/stock?tab=locations-stock&locationId=${grn.location.id}${grn.project ? `&projectId=${grn.project.id}` : ""}`, label: "View stock" }]}>
             {grn.po ? "The purchase order's received quantities are updated. Accounts can now match the supplier bill to this receipt." : "The transfer's in-transit quantity is updated."}
@@ -86,9 +88,15 @@ export default async function GrnPage({ params }: PageProps<"/site-receipts/[grn
         }
       />
       {step}
-      <div className="mb-4">
-        <ReceiptProof grnId={grn.id} proof={proof} editable={can.edit} maxUploadMb={files.maxUploadMb} />
-      </div>
+      {grn.directChallan ? (
+        <NextStep tone="info" title="Direct supply — delivered straight to the client's site" links={[{ href: `/challans/${grn.directChallan.id}`, label: `Challan ${grn.directChallan.number}` }]}>
+          The supplier shipped this material directly to the client. This receipt was posted together with the client delivery on challan {grn.directChallan.number}; the supplier&apos;s delivery challan / invoice and the client&apos;s signed challan are kept on that challan.
+        </NextStep>
+      ) : (
+        <div className="mb-4">
+          <ReceiptProof grnId={grn.id} proof={proof} editable={can.edit} maxUploadMb={files.maxUploadMb} />
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="min-w-0 space-y-4 xl:col-span-2">
           <Section title="Receipt">

@@ -72,6 +72,8 @@ export function milestoneRow(m: DocumentData, owner: { quotationId?: string | nu
     percent: decOptR(m.percent),
     amount: decM(m.amount),
     trigger: (m.trigger as string) ?? "CUSTOM",
+    /** How running bills claim this term: PER_ITEM (default) or TOTAL. */
+    scope: m.scope === "TOTAL" ? ("TOTAL" as const) : ("PER_ITEM" as const),
     dueDate: toDate(m.dueDate),
     days: typeof m.days === "number" ? m.days : null,
     note: str(m.note),
@@ -81,8 +83,8 @@ export function milestoneRow(m: DocumentData, owner: { quotationId?: string | nu
 }
 
 /** Computed milestone rows (strings) → stored docs. */
-export function milestoneDocs(rows: { label: string; basis: string; percent: string | null; amount: string; trigger: string; dueDate?: string | null; days?: number | null; note?: string | null }[], newIdFn: () => string, keep: DocumentData[] = []) {
-  return rows.map((m, i) => ({ id: keep[i]?.id ?? newIdFn(), sortOrder: i, label: m.label, basis: m.basis, percent: m.percent === null ? null : enc.rate(m.percent), amount: enc.money(m.amount), trigger: m.trigger, dueDate: m.dueDate ?? null, days: m.days ?? null, note: m.note ?? null, achievedAt: null, achievedById: null }));
+export function milestoneDocs(rows: { label: string; basis: string; percent: string | null; amount: string; trigger: string; dueDate?: string | null; days?: number | null; note?: string | null; scope?: string | null }[], newIdFn: () => string, keep: DocumentData[] = []) {
+  return rows.map((m, i) => ({ id: keep[i]?.id ?? newIdFn(), sortOrder: i, label: m.label, basis: m.basis, scope: m.scope === "TOTAL" ? "TOTAL" : "PER_ITEM", percent: m.percent === null ? null : enc.rate(m.percent), amount: enc.money(m.amount), trigger: m.trigger, dueDate: m.dueDate ?? null, days: m.days ?? null, note: m.note ?? null, achievedAt: null, achievedById: null }));
 }
 
 // ─────────────────────────── Client PO ceilings ───────────────────────────

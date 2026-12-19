@@ -5,8 +5,9 @@ import { formatDate } from "@/lib/format";
 import { stateName } from "@/lib/gst";
 import { addMoney, amountInWords, lineAmounts, subMoney } from "@/lib/money";
 import type { Actor } from "@/lib/permissions/definitions";
-import { docState, isZero, loadPdfOrg, partyPanel, pct, projectLabel, qty, rate, rs, signDate, taxByRate, termsSection } from "@/modules/documents/pdf-kit";
+import { addressPanel, docState, isZero, loadPdfOrg, partyPanel, pct, projectLabel, qty, rate, rs, signDate, taxByRate, termsSection } from "@/modules/documents/pdf-kit";
 import { loadParty } from "@/modules/documents/pdf-models";
+import { addressLine } from "@/modules/parties/addresses";
 import { getClientPo } from "./client-po";
 import { getRaBill } from "./ra-bill";
 import { getSalesOrder } from "./sales-order";
@@ -21,6 +22,14 @@ const priced: PdfColumn[] = [
   { key: "gst", label: "GST", width: 6, align: "right" },
   { key: "amt", label: "Amount (₹)", width: 13, align: "right" },
 ];
+
+/** "IGST" for an inter-state bill (place of supply in another state), else "CGST + SGST". */
+export const gstLabel = (bill: { taxMode?: string | null }) => (bill.taxMode === "INTER" ? "IGST" : "CGST + SGST");
+
+/** A payment-term instalment row: its share and the value it is taken of (no quantities). */
+function termRow(l: { ref: { lineNo: number; description: string }; gstRate: string; claimedAmount: string; certifiedAmount: string | null; certifiedQty: string | null }) {
+  return { n: l.ref.lineNo >= 10000 ? "—" : String(l.ref.lineNo), item: { text: l.ref.description, sub: `Payment term · GST ${pct(l.gstRate)}` }, unit: "—", contract: "—", deliv: "—", prev: "—", claim: "—", cum: "—", cert: l.certifiedQty ? (Number(l.certifiedQty) >= 1 ? "Yes" : `${Math.round(Number(l.certifiedQty) * 100)}%`) : "—", rate: "—", amt: rate(l.certifiedAmount ?? l.claimedAmount) };
+}
 
 const sections = (...s: (PdfDoc["sections"] extends (infer T)[] | undefined ? T | null | false : never)[]) => s.filter(Boolean) as NonNullable<PdfDoc["sections"]>;
 
@@ -74,12 +83,17 @@ export async function salesOrderPdf(actor: Actor, id: string): Promise<PdfDoc> {
     dateLabel: "Order date",
     ...docState(so.status),
     org,
+    // Bill to / ship to are the copies frozen on the order. Orders made before the address book have none: they show
+    // the client's registered address and the typed delivery address, as before.
     panels: [
-      partyPanel("Client", party ?? so.party),
-      { title: "Project & delivery", heading: projectLabel(so.project), fields: [{ label: "Deliver to", value: so.deliveryAddress ?? so.project.siteAddress }, { label: "Client PO", value: so.clientPo ? `${so.clientPo.clientPoNumber} (${so.clientPo.number})` : null }] },
+      so.billTo ? addressPanel("Bill to", so.billTo) : partyPanel("Bill to", party ?? so.party),
+      so.shipTo
+        ? addressPanel("Ship to", so.shipTo, { gstin: false, extra: [{ label: "Project", value: projectLabel(so.project) }, { label: "Client PO", value: so.clientPo ? `${so.clientPo.clientPoNumber} (${so.clientPo.number})` : null }] })
+        : { title: "Ship to", heading: projectLabel(so.project), lines: [so.deliveryAddress ?? so.project.siteAddress], fields: [{ label: "Client PO", value: so.clientPo ? `${so.clientPo.clientPoNumber} (${so.clientPo.number})` : null }] },
     ],
     facts: [
       { label: "Delivery by", value: formatDate(so.deliveryDate), strong: true },
+      { label: "Place of supply", value: so.placeOfSupply ? `${stateName(so.placeOfSupply)} (${so.placeOfSupply})` : null },
       { label: "Payment terms", value: so.paymentTerms },
       { label: "Order value", value: rs(so.total) },
     ],
@@ -151,7 +165,8 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
     { label: "Less advance recovery", v: bill.advanceRecovery },
     { label: "Less other deductions", v: bill.otherDeductions },
   ].filter((d) => !isZero(d.v));
-  const contractRef = bill.clientPo ? `Client PO ${bill.clientPo.clientPoNumber} (${bill.clientPo.number})` : bill.salesOrder ? `Sales order ${bill.salesOrder.number}` : null;
+  // The field label already says "Sales order" / "Client PO": the value is just the reference.
+  const contractRef = bill.clientPo ? `${bill.clientPo.clientPoNumber} (${bill.clientPo.number})` : bill.salesOrder ? bill.salesOrder.number : null;
   return {
     docType: "RAB",
     title: so ? `Running Bill${bill.isFinal ? " (Final)" : ""}` : "Running Account Bill",
@@ -162,7 +177,8 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
     org,
     orientation: "landscape",
     panels: [
-      partyPanel("Client", party ?? bill.party),
+      // Bill to is the copy frozen on the bill; bills made before the address book use the registered address.
+      bill.billTo ? addressPanel("Bill to", bill.billTo) : partyPanel("Bill to", party ?? bill.party),
       {
         title: "Contract",
         heading: `Running bill no. ${bill.raNumber}${bill.isFinal ? " — final bill" : ""}`,
@@ -172,6 +188,8 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
           // Client PO is optional on a sales-order bill: printed only as a reference when one is linked.
           ...(so && bill.salesOrder?.clientPo ? [{ label: "Client PO (ref.)", value: `${bill.salesOrder.clientPo.clientPoNumber} (${bill.salesOrder.clientPo.number})` }] : []),
           { label: "Period", value: `${formatDate(bill.periodFrom)} – ${formatDate(bill.periodTo)}` },
+          { label: "Ship to", value: bill.shipTo ? `${bill.shipTo.name}, ${addressLine(bill.shipTo)}` : null },
+          { label: "Place of supply", value: bill.placeOfSupply ? `${stateName(bill.placeOfSupply)} (${bill.placeOfSupply})` : null },
           { label: "Client certificate", value: bill.clientCertRef ? `${bill.clientCertRef} · ${formatDate(bill.clientCertDate)}` : null },
         ],
       },
@@ -179,8 +197,8 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
     // Cumulative statement (sales-order bills): previous + this bill = cumulative; what is owed in total.
     facts: so
       ? [
-          { label: "Previous material value", value: rs(st.previousValue) },
-          { label: "New material value", value: rs(st.currentValue) },
+          { label: bill.billingMethod === "TERMS" ? "Previously billed value" : "Previous material value", value: rs(st.previousValue) },
+          { label: bill.billingMethod === "TERMS" ? "This bill value" : "New material value", value: rs(st.currentValue) },
           { label: "Cumulative value", value: rs(st.cumulativeValue), strong: true },
           { label: "Previously billed", value: rs(st.previousBilled) },
           { label: "Received to date", value: rs(st.receivedToDate) },
@@ -188,7 +206,7 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
           ...(payments && !isZero(payments.advanceHeld) ? [{ label: "Client advance held", value: rs(payments.advanceHeld), strong: true }] : []),
         ]
       : undefined,
-    tableTitle: so ? "Material, services & installation (previous / this bill / cumulative)" : "Measurement & billing (quantities)",
+    tableTitle: so ? (bill.billingMethod === "TERMS" ? "Payment milestones claimed on this bill" : bill.lines.every((l) => l.ref.kind === "TERM") ? "Advance (payment milestones)" : "Material, services & installation (previous / this bill / cumulative)") : "Measurement & billing (quantities)",
     columns: [
       { key: "n", label: "S.No", width: 4, align: "center" },
       { key: "item", label: so ? "Item" : "Contract item", width: 28 },
@@ -202,7 +220,7 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
       { key: "rate", label: "Rate (₹)", width: 8.5, align: "right" },
       { key: "amt", label: "This bill (₹)", width: 10, align: "right" },
     ],
-    rows: bill.lines.map((l) => ({
+    rows: bill.lines.map((l) => l.ref.kind === "TERM" ? termRow(l) : ({
       n: String(l.ref.lineNo),
       item: { text: l.ref.description, sub: [l.ref.kind === "SERVICE" ? "Service" : l.ref.kind === "INSTALLATION" ? "Installation" : null, l.measurementRef ? `MB ref: ${l.measurementRef}` : null, `GST ${pct(l.gstRate)}`].filter(Boolean).join(" · ") },
       unit: l.ref.unit,
@@ -217,23 +235,33 @@ export async function raBillPdf(actor: Actor, id: string): Promise<PdfDoc> {
     })),
     totals: [
       { label: bill.certified ? "Certified value (this bill)" : "Value (this bill)", value: rs(bill.gross) },
-      { label: "GST", value: rs(bill.gstAmount) },
+      { label: gstLabel(bill), value: rs(bill.gstAmount) },
+      ...(!isZero(bill.advanceRecoveryGst) ? [{ label: `GST not charged on the advance recovered (already charged on the advance bill): ${rs(bill.advanceRecoveryGst)}`, value: "", kind: "info" as const }] : []),
       ...deductions.map((d) => ({ label: d.label, value: `- ${rs(d.v)}`, kind: "deduction" as const })),
       { label: so ? "Current new billing (net)" : "Net payable", value: rs(bill.netPayable), kind: "net" },
       ...(so && !isZero(bill.shortageCredit) ? [{ label: "Credit note required (shortage / damage)", value: `- ${rs(bill.shortageCredit)}`, kind: "deduction" as const }] : []),
-      ...(so && (!isZero(st.previousOutstanding) || !isZero(bill.shortageCredit))
+      // Unpaid earlier bills (sales-order and contract bills alike) are carried into this bill's total payable.
+      ...(!isZero(st.previousOutstanding) || (so && !isZero(bill.shortageCredit))
         ? [
             { label: "Add: previous outstanding", value: rs(st.previousOutstanding), kind: "info" as const },
             { label: "Total payable", value: rs(st.totalPayable), kind: "grand" as const },
           ]
         : []),
     ],
-    amountInWords: amountInWords(so ? st.totalPayable : bill.netPayable),
+    amountInWords: amountInWords(so || !isZero(st.previousOutstanding) ? st.totalPayable : bill.netPayable),
     sections: sections(
       so && bill.previousBills.length > 0
         ? { title: "Previous running bills (status today)", items: bill.previousBills.map((p) => `RA-${p.raNumber} ${p.number} (${formatDate(p.billDate)}): billed ${rs(p.netPayable)}, received ${rs(p.received)}, outstanding ${rs(p.outstanding)}`) }
         : null,
-      so ? { title: "How this bill is calculated", body: "Material dispatched to site on delivery challans (and delivered directly to site), plus services, not billed before, at sales-order rates. Shortages or damage recorded later are deducted on the next bill. Previous outstanding is shown for information only and is not billed again; payments received settle it." } : null,
+      so
+        ? {
+            title: "How this bill is calculated",
+            body:
+              bill.billingMethod === "TERMS"
+                ? "Payment-term instalments of the sales order that have fallen due and were not billed before: the advance on order approval, “on delivery” terms in proportion to the material delivered, other terms once reached — per item or on the order value, plus GST at each item's rate. Previous outstanding is shown for information only and is not billed again; payments received settle it."
+                : `Material dispatched to site on delivery challans (and delivered directly to site), plus services, not billed before, at sales-order rates${bill.lines.some((l) => l.ref.kind === "TERM") ? ", and the advance due under the payment terms" : ""}. An advance billed earlier is recovered as a % of the delivered value, with its GST. Shortages or damage recorded later are deducted on the next bill. Previous outstanding is shown for information only and is not billed again; payments received settle it.`,
+          }
+        : null,
       bill.deductionNotes ? { title: "Deductions", body: bill.deductionNotes } : null,
       bill.remarks ? { title: "Remarks", body: bill.remarks } : null,
     ),

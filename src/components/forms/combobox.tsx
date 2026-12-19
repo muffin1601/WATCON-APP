@@ -113,14 +113,6 @@ export function SingleSelect({ options, value, onChange, placeholder = "Select�
             )}
             {searchOnly && matched.length > maxResults && <p className="px-3 pt-2 text-xs text-muted-foreground">Showing {maxResults} of {matched.length} — type more to narrow down.</p>}
             <CommandGroup>
-              {onCreate && typed && !exact && (
-                <CommandItem value={`__create__ ${typed}`} onSelect={() => { onCreate(typed); setSearch(""); setOpen(false); }}>
-                  <Plus className="size-4" />
-                  <span className="truncate">
-                    {createLabel} “{typed}”
-                  </span>
-                </CommandItem>
-              )}
               {allowClear && value && (
                 <CommandItem value="__clear__ none" onSelect={() => { onChange(null); setOpen(false); }}>
                   <X className="size-4 opacity-60" />
@@ -134,6 +126,15 @@ export function SingleSelect({ options, value, onChange, placeholder = "Select�
                   {o.hint && <span className="ml-auto truncate pl-2 text-xs text-muted-foreground">{o.hint}</span>}
                 </CommandItem>
               ))}
+              {/* After the matches, so Enter picks an existing item (first match) instead of creating a duplicate. */}
+              {onCreate && typed && !exact && (
+                <CommandItem value={`__create__ ${typed}`} onSelect={() => { onCreate(typed); setSearch(""); setOpen(false); }}>
+                  <Plus className="size-4" />
+                  <span className="truncate">
+                    {createLabel} “{typed}”
+                  </span>
+                </CommandItem>
+              )}
             </CommandGroup>
           </CommandList>
         </Command>

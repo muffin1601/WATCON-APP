@@ -24,8 +24,18 @@ export const TRIGGERS = {
 export type Trigger = keyof typeof TRIGGERS;
 export const TRIGGER_KEYS = Object.keys(TRIGGERS) as Trigger[];
 
+/**
+ * How a running bill claims a payment term (payment-terms billing, and the advance bill under delivery billing):
+ * PER_ITEM — the term's % of every order line, shown line by line; TOTAL — one line for the % of the order value
+ * (split by GST rate, since a bill line carries one rate).
+ */
+export const TERM_SCOPES = { PER_ITEM: "Per item", TOTAL: "On total" } as const;
+export type TermScope = keyof typeof TERM_SCOPES;
+
 export type MilestoneInput = {
   label: string;
+  /** Per item (default) or on the order total — see TERM_SCOPES. */
+  scope?: TermScope;
   basis: "PERCENT" | "AMOUNT";
   /** Percent (e.g. "50") for PERCENT, rupees for AMOUNT. */
   value: string;
@@ -51,6 +61,7 @@ export const milestoneSchema = z.object({
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable().or(z.literal("")).transform((v) => (v ? v : null)),
   days: z.union([z.number(), z.string(), z.null()]).optional().transform((v) => (v === null || v === undefined || String(v).trim() === "" ? null : Number(v))).pipe(z.union([z.null(), z.number().int().min(0).max(365)])),
   note: z.string().trim().max(300).optional().nullable().transform((v) => (v ? v : null)),
+  scope: z.enum(["PER_ITEM", "TOTAL"]).optional().default("PER_ITEM"),
 });
 export const milestonesSchema = z
   .array(milestoneSchema)
@@ -174,6 +185,6 @@ export function scheduleSummary(rows: { label: string; percent: string | null; b
 }
 
 /** Row → milestone input (for editing saved milestones). */
-export function toInput(r: { label: string; basis: string; percent: string | null; amount: string; trigger: string; dueDate?: string | null; days?: number | null; note?: string | null }): MilestoneInput {
-  return { label: r.label, basis: r.basis === "AMOUNT" ? "AMOUNT" : "PERCENT", value: r.basis === "AMOUNT" ? r.amount : (r.percent ?? "0"), trigger: (TRIGGER_KEYS.includes(r.trigger as Trigger) ? r.trigger : "CUSTOM") as Trigger, dueDate: r.dueDate ?? null, days: r.days ?? null, note: r.note ?? null };
+export function toInput(r: { label: string; basis: string; percent: string | null; amount: string; trigger: string; dueDate?: string | null; days?: number | null; note?: string | null; scope?: string | null }): MilestoneInput {
+  return { scope: r.scope === "TOTAL" ? "TOTAL" : "PER_ITEM", label: r.label, basis: r.basis === "AMOUNT" ? "AMOUNT" : "PERCENT", value: r.basis === "AMOUNT" ? r.amount : (r.percent ?? "0"), trigger: (TRIGGER_KEYS.includes(r.trigger as Trigger) ? r.trigger : "CUSTOM") as Trigger, dueDate: r.dueDate ?? null, days: r.days ?? null, note: r.note ?? null };
 }

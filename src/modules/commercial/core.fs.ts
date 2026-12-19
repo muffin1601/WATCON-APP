@@ -10,6 +10,7 @@ import { fmtQty, qtyUnits } from "@/lib/money";
 import { can, type Actor } from "@/lib/permissions/definitions";
 import { commercialSettingsFs } from "@/modules/settings/settings.fs";
 import { ensureSystemLocationsFs } from "@/modules/inventory/masters.fs";
+import { addressesOf, type PartyAddress } from "@/modules/parties/addresses";
 
 /**
  * Shared Firestore building blocks for the Batch 3 commercial modules (sales, planning,
@@ -79,14 +80,14 @@ export async function projectRefs(orgId: string) {
 
 export const getCommercialSettingsFs = commercialSettingsFs;
 
-export type PartyView = { id: string; code: string; name: string; isClient: boolean; isSupplier: boolean; status: string; gstin: string | null; stateCode: string | null; address: string | null; city: string | null; phone: string | null; email: string | null; whatsappNumber: string | null; paymentTermsDays: number | null; legalName: string | null };
+export type PartyView = { id: string; code: string; name: string; isClient: boolean; isSupplier: boolean; status: string; gstin: string | null; stateCode: string | null; address: string | null; city: string | null; phone: string | null; email: string | null; whatsappNumber: string | null; paymentTermsDays: number | null; legalName: string | null; pincode: string | null; contactPerson: string | null; addresses: PartyAddress[] };
 
 export async function partiesById(orgId: string): Promise<Map<string, PartyView>> {
   const all = await loadAll(orgId, COL.parties);
   return new Map(
     [...all.values()].map((d) => [
       d.id,
-      { id: d.id, code: d.code, name: d.name, isClient: d.isClient === true, isSupplier: d.isSupplier === true, status: d.status ?? "ACTIVE", gstin: str(d.gstin), stateCode: str(d.stateCode), address: str(d.address), city: str(d.city), phone: str(d.phone), email: str(d.email), whatsappNumber: str(d.whatsappNumber), paymentTermsDays: typeof d.paymentTermsDays === "number" ? d.paymentTermsDays : null, legalName: str(d.legalName) },
+      { id: d.id, code: d.code, name: d.name, isClient: d.isClient === true, isSupplier: d.isSupplier === true, status: d.status ?? "ACTIVE", gstin: str(d.gstin), stateCode: str(d.stateCode), address: str(d.address), city: str(d.city), phone: str(d.phone), email: str(d.email), whatsappNumber: str(d.whatsappNumber), paymentTermsDays: typeof d.paymentTermsDays === "number" ? d.paymentTermsDays : null, legalName: str(d.legalName), pincode: str(d.pincode), contactPerson: str(d.contactPerson), addresses: addressesOf(d.addresses) },
     ]),
   );
 }
@@ -140,7 +141,7 @@ export async function locationsById(orgId: string): Promise<Map<string, Location
 }
 
 /** System location ids (WH-MAIN, TRANSIT, QC-HOLD), created once if missing (own small transaction). */
-export async function systemLocationsFs(orgId: string): Promise<{ WAREHOUSE: string; TRANSIT: string; QUARANTINE: string }> {
+export async function systemLocationsFs(orgId: string): Promise<{ WAREHOUSE: string; TRANSIT: string; QUARANTINE: string; DIRECT: string }> {
   await ensureSystemLocationsFs(orgId);
   const locs = [...(await locationsById(orgId)).values()];
   const byCode = (c: string) => {
@@ -148,7 +149,7 @@ export async function systemLocationsFs(orgId: string): Promise<{ WAREHOUSE: str
     if (!l) throw new Error(`System location ${c} missing`);
     return l.id;
   };
-  return { WAREHOUSE: byCode("WH-MAIN"), TRANSIT: byCode("TRANSIT"), QUARANTINE: byCode("QC-HOLD") };
+  return { WAREHOUSE: byCode("WH-MAIN"), TRANSIT: byCode("TRANSIT"), QUARANTINE: byCode("QC-HOLD"), DIRECT: byCode("DIRECT") };
 }
 
 /**

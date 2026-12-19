@@ -191,7 +191,7 @@ function snapshotOf(q: DocumentData): QuotationSnapshot {
     paymentTermsText: q.paymentTermsText ?? null,
     terms: q.terms ?? null,
     lines: [...((q.lines ?? []) as DocumentData[])].sort((a, b) => a.lineNo - b.lineNo).map((l) => ({ lineNo: l.lineNo, itemBrandId: l.itemBrandId ?? null, allowedItemBrandIds: allowedList(l), description: l.description, brand: l.brand ?? null, hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), taxable: dec.money(l.taxable), taxAmount: dec.money(l.taxAmount), total: dec.money(l.total) })),
-    milestones: [...((q.milestones ?? []) as DocumentData[])].sort((a, b) => a.sortOrder - b.sortOrder).map((m) => ({ label: m.label, basis: m.basis, percent: m.percent === null || m.percent === undefined ? null : dec.rate(m.percent), amount: dec.money(m.amount), trigger: m.trigger, dueDate: m.dueDate ?? null, days: m.days ?? null, note: m.note ?? null })),
+    milestones: [...((q.milestones ?? []) as DocumentData[])].sort((a, b) => a.sortOrder - b.sortOrder).map((m) => ({ label: m.label, basis: m.basis, percent: m.percent === null || m.percent === undefined ? null : dec.rate(m.percent), amount: dec.money(m.amount), trigger: m.trigger, dueDate: m.dueDate ?? null, days: m.days ?? null, note: m.note ?? null, scope: m.scope === "TOTAL" ? "TOTAL" : "PER_ITEM" })),
   } as unknown as QuotationSnapshot;
 }
 
@@ -283,7 +283,7 @@ export const convertToSalesOrder: Api["convertToSalesOrder"] = async (actor, id)
     if (q.convertedSoId) return { soId: q.convertedSoId as string, created: false };
     if (q.status !== "ACCEPTED") throw new ValidationError("Only an accepted quotation can be converted to a sales order.");
     const snapV = (q.acceptedSnapshot ?? snapshotOf(q)) as QuotationSnapshot;
-    const ms: MilestoneInput[] = snapV.milestones.map((m) => ({ label: m.label, basis: m.basis === "AMOUNT" ? "AMOUNT" : "PERCENT", value: m.basis === "AMOUNT" ? m.amount : (m.percent ?? "0"), trigger: m.trigger as MilestoneInput["trigger"], dueDate: m.dueDate, days: m.days, note: m.note }));
+    const ms: MilestoneInput[] = snapV.milestones.map((m) => ({ label: m.label, basis: m.basis === "AMOUNT" ? "AMOUNT" : "PERCENT", value: m.basis === "AMOUNT" ? m.amount : (m.percent ?? "0"), trigger: m.trigger as MilestoneInput["trigger"], dueDate: m.dueDate, days: m.days, note: m.note, scope: ((m as { scope?: string }).scope === "TOTAL" ? "TOTAL" : "PER_ITEM") as MilestoneInput["scope"] }));
     const so = await prepareSalesOrderCreate(
       tx,
       actor,

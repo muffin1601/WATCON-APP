@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { RelatedDocs } from "@/components/commercial/related-docs";
 import { DetailGrid, DocStatusBadge, Section } from "@/components/commercial/ui";
+import { AddressBlock } from "@/components/parties/address-block";
 import { ActivityTimeline } from "@/components/documents/activity-timeline";
 import { AttachmentsPanel } from "@/components/documents/attachments-panel";
 import { DocShare } from "@/components/documents/doc-share";
@@ -21,15 +22,22 @@ export const metadata: Metadata = { title: "Challan" };
 export default async function ChallanPage({ params }: PageProps<"/challans/[challanId]">) {
   const user = await requirePagePermission("grn.view");
   const { challanId } = await params;
-  const { challan: c, internal, can, podMissing } = await orNotFound(getChallan(user, challanId));
+  const { challan: c, internal, can, podMissing, supplierProofMissing } = await orNotFound(getChallan(user, challanId));
   const [files, activity] = await Promise.all([listAttachments(user, "challan", c.id), entityActivity(user, "challan", c.id)]);
   const to = c.toLocation?.name ?? c.party?.name ?? "—";
+  const fromLabel = c.direct ? `${c.supplier?.name ?? "Supplier"} (direct to site)` : (c.fromLocation?.name ?? "");
   const transit = c.lines.some((l) => l.inTransit !== "0");
-  const summary = `Delivery challan ${c.number} (${CHALLAN_TYPE_LABELS[c.type]})\n${c.fromLocation?.name ?? ""} → ${to}${c.vehicleNo ? `\nVehicle: ${c.vehicleNo}` : ""}${c.driverName ? `\nDriver: ${c.driverName}${c.driverPhone ? ` (${c.driverPhone})` : ""}` : ""}\n\n${c.lines.map((l) => `• ${l.itemBrand.item.name} (${l.itemBrand.brand.name}) – ${formatQty(l.quantity)} ${l.itemBrand.item.unit}`).join("\n")}`;
+  const summary = `Delivery challan ${c.number} (${CHALLAN_TYPE_LABELS[c.type]})\n${fromLabel} → ${to}${c.vehicleNo ? `\nVehicle: ${c.vehicleNo}` : ""}${c.driverName ? `\nDriver: ${c.driverName}${c.driverPhone ? ` (${c.driverPhone})` : ""}` : ""}\n\n${c.lines.map((l) => `• ${l.itemBrand.item.name} (${l.itemBrand.brand.name}) – ${formatQty(l.quantity)} ${l.itemBrand.item.unit}`).join("\n")}`;
 
   const step = (() => {
     switch (c.status) {
       case "DRAFT":
+        if (c.direct)
+          return supplierProofMissing ? (
+            <NextStep title="Draft — upload the supplier's delivery challan or invoice">This material goes straight from {c.supplier?.name ?? "the supplier"} to the client&apos;s site. Upload the supplier&apos;s delivery challan or invoice below (category “Delivery challan” or “Supplier invoice”). “Dispatch” unlocks once it is uploaded.</NextStep>
+          ) : (
+            <NextStep title="Draft — ready to dispatch">When the supplier dispatches, press “Dispatch”: the receipt against {c.po?.number ?? "the PO"} and the delivery to the client are recorded together. The material never enters a store.</NextStep>
+          );
         return <NextStep title="Draft — stock has not moved yet">Check the material and vehicle details, print the challan for the driver, then press “Dispatch” when the vehicle leaves.</NextStep>;
       case "DISPATCHED":
       case "PARTIALLY_RECEIVED":
@@ -39,7 +47,7 @@ export default async function ChallanPage({ params }: PageProps<"/challans/[chal
           </NextStep>
         ) : (
           podMissing ? (
-            <NextStep title="Dispatched — upload the proof of delivery">Upload the challan signed by the client (or other proof of delivery) under “Signed challan &amp; proof of delivery” below. “Confirm delivery” unlocks once it is uploaded.</NextStep>
+            <NextStep title="Dispatched — upload the proof of delivery">{c.direct ? "Upload the challan signed by the client at site (category “Signed challan”) below." : "Upload the challan signed by the client (or other proof of delivery) under “Signed challan & proof of delivery” below."} “Confirm delivery” unlocks once it is uploaded.</NextStep>
           ) : (
             <NextStep tone="info" title="Dispatched — confirm delivery">Proof of delivery is uploaded. Press “Confirm delivery” and enter who received it.</NextStep>
           )
@@ -76,7 +84,7 @@ export default async function ChallanPage({ params }: PageProps<"/challans/[chal
         }
         actions={
           <>
-            <ChallanActions id={c.id} version={c.version} can={can} internal={internal} />
+            <ChallanActions id={c.id} version={c.version} can={can} internal={internal} direct={c.direct} />
             <DocShare type="challan" id={c.id} summary={summary} phone={c.driverPhone} subject={`Delivery challan ${c.number}`} />
           </>
         }
@@ -87,8 +95,10 @@ export default async function ChallanPage({ params }: PageProps<"/challans/[chal
           <Section title="Route & transport">
             <DetailGrid
               items={[
-                { label: "From", value: c.fromLocation?.name },
+                { label: "From", value: c.direct ? <span>{c.supplier?.name ?? "Supplier"} <span className="text-muted-foreground">· direct to the client&apos;s site</span></span> : c.fromLocation?.name },
                 { label: "To", value: to },
+                ...(c.shipTo ? [{ label: "Consignee (ship to)", value: <AddressBlock a={c.shipTo} /> }] : []),
+                ...(c.billTo ? [{ label: "Bill to", value: <AddressBlock a={c.billTo} gstin /> }] : []),
                 { label: "Against", value: c.so ? <Link className="text-primary hover:underline" href={`/sales-orders/${c.so.id}`}>Sales order {c.so.number}</Link> : c.po ? <Link className="text-primary hover:underline" href={`/purchase-orders/${c.po.id}`}>PO {c.po.number}</Link> : "—" },
                 { label: "Dispatch date / expected", value: `${formatDate(c.dispatchDate)} → ${formatDate(c.expectedDate)}` },
                 { label: "Vehicle / transporter", value: [c.vehicleNo, c.transporter].filter(Boolean).join(" · ") || "—" },
@@ -145,10 +155,11 @@ export default async function ChallanPage({ params }: PageProps<"/challans/[chal
             docs={[
               ...(c.so ? [{ type: "Sales order", id: c.so.id, number: c.so.number, href: `/sales-orders/${c.so.id}` }] : []),
               ...(c.po ? [{ type: "Purchase order", id: c.po.id, number: c.po.number, href: `/purchase-orders/${c.po.id}` }] : []),
+              ...(c.directGrn ? [{ type: "Receipt (direct supply)", id: c.directGrn.id, number: c.directGrn.number, href: `/site-receipts/${c.directGrn.id}` }] : []),
               ...c.grns.map((g) => ({ type: "Site receipt", id: g.id, number: g.number, status: g.status, href: `/site-receipts/${g.id}`, meta: formatDate(g.receiptDate) })),
             ]}
           />
-          <AttachmentsPanel entityType="challan" entityId={c.id} data={files} currentUserId={user.id} title="Signed challan & proof of delivery" defaultCategory="SIGNED_CHALLAN" categories={["SIGNED_CHALLAN", "DELIVERY_CHALLAN", "MATERIAL_PHOTO", "DAMAGE_PHOTO", "SIGNATURE", "OTHER"]} />
+          <AttachmentsPanel entityType="challan" entityId={c.id} data={files} currentUserId={user.id} title={c.direct ? "Supplier's challan / invoice & client's signed challan" : "Signed challan & proof of delivery"} defaultCategory={c.direct && c.status === "DRAFT" ? "DELIVERY_CHALLAN" : "SIGNED_CHALLAN"} categories={c.direct ? ["DELIVERY_CHALLAN", "SUPPLIER_INVOICE", "SIGNED_CHALLAN", "MATERIAL_PHOTO", "DAMAGE_PHOTO", "SIGNATURE", "OTHER"] : ["SIGNED_CHALLAN", "DELIVERY_CHALLAN", "MATERIAL_PHOTO", "DAMAGE_PHOTO", "SIGNATURE", "OTHER"]} />
         </div>
       </div>
     </>

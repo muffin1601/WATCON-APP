@@ -20,7 +20,7 @@ import { taxModeFor } from "@/lib/money";
 import { newId } from "@/lib/utils";
 import { createClientPoAction, updateClientPoAction } from "@/modules/sales/actions";
 
-export type ClientOpt = { id: string; code: string; name: string; gstin: string | null; stateCode: string | null; paymentTermsDays: number | null; status: string };
+export type ClientOpt = { id: string; code: string; name: string; gstin: string | null; stateCode: string | null; paymentTermsDays: number | null; status: string; addresses?: import("@/modules/parties/addresses").PartyAddress[] };
 export type ProjectOpt = { id: string; code: string; name: string };
 type Milestone = { key: string; id?: string | null; name: string; percent: string; amount: string; dueDate: string };
 

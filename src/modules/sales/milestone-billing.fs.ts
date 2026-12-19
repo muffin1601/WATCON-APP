@@ -60,6 +60,10 @@ export const setSoMilestones: Api["setSoMilestones"] = async (actor, soId, input
   await adminDb().runTransaction(async (tx) => {
     const snap = await tx.get(ref(orgId, COL.salesOrders, soId));
     const so = snap.data()!;
+    // Bills match instalments to terms by id: once a running bill claims a term, the schedule is fixed.
+    const bills = await tx.get(col(orgId, COL.raBills).where("soId", "==", soId));
+    const claiming = bills.docs.filter((b) => b.get("status") !== "CANCELLED" && ((b.get("lines") ?? []) as DocumentData[]).some((l) => l.milestoneId));
+    if (claiming.length) throw new ValidationError(`The payment terms are already claimed on running bill ${claiming.map((b) => b.get("number")).join(", ")}, so they cannot change now. Cancel those bills first, or request an amendment for the order value.`);
     const rows = soMilestoneDocs(dec.money(so.total), data.milestones as MilestoneInput[]);
     tx.update(snap.ref, { milestones: rows, milestoneIds: rows.map((r) => r.id), updatedAt: nowTs() });
     auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "so.schedule_updated", entityType: "sales_order", entityId: soId, projectId: so.projectId, summary: `Set payment schedule on ${so.number}: ${rows.map((r) => `${r.label} ${r.basis === "PERCENT" ? `${dec.rate(r.percent)}%` : ""} ${formatINR(dec.money(r.amount))}`).join("; ") || "removed"}` });

@@ -11,6 +11,8 @@ export type PartyOption = {
     tdsSection: string | null;
     tdsRate: string | null;
     status: string;
+    /** Active billing / delivery addresses (clients only; empty for suppliers). */
+    addresses: import("./addresses").PartyAddress[];
 };
 
 export interface Api {
@@ -49,6 +51,8 @@ export interface Api {
   partyOptions(actor: Actor, kind: "client" | "supplier" | "any"): Promise<PartyOption[]>;
   getParty(actor: Actor, id: string): Promise<{
     creditLimit: string | null;
+    /** The client's address book, inactive addresses included. */
+    addresses: import("./addresses").PartyAddress[];
     tdsRate: string | null;
     capabilities: {
         canView: boolean;

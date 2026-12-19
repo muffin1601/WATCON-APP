@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { DEFAULT_CLIENT_MILESTONES, toInput, type MilestoneInput } from "@/modules/commercial/payment-terms";
 import { markMilestoneAchievedAction, setSoMilestonesAction } from "@/modules/sales/quotation-actions";
 
-export type BillingMilestone = { id: string; label: string; basis: string; percent: string | null; amount: string; trigger: string; triggerLabel: string; dueDate: string | null; days: number | null; note: string | null; achievedAt: string | null; eligible: string; eligibleReason: string; received: string; dueNow: string; state: string };
+export type BillingMilestone = { id: string; label: string; basis: string; percent: string | null; amount: string; trigger: string; triggerLabel: string; dueDate: string | null; days: number | null; note: string | null; scope?: string; achievedAt: string | null; eligible: string; eligibleReason: string; received: string; dueNow: string; state: string };
 export type Billing = { contractValue: string; eligible: string; received: string; dueNow: string; remaining: string; milestones: BillingMilestone[]; can: { editSchedule: boolean; markAchieved: boolean } };
 
 const COLORS = ["bg-sky-500", "bg-emerald-500", "bg-amber-500", "bg-violet-500", "bg-rose-500", "bg-teal-500"];
@@ -128,6 +128,7 @@ export function SoBilling({ soId, billing, savedTemplates }: { soId: string; bil
                         {m.triggerLabel}
                         {m.dueDate ? ` · ${m.dueDate}` : ""}
                         {m.days !== null ? ` · ${m.days} days` : ""}
+                        {m.scope === "TOTAL" ? " · billed on total" : " · billed per item"}
                       </span>
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{formatINR(m.amount)}</td>

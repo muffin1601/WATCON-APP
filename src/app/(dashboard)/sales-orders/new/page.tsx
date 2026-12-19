@@ -8,6 +8,7 @@ import { getCommercialSettings } from "@/modules/commercial/core";
 import { DEFAULT_CLIENT_MILESTONES } from "@/modules/commercial/payment-terms";
 import { itemBrandOptions } from "@/modules/inventory/locations";
 import { todayString } from "@/modules/inventory/serialize";
+import { defaultChoices } from "@/modules/parties/addresses";
 import { partyOptions } from "@/modules/parties/service";
 import { listProjectOptions } from "@/modules/projects/service";
 import { clientPoOptions } from "@/modules/sales/client-po";
@@ -30,6 +31,8 @@ export default async function NewSalesOrderPage({ searchParams }: PageProps<"/sa
     orderDate: todayString(),
     deliveryDate: "",
     deliveryAddress: pre.deliveryAddress,
+    billingMethod: "DELIVERY",
+    ...(pre.partyId ? defaultChoices(clients.find((c) => c.id === pre.partyId)) : { billToAddressId: null, shipToAddressId: null }),
     deliverySchedule: "",
     billingSchedule: "",
     paymentTerms: "",

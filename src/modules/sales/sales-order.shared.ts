@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { addMoney, divRound, fmtMoney, lineAmounts, money, toUnits } from "@/lib/money";
 import { dateString, optionalText, text, uuid } from "@/lib/validations/common";
+import { BILL_TO_REGISTERED, SHIP_TO_MANUAL } from "@/modules/parties/addresses";
 import { milestonesSchema } from "@/modules/commercial/payment-terms";
 import { gstRateField, optPct, projectIdField, qtyField, rateField } from "@/modules/commercial/pricing";
 import { optDate, optId } from "./shared";
@@ -55,8 +56,16 @@ export const extraDiscountSchema = z
   .nullable()
   .optional();
 
+/** Bill-to: a book address id or "REGISTERED"; ship-to: a book address id or "MANUAL" (typed delivery address). Omitted = client default. */
+const billToField = z.union([uuid, z.literal(BILL_TO_REGISTERED)]).optional();
+const shipToField = z.union([uuid, z.literal(SHIP_TO_MANUAL)]).optional();
+
 const headerFields = {
   extraDiscount: extraDiscountSchema,
+  billToAddressId: billToField,
+  shipToAddressId: shipToField,
+  /** What running bills claim: delivered value (DELIVERY, default) or payment-term instalments (TERMS). Omitted = unchanged. */
+  billingMethod: z.enum(["DELIVERY", "TERMS"]).optional(),
   deliveryDate: optDate,
   deliveryAddress: optionalText("Delivery address", 500),
   deliverySchedule: optionalText("Delivery schedule", 1000),

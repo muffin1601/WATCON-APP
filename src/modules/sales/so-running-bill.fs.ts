@@ -7,13 +7,15 @@ import { COL } from "@/lib/firebase/paths";
 import { allocateDocNumber, auditTx, claimUnique, col, newId, nowTs, ref } from "@/lib/firebase/store";
 import { addMoney, addQty, cmpMoney, cmpQty, divRound, fmtMoney, money, pctOf, qtyTimesRate, subMoney, subQty } from "@/lib/money";
 import { parseInput, requirePermission } from "@/modules/commercial/core";
-import { bump, pmRef, readPm, pmReceivedAtSite, pmReturned, requiredScopeFilter, DRIVING_SO, lineBrandIds } from "@/modules/commercial/core.fs";
+import { bump, partiesById, pmRef, readPm, pmReceivedAtSite, pmReturned, requiredScopeFilter, DRIVING_SO, lineBrandIds } from "@/modules/commercial/core.fs";
+import { registeredSnapshot, snapshotFrom } from "@/modules/parties/addresses";
 import { startOfToday } from "@/modules/tasks/rules";
 import { computeRaSettlement, readSettlementDocs } from "./ra-settlement.fs";
 import { RA_CERTIFIED, netRate } from "./shared";
 import type { Api } from "./so-running-bill.types";
 import { shortageCredit, soRunningBillSchema, totalPayable } from "./so-running-bill.shared";
 import type { SoLinePosition } from "./so-running-bill.types";
+import { ADVANCE_TRIGGERS, termClaims, termLineText, type BillingMethod, type TermClaim, type TermSo } from "./billing-terms";
 
 /**
  * Cumulative sales-order running bills on Firestore (same rules as so-running-bill.pg.ts).
@@ -98,6 +100,36 @@ async function readSo(tx: Rd, orgId: string, soId: string): Promise<D> {
   return { ...s.data()!, id: s.id };
 }
 
+/** Billing method of a stored order (older orders bill by delivery). */
+export const methodOf = (so: DocumentData): BillingMethod => (so.billingMethod === "TERMS" ? "TERMS" : "DELIVERY");
+
+/** Stored order → the payment-term engine's input. */
+function termSoOf(so: D): TermSo {
+  return {
+    total: m2(so.total),
+    lines: ((so.lines ?? []) as DocumentData[]).map((l) => ({ id: l.id as string, lineNo: l.lineNo as number, kind: l.kind as string, description: String(l.description ?? "").split("\n")[0]!.trim(), taxable: m2(l.taxable), quantity: q3(l.quantity), deliveredQty: q3(l.deliveredQty), gstRate: p2(l.gstRate) })),
+    milestones: [...((so.milestones ?? []) as DocumentData[])].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).map((m) => ({ id: m.id as string, label: m.label as string, basis: m.basis as string, percent: m.percent === null || m.percent === undefined ? null : dec.rate(m.percent), amount: m2(m.amount), trigger: m.trigger as string, scope: m.scope === "TOTAL" ? "TOTAL" : "PER_ITEM", achieved: !!m.achievedAt, dueDate: (m.dueDate ?? null) as string | null })),
+  };
+}
+
+const lineAmount = (b: D, l: DocumentData) => (certified(b.status) && l.certifiedAmount !== null && l.certifiedAmount !== undefined ? m2(l.certifiedAmount) : m2(l.claimedAmount));
+
+/**
+ * Payment-term instalments the order can claim on this bill. Payment-terms billing: every term as it falls due
+ * (all of what is left on a final bill). Delivery billing: only advance-type terms, and only before any delivered
+ * material has been billed (the advance bill) — later bills recover that advance instead.
+ */
+export function soTermClaims(so: D, bills: D[], opts: { excludeBillId?: string; final?: boolean }): TermClaim[] {
+  const live = bills.filter((b) => b.status !== "CANCELLED" && b.id !== opts.excludeBillId);
+  const claimed = new Map<string, string>();
+  for (const b of live) for (const l of (b.lines ?? []) as DocumentData[]) if (l.termKey) claimed.set(l.termKey, addMoney(claimed.get(l.termKey) ?? "0.00", lineAmount(b, l)));
+  const today = startOfToday().toISOString().slice(0, 10);
+  if (methodOf(so) === "TERMS") return termClaims(termSoOf(so), claimed, { today, final: opts.final });
+  const deliveryBilled = live.some((b) => ((b.lines ?? []) as DocumentData[]).some((l) => l.soLineId && (l.claimedQty ?? 0) > 0));
+  if (deliveryBilled) return [];
+  return termClaims(termSoOf(so), claimed, { today, only: (m) => ADVANCE_TRIGGERS.includes(m.trigger) });
+}
+
 /** Billing position of every SO line (Firestore). `tx` null = plain read. */
 export async function soBillingPositionFs(tx: Rd, orgId: string, soId: string, opts: { excludeRaBillId?: string } = {}) {
   const so = await readSo(tx, orgId, soId);
@@ -161,8 +193,6 @@ function advanceFor(so: D, receipts: D[], projectBills: D[], excludeBillId?: str
   return { received, available: max0m(subMoney(received, rec.get(so.id) ?? "0.00")) };
 }
 
-/** Payment-schedule triggers that are collected before the work: running bills take them back as advance. */
-const ADVANCE_TRIGGERS = ["ADVANCE", "ON_ORDER", "ON_DRAWINGS"];
 
 /** Previous bills, outstanding receivables and the advance still to recover for an order, excluding one bill. */
 export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], excludeBillId?: string) {
@@ -172,7 +202,18 @@ export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], ex
   const settlementDocs = await readSettlementDocs(tx, orgId, so.projectId);
   const settlement = computeRaSettlement(settlementDocs);
   const projectBills = docs(await getQ(tx, col(orgId, COL.raBills).where("projectId", "==", so.projectId)));
-  const advance = advanceFor(so, settlementDocs.receipts, projectBills, excludeBillId);
+  // Advance to recover. Payment-terms billing: none (the terms add up to the order value). Delivery billing with an
+  // advance BILL: what that bill claimed (before GST) less what later bills recovered. Otherwise: receipts marked
+  // as an advance (orders billed before advance bills existed).
+  const method = methodOf(so);
+  const advanceBilled = addMoney(Z, ...prev.flatMap((b) => ((b.lines ?? []) as DocumentData[]).filter((l) => l.termKey && ADVANCE_TRIGGERS.includes(l.termTrigger)).map((l) => lineAmount(b, l))));
+  const advanceMode: "NONE" | "BILLED" | "RECEIPTS" = method === "TERMS" ? "NONE" : cmpMoney(advanceBilled, Z) > 0 ? "BILLED" : "RECEIPTS";
+  const advance =
+    advanceMode === "NONE"
+      ? { received: "0.00", available: "0.00" }
+      : advanceMode === "BILLED"
+        ? { received: advanceBilled, available: max0m(subMoney(advanceBilled, addMoney(Z, ...prev.map((p) => m2(p.advanceRecovery))))) }
+        : advanceFor(so, settlementDocs.receipts, projectBills, excludeBillId);
   // Recovery % of this order's latest bill: the default for the next one. First bill: the order's advance share
   // from its payment schedule (e.g. 30% advance + 20% on drawings → 50%).
   const schedulePct = addMoney("0", ...((so.milestones ?? []) as D[]).filter((m) => ADVANCE_TRIGGERS.includes(m.trigger) && m.basis === "PERCENT").map((m) => Number(dec.rate(m.percent ?? 0)).toFixed(2)));
@@ -185,11 +226,29 @@ export async function soStatementFs(tx: Rd, orgId: string, so: D, bills: D[], ex
   const receivedToDate = addMoney(Z, ...[...settlement.bills.values()].filter((b) => b.soId === so.id).map((b) => b.paid), ...[...settlement.receipts.values()].filter((r) => r.soId === so.id).map((r) => r.free));
   // Ordinary client money settles running bills automatically (oldest first); receipts marked as an advance are
   // recovered on each bill instead (a % of the bill value), so they are never counted twice.
-  return { prev, previousValue, previousBilled, previousOutstanding, receivedToDate, advanceReceived: advance.received, advanceAvailable: advance.available, lastAdvancePct: defaultPct, hasFinal: prev.some((p) => p.isFinal), settlement };
+  return { prev, previousValue, previousBilled, previousOutstanding, receivedToDate, advanceReceived: advance.received, advanceAvailable: advance.available, advanceMode, method, lastAdvancePct: method === "TERMS" ? null : defaultPct, hasFinal: prev.some((p) => p.isFinal), settlement };
 }
 
-function deductions(o: { gross: string; gst: string; retentionPct: string; otherDeductions: string; advanceRecovery: string | null; advanceRecoveryPct?: string | null; advanceAvailable: string; advanceReceived: string; soTaxable: string; isFinal: boolean }) {
+/**
+ * Retention, advance recovery and the net amount of a bill. The advance is recovered from the delivered value on the
+ * bill (`recoveryBase`; payment-term instalments are not recovered from). When the advance was BILLED with GST, the
+ * recovered part also takes its GST off (`gstAdjust`): GST is then charged only on the value not already taxed on the
+ * advance bill. Returns the GST after that adjustment.
+ */
+function deductions(o: { gross: string; gst: string; retentionPct: string; otherDeductions: string; advanceRecovery: string | null; advanceRecoveryPct?: string | null; advanceAvailable: string; advanceReceived: string; soTaxable: string; isFinal: boolean; recoveryBase?: string; recoveryGst?: string; gstAdjust?: boolean; noRecovery?: boolean }) {
   const retention = pctOf(o.gross, o.retentionPct);
+  const base = o.recoveryBase ?? o.gross;
+  const res = recoverAdvance({ ...o, gross: base });
+  const advance = o.noRecovery || cmpMoney(base, Z) <= 0 ? "0.00" : res;
+  const advanceGst = o.gstAdjust && cmpMoney(advance, Z) > 0 && cmpMoney(base, Z) > 0 ? fmtMoney(divRound(money(advance) * money(o.recoveryGst ?? "0"), money(base))) : "0.00";
+  const gstNet = subMoney(o.gst, advanceGst);
+  const net = subMoney(subMoney(subMoney(addMoney(o.gross, gstNet), retention), advance), o.otherDeductions);
+  if (cmpMoney(net, Z) < 0) throw new ValidationError("Deductions exceed the bill value. Reduce the deductions.", { otherDeductions: "Too high." });
+  return { retention, advance, advanceGst, gst: gstNet, net };
+}
+
+/** Advance recovered on a bill of value `gross` (before GST). */
+function recoverAdvance(o: { gross: string; advanceRecovery: string | null; advanceRecoveryPct?: string | null; advanceAvailable: string; advanceReceived: string; soTaxable: string; isFinal: boolean }) {
   const capAvail = (v: string) => (cmpMoney(v, o.advanceAvailable) > 0 ? o.advanceAvailable : v);
   let advance: string;
   if (o.isFinal) {
@@ -209,9 +268,7 @@ function deductions(o: { gross: string; gst: string; retentionPct: string; other
   }
   // Never recover more than the bill's own value.
   if (cmpMoney(advance, o.gross) > 0) advance = o.gross;
-  const net = subMoney(subMoney(subMoney(addMoney(o.gross, o.gst), retention), advance), o.otherDeductions);
-  if (cmpMoney(net, Z) < 0) throw new ValidationError("Deductions exceed the bill value. Reduce the deductions.", { otherDeductions: "Too high." });
-  return { retention, advance, net };
+  return advance;
 }
 
 type Data = ReturnType<typeof soRunningBillSchema.parse>;
@@ -221,9 +278,12 @@ async function build(tx: Transaction, so: D, bills: D[], data: Data, excludeBill
   const pos = await positions(tx, orgId, so, bills, excludeBillId);
   const st = await soStatementFs(tx, orgId, so, bills, excludeBillId);
   if (st.hasFinal) throw new ValidationError("The final running bill for this sales order has already been raised.");
+  const method = methodOf(so);
   const overrides = new Map((data.lines ?? []).map((l) => [l.soLineId, l.claimedQty]));
   for (const id of overrides.keys()) if (!pos.some((p) => p.soLineId === id)) throw new ValidationError("A line does not belong to this sales order.");
-  const lines = pos.map((p, i) => {
+  // Payment-terms billing claims instalments only; delivered quantity is shown, never billed by quantity.
+  const qtyPos = method === "TERMS" ? [] : pos;
+  const lines = qtyPos.map((p, i) => {
     const def = p.kind === "MATERIAL" || data.isFinal ? p.billable : Z;
     const qty = overrides.get(p.soLineId) ?? def;
     if (cmpQty(qty, p.billable) > 0) {
@@ -233,15 +293,38 @@ async function build(tx: Transaction, so: D, bills: D[], data: Data, excludeBill
     return { soLineId: p.soLineId, contractQty: p.contractQty, prevCertifiedQty: p.billed, deliveredQty: p.delivered, rate: p.rate, gstRate: p.gstRate, claimedQty: qty, claimedAmount: qtyTimesRate(qty, p.rate) };
   });
   const current = lines.filter((l) => cmpQty(l.claimedQty, Z) > 0);
-  const credit = data.isFinal ? shortageCredit(pos) : { amount: "0.00", note: null as string | null };
-  if (!current.length && cmpMoney(credit.amount, Z) > 0) throw new ValidationError(`Nothing is left to bill, so there is no final bill to carry the shortage credit (${credit.amount}). ${credit.note} Raise a credit note for it from Credit / debit notes.`, { lines: "Nothing to bill." });
-  if (!current.length) throw new ValidationError("Nothing new to bill: no delivered material or service quantity is left unbilled on this sales order.", { lines: "Nothing to bill." });
+  // Payment-term instalments due now (all unless the user left some out).
+  const skip = new Set(data.skipTerms ?? []);
+  const terms = soTermClaims(so, bills, { excludeBillId, final: data.isFinal }).filter((t) => cmpMoney(t.claimable, Z) > 0 && !skip.has(t.key));
+  const credit = data.isFinal && method === "DELIVERY" ? shortageCredit(pos) : { amount: "0.00", note: null as string | null };
+  if (!current.length && !terms.length && cmpMoney(credit.amount, Z) > 0) throw new ValidationError(`Nothing is left to bill, so there is no final bill to carry the shortage credit (${credit.amount}). ${credit.note} Raise a credit note for it from Credit / debit notes.`, { lines: "Nothing to bill." });
+  if (!current.length && !terms.length) throw new ValidationError(method === "TERMS" ? "Nothing new to bill: no payment term has fallen due since the last bill. Terms fall due on approval (advance), as material is delivered, or when marked reached on the order." : "Nothing new to bill: no delivered material or service quantity is left unbilled on this sales order.", { lines: "Nothing to bill." });
   const kept = lines.filter((l) => cmpQty(l.claimedQty, Z) > 0 || cmpQty(l.prevCertifiedQty, Z) > 0);
-  const gross = addMoney(Z, ...current.map((l) => l.claimedAmount));
-  const gst = addMoney(Z, ...current.map((l) => pctOf(l.claimedAmount, l.gstRate)));
-  const amounts = deductions({ gross, gst, retentionPct: data.retentionPct, otherDeductions: data.otherDeductions, advanceRecovery: data.advanceRecovery, advanceRecoveryPct: data.advanceRecoveryPct, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable: m2(so.taxable), isFinal: data.isFinal });
-  return { lines: kept, gross, gst, amounts, st, credit };
+  const qtyGross = addMoney(Z, ...current.map((l) => l.claimedAmount));
+  const qtyGst = addMoney(Z, ...current.map((l) => pctOf(l.claimedAmount, l.gstRate)));
+  const termGross = addMoney(Z, ...terms.map((t) => t.claimable));
+  const termGst = addMoney(Z, ...terms.map((t) => pctOf(t.claimable, t.gstRate)));
+  const gross = addMoney(qtyGross, termGross);
+  const gstGross = addMoney(qtyGst, termGst);
+  // An advance claimed on this very bill is not recovered on it.
+  const claimsAdvance = terms.some((t) => ADVANCE_TRIGGERS.includes(t.trigger));
+  const amounts = deductions({ gross, gst: gstGross, retentionPct: data.retentionPct, otherDeductions: data.otherDeductions, advanceRecovery: data.advanceRecovery, advanceRecoveryPct: data.advanceRecoveryPct, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable: m2(so.taxable), isFinal: data.isFinal, recoveryBase: qtyGross, recoveryGst: qtyGst, gstAdjust: st.advanceMode === "BILLED", noRecovery: st.advanceMode === "NONE" || claimsAdvance });
+  return { lines: kept, terms, gross, gst: amounts.gst, amounts, st, credit, method };
 }
+
+/** A payment-term instalment as a bill line: one lot at the instalment's value (certifiable as a fraction of it). */
+export const termLineDoc = (t: TermClaim, id?: string) => ({
+  ...lineDoc({ soLineId: null, deliveredQty: Z, contractQty: "1", prevCertifiedQty: Z, rate: t.claimable, gstRate: t.gstRate, claimedQty: "1", claimedAmount: t.claimable }, id),
+  milestoneId: t.milestoneId,
+  termKey: t.key,
+  termLabel: t.label,
+  termTrigger: t.trigger,
+  termScope: t.scope,
+  termPct: t.pct,
+  termBase: enc.money(t.base),
+  termSoLineId: t.soLineId,
+  termText: termLineText(t),
+});
 
 export const lineDoc = (l: { soLineId: string | null; clientPoLineId?: string | null; deliveredQty: string; contractQty: string; prevCertifiedQty: string; rate: string; gstRate: string; claimedQty: string; claimedAmount: string; measurementRef?: string | null; remarks?: string | null }, id?: string) => ({
   id: id ?? newId(),
@@ -280,7 +363,7 @@ export const generateSoRunningBill: Api["generateSoRunningBill"] = async (actor,
     }
     const bills = docs(await tx.get(col(orgId, COL.raBills).where("soId", "==", so.id)));
     const draft = bills.find((b) => b.status === "DRAFT") ?? null;
-    const { lines, gross, gst, amounts, st, credit } = await build(tx, so, bills, data, draft?.id);
+    const { lines, terms, gross, gst, amounts, st, credit, method } = await build(tx, so, bills, data, draft?.id);
     const userNotes = data.deductionNotes?.replace(/\s*Shortage \/ damage credit[\s\S]*$/, "").trim() || null;
     const today = startOfToday().toISOString().slice(0, 10);
     const others = bills.filter((b) => b.status !== "CANCELLED" && b.id !== draft?.id).sort((a, b) => b.raNumber - a.raNumber);
@@ -289,16 +372,26 @@ export const generateSoRunningBill: Api["generateSoRunningBill"] = async (actor,
     const nextFrom = others.length ? plusDay(others[0]!.periodTo) : (so.orderDate as string);
     const periodFrom = data.periodFrom ?? draft?.periodFrom ?? (nextFrom > periodTo ? periodTo : nextFrom);
     if (periodTo < periodFrom) throw new ValidationError("The period ends before it starts.", { periodTo: "Before period start." });
+    // Bill-to / ship-to / place of supply come from the order and are frozen on the bill. Orders made before the
+    // address book have none: the client's registered address is copied as it is today.
+    const party = (await partiesById(orgId)).get(so.partyId);
+    const billTo = snapshotFrom(so.billTo) ?? (party ? registeredSnapshot(party) : null);
     const header = {
       billDate,
       periodFrom,
       periodTo,
       taxMode: so.taxMode ?? "INTRA",
+      billingMethod: method,
+      placeOfSupply: (so.placeOfSupply as string | undefined) ?? billTo?.stateCode ?? null,
+      billTo,
+      shipTo: snapshotFrom(so.shipTo),
       claimedAmount: enc.money(gross),
       retentionPct: enc.pct(data.retentionPct),
       retentionAmount: enc.money(amounts.retention),
       advanceRecovery: enc.money(amounts.advance),
-      advanceRecoveryPct: data.advanceRecoveryPct === null ? null : enc.pct(data.advanceRecoveryPct),
+      advanceRecoveryPct: data.advanceRecoveryPct === null || method === "TERMS" ? null : enc.pct(data.advanceRecoveryPct),
+      /** GST taken off with the advance recovered (the advance bill already charged it). */
+      advanceRecoveryGst: enc.money(amounts.advanceGst),
       otherDeductions: enc.money(data.otherDeductions),
       shortageCredit: enc.money(credit.amount),
       deductionNotes: [userNotes, credit.note].filter(Boolean).join(" ") || null,
@@ -311,7 +404,7 @@ export const generateSoRunningBill: Api["generateSoRunningBill"] = async (actor,
       previousOutstanding: enc.money(st.previousOutstanding),
       receivedToDate: enc.money(st.receivedToDate),
     };
-    const lineDocs = lines.map((l) => lineDoc(l));
+    const lineDocs = [...lines.map((l) => lineDoc(l)), ...terms.map((t) => termLineDoc(t))];
     if (draft) {
       tx.update(ref(orgId, COL.raBills, draft.id), { ...header, lines: lineDocs, ...bump() });
       auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "rabill.updated", entityType: "ra_bill", entityId: draft.id, projectId: so.projectId, summary: `Refreshed draft ${draft.number} (RA-${draft.raNumber}) on ${so.number}: this bill ₹${gross}, cumulative ₹${addMoney(st.previousValue, gross)}` });
@@ -356,13 +449,14 @@ export const generateSoRunningBill: Api["generateSoRunningBill"] = async (actor,
 };
 
 /** Certification amounts of a sales-order bill (READ phase done by the caller; pure). */
-export function certifySoAmounts(bill: { retentionPct: string; otherDeductions: string; advanceRecovery: string; advanceRecoveryPct?: string | null; isFinal: boolean }, st: SoStatementFs, soTaxable: string, certifiedLines: { amount: string; gstRate: string }[], otherDeductions: string) {
+export function certifySoAmounts(bill: { retentionPct: string; otherDeductions: string; advanceRecovery: string; advanceRecoveryPct?: string | null; isFinal: boolean }, st: SoStatementFs, soTaxable: string, certifiedLines: { amount: string; gstRate: string; term?: boolean; advanceTerm?: boolean }[], otherDeductions: string) {
   const gross = addMoney(Z, ...certifiedLines.map((c) => c.amount));
-  const gst = addMoney(Z, ...certifiedLines.map((c) => pctOf(c.amount, c.gstRate)));
+  const gstGross = addMoney(Z, ...certifiedLines.map((c) => pctOf(c.amount, c.gstRate)));
+  const qty = certifiedLines.filter((c) => !c.term);
   const keepAdvance = cmpMoney(bill.advanceRecovery, st.advanceAvailable) <= 0 ? bill.advanceRecovery : st.advanceAvailable;
   // A % recovery is re-worked on the certified value; a fixed ₹ recovery is kept (capped).
-  const amounts = deductions({ gross, gst, retentionPct: bill.retentionPct, otherDeductions, advanceRecovery: keepAdvance, advanceRecoveryPct: bill.advanceRecoveryPct ?? null, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable, isFinal: bill.isFinal });
-  return { gross, gst, amounts, statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate } };
+  const amounts = deductions({ gross, gst: gstGross, retentionPct: bill.retentionPct, otherDeductions, advanceRecovery: keepAdvance, advanceRecoveryPct: bill.advanceRecoveryPct ?? null, advanceAvailable: st.advanceAvailable, advanceReceived: st.advanceReceived, soTaxable, isFinal: bill.isFinal, recoveryBase: addMoney(Z, ...qty.map((c) => c.amount)), recoveryGst: addMoney(Z, ...qty.map((c) => pctOf(c.amount, c.gstRate))), gstAdjust: st.advanceMode === "BILLED", noRecovery: st.advanceMode === "NONE" || certifiedLines.some((c) => c.advanceTerm) });
+  return { gross, gst: amounts.gst, amounts, statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate } };
 }
 
 export const soRunningBillPreview: Api["soRunningBillPreview"] = async (actor, soId) => {
@@ -376,10 +470,15 @@ export const soRunningBillPreview: Api["soRunningBillPreview"] = async (actor, s
   const lines = await positions(null, orgId, so, bills, draft?.id);
   const st = await soStatementFs(null, orgId, so, bills, draft?.id);
   const credit = shortageCredit(lines);
+  const method = methodOf(so);
   return {
     draft: draft ? { id: draft.id, number: draft.number as string } : null,
+    method,
     lines,
-    statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate, advanceAvailable: st.advanceAvailable, advanceRecoveryPct: st.lastAdvancePct, hasFinal: st.hasFinal, finalShortageCredit: credit.amount, finalShortageNote: credit.note },
+    /** Payment-term instalments: due now, and (final bill) everything left. */
+    terms: soTermClaims(so, bills, { excludeBillId: draft?.id }),
+    finalTerms: method === "TERMS" ? soTermClaims(so, bills, { excludeBillId: draft?.id, final: true }) : [],
+    statement: { previousValue: st.previousValue, previousBilled: st.previousBilled, previousOutstanding: st.previousOutstanding, receivedToDate: st.receivedToDate, advanceAvailable: st.advanceAvailable, advanceMode: st.advanceMode, advanceRecoveryPct: st.lastAdvancePct, hasFinal: st.hasFinal, finalShortageCredit: method === "TERMS" ? "0.00" : credit.amount, finalShortageNote: method === "TERMS" ? null : credit.note },
     previousBills: st.prev.map((p) => ({ id: p.id, number: p.number as string, raNumber: p.raNumber as number, status: p.status as string, billDate: new Date(`${p.billDate}T00:00:00Z`).toISOString(), netPayable: m2(p.netPayable) })),
   } as unknown as Awaited<ReturnType<Api["soRunningBillPreview"]>>;
 };

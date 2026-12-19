@@ -15,6 +15,7 @@ export type AttachmentView = {
     description: string | null;
     version: number;
     verificationStatus: "PENDING" | "VERIFIED" | "REJECTED";
+    locked?: boolean;
     verificationNote: string | null;
     verifiedBy: string | null;
     verifiedAt: string | null;

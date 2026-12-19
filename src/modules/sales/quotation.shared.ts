@@ -54,7 +54,7 @@ export function formValues(q: ScopedQuotation) {
     terms: q.terms,
     notes: q.notes,
     lines: q.lines.sort((a, b) => a.lineNo - b.lineNo).map((l) => ({ itemBrandId: l.itemBrandId, allowedItemBrandIds: l.allowedItemBrandIds, description: l.description, brand: l.brand, hsnSac: l.hsnSac, unit: l.unit, quantity: dec3(l.quantity), rate: dec4(l.rate), discountPct: dec2(l.discountPct), gstRate: dec2(l.gstRate) })),
-    milestones: q.milestones.map((m) => ({ label: m.label, basis: m.basis as "PERCENT" | "AMOUNT", value: m.basis === "AMOUNT" ? dec2(m.amount) : (m.percent?.toFixed(4).replace(/\.?0+$/, "") ?? "0"), trigger: m.trigger as MilestoneInput["trigger"], dueDate: m.dueDate?.toISOString().slice(0, 10) ?? null, days: m.days, note: m.note })),
+    milestones: q.milestones.map((m) => ({ label: m.label, basis: m.basis as "PERCENT" | "AMOUNT", value: m.basis === "AMOUNT" ? dec2(m.amount) : (m.percent?.toFixed(4).replace(/\.?0+$/, "") ?? "0"), trigger: m.trigger as MilestoneInput["trigger"], dueDate: m.dueDate?.toISOString().slice(0, 10) ?? null, days: m.days, note: m.note, scope: ((m as { scope?: string }).scope === "TOTAL" ? "TOTAL" : "PER_ITEM") as MilestoneInput["scope"] })),
   };
 }
 

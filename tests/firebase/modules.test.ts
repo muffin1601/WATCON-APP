@@ -234,9 +234,10 @@ describe.skipIf(!hasEmulators)("Firestore modules (emulator)", async () => {
 
     it("system locations, warehouse / site locations, one site store per project", async () => {
       const opts = await locations.listLocationOptions(sa);
-      expect(opts.map((l) => l.code)).toEqual(["WH-MAIN", "TRANSIT", "QC-HOLD"]);
+      // "Direct supply" (supplier → client site) is a pass-through location: its balance is always zero.
+      expect(opts.map((l) => l.code)).toEqual(["WH-MAIN", "DIRECT", "TRANSIT", "QC-HOLD"]);
       await locations.listLocationOptions(sa); // idempotent
-      expect((await locations.listLocations(sa)).length).toBe(3);
+      expect((await locations.listLocations(sa)).length).toBe(4);
       const wh = await locations.createLocation(sa, { name: "Head Office Store", type: "WAREHOUSE", address: "Pune" });
       const p = await projects.createProject(sa, projectInput("Site Z"));
       await locations.createLocation(sa, { name: "Site Z store", type: "SITE", projectId: p.id });

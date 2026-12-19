@@ -86,6 +86,11 @@ export interface Api {
             address: string | null;
             gstin: string | null;
         } | null;
+        shipTo: import("@/modules/parties/addresses").AddressSnapshot | null;
+        billTo: import("@/modules/parties/addresses").AddressSnapshot | null;
+        direct: boolean;
+        supplier: { id: string; name: string; address: string | null; city: string | null; gstin: string | null; stateCode: string | null } | null;
+        directGrn: { id: string; number: string } | null;
         createdBy: {
             fullName: string;
         };
@@ -150,6 +155,8 @@ export interface Api {
     internal: boolean;
     /** Client delivery waiting for its signed challan / POD before it can be confirmed. */
     podMissing: boolean;
+    /** Direct supply draft without the supplier's delivery challan / invoice (needed to dispatch). */
+    supplierProofMissing: boolean;
     can: {
         dispatch: boolean;
         cancel: boolean;
@@ -234,6 +241,8 @@ export interface Api {
         id: string;
         projectId: string | null;
         partyId: string;
+        /** Item–brands still to be received on the PO (direct-from-supplier challans deliver within these). */
+        lines: { itemBrandId: string; pending: string }[];
     }[];
     sos: {
         id: string;

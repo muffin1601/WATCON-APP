@@ -5,6 +5,7 @@ import { clientAccount, soBillingLists } from "@/modules/sales/client-account";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { RelatedDocs } from "@/components/commercial/related-docs";
+import { AddressBlock } from "@/components/parties/address-block";
 import { DetailGrid, DocStatusBadge, Money, ProgressSegments, Section } from "@/components/commercial/ui";
 import { ActivityTimeline } from "@/components/documents/activity-timeline";
 import { AttachmentsPanel } from "@/components/documents/attachments-panel";
@@ -155,12 +156,15 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
             <DetailGrid
               items={[
                 { label: "Client", value: <Link className="hover:underline" href={`/parties/${so.party.id}`}>{so.party.name}</Link> },
-                { label: "GSTIN / state", value: `${so.party.gstin ?? "Unregistered"} · ${stateName(so.party.stateCode)}` },
-                { label: "Tax", value: intra ? "CGST + SGST" : "IGST (inter-state)" },
+                // The GSTIN the order is billed to (its state decides the tax): the bill-to, else the registered one.
+                { label: "Billing GSTIN / state", value: `${(so.billTo ? so.billTo.gstin : so.party.gstin) ?? "Unregistered"} · ${stateName(so.billTo?.stateCode ?? so.party.stateCode)}` },
+                { label: "Tax", value: `${intra ? "CGST + SGST" : "IGST (inter-state)"}${so.placeOfSupply ? ` · place of supply ${stateName(so.placeOfSupply)}` : ""}` },
                 { label: "Project", value: <Link className="hover:underline" href={`/projects/${so.project.id}`}>{so.project.code} – {so.project.name}</Link> },
                 ...(so.clientPo ? [{ label: "Client PO (optional)", value: <Link className="hover:underline" href={`/client-pos/${so.clientPo.id}`}>{so.clientPo.number} · {so.clientPo.clientPoNumber}</Link> }] : []),
                 { label: "Order date / deliver by", value: `${formatDate(so.orderDate)} → ${formatDate(so.deliveryDate)}` },
-                { label: "Delivery address", value: so.deliveryAddress },
+                { label: "Bill to", value: so.billTo ? <AddressBlock a={so.billTo} gstin /> : <span className="text-muted-foreground">Registered address</span> },
+                { label: "Ship to", value: so.shipTo ? <AddressBlock a={so.shipTo} /> : so.deliveryAddress },
+                { label: "Running bills claim", value: so.billingMethod === "TERMS" ? "Payment milestones (each as it falls due)" : "Delivered (challan) value; advance on the first bill" },
                 { label: "Delivery schedule", value: so.deliverySchedule },
                 { label: "Billing schedule", value: so.billingSchedule },
                 { label: "Payment terms", value: so.paymentTerms },
@@ -288,3 +292,4 @@ export default async function SalesOrderPage({ params }: PageProps<"/sales-order
     </>
   );
 }
+

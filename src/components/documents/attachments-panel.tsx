@@ -398,7 +398,7 @@ export function AttachmentsPanel({ entityType, entityId, data, currentUserId, ti
                     </FormDialog>
                   )}
                   {data.canVerify && <VerifyButtons item={a} ownUpload={data.enforceSegregation && a.uploadedById === currentUserId} />}
-                  {data.canDelete && a.verificationStatus !== "VERIFIED" && <DeleteButton item={a} />}
+                  {data.canDelete && !a.locked && a.verificationStatus !== "VERIFIED" && <DeleteButton item={a} />}
                 </div>
               </li>
             );

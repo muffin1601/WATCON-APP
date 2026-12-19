@@ -1,10 +1,12 @@
 import "server-only";
+import { snapshotFrom, type AddressSnapshot } from "@/modules/parties/addresses";
 import { FieldValue, type DocumentData, type Transaction } from "firebase-admin/firestore";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import { adminDb } from "@/lib/firebase/admin";
 import { lockAttachmentsInTx } from "@/lib/firebase/attachments";
 
 import { auditTx, col, newId, nowTs, ref } from "@/lib/firebase/store";
+import { unitRate } from "@/lib/money";
 import { DOC_TYPES, fiscalYearOf, formatDocNumber, type DocType } from "@/lib/doc-numbering";
 import { COL, ids } from "@/lib/firebase/paths";
 import { can, type Actor } from "@/lib/permissions/definitions";
@@ -14,7 +16,11 @@ import {
   assertProjectUsableFs,
   assertTransition,
   assertWithinAuthority,
+  getCommercialSettingsFs,
+  isOpenForReceipt,
   lineBrandIds,
+  m2,
+  poReceiptStatus,
   dec,
   enc,
   ensureSiteLocationFs,
@@ -46,6 +52,10 @@ import { addDelta, assertProofStored, dateOf, dateReq, mergeDeltas, proofFiles, 
  *    engine); the destination's receipt (GRN) moves transit → destination; leftovers are closed by
  *    returning them to the source or writing them off (owner).
  *  External (RETURN_TO_SUPPLIER, CLIENT_DELIVERY): dispatch deducts stock; delivery is confirmed with proof.
+ *  Direct from supplier (CLIENT_DELIVERY + `direct`): the supplier ships straight to the client's site. Dispatch
+ *    needs the supplier's delivery challan / invoice on the challan and, in ONE transaction, posts a receipt
+ *    (GRN, `directChallanId`) against the PO into the "Direct supply" location and delivers it to the client from
+ *    there (balance stays zero). Supplier bills match that receipt as usual; the SO counts the delivery.
  * A site issue must stay within the confirmed Sales Order (drafts count). Each leg posts once
  * (deterministic idempotency keys); a repeated tap with the same clientKey returns the same challan.
  *
@@ -72,12 +82,33 @@ async function prepareDocNumber(tx: Transaction, orgId: string, docType: DocType
 }
 type ChallanData = ReturnType<typeof challanSchema.parse>;
 
+/** Quantity still to be received on a PO line (stored integers). */
+const pendingOnPo = (l: DocumentData) => Math.max(0, (l.quantity ?? 0) - (l.acceptedQty ?? 0));
+
+/** A direct-supply PO: open for receipt, and for the delivery's project (or a general PO). */
+async function assertDirectPo(orgId: string, po: DocumentData, projectId: string | null) {
+  const settings = await getCommercialSettingsFs(orgId);
+  if (!isOpenForReceipt(po.status, settings.allowReceiptOnUnapprovedPo)) throw new ValidationError(`${po.number} is ${String(po.status).toLowerCase().replace(/_/g, " ")}; material can only be received against approved, open purchase orders.`, { poId: "PO not open." });
+  if (po.projectId && projectId && po.projectId !== projectId) throw new ValidationError(`${po.number} belongs to another project.`, { poId: "PO of another project." });
+}
+
+/** Supplier's delivery document on a direct challan (needed to dispatch: it is the receipt's proof). */
+async function supplierProof(tx: Transaction | null, orgId: string, challanId: string) {
+  return (await proofFiles(tx, orgId, "challan", challanId)).filter((f) => ["DELIVERY_CHALLAN", "SUPPLIER_INVOICE"].includes(f.category));
+}
+
 /** Validation that needs no transaction (locations / parties are cached masters). */
 async function validateStatic(actor: Actor, d: ChallanData) {
   const orgId = actor.organizationId;
+  if (d.direct) {
+    if (d.type !== "CLIENT_DELIVERY") throw new ValidationError("Only a client delivery can come directly from the supplier.");
+    if (!d.poId) throw new ValidationError("Choose the supplier's purchase order for this direct delivery.", { poId: "Choose the PO." });
+    d.fromLocationId = (await systemLocationsFs(orgId)).DIRECT;
+  }
+  if (!d.fromLocationId) throw new ValidationError("Choose where the material is dispatched from.", { fromLocationId: "Required." });
   const [locs, parties] = await Promise.all([locationsById(orgId), partiesById(orgId)]);
   const from = locs.get(d.fromLocationId);
-  if (!from || from.status !== "ACTIVE" || !["WAREHOUSE", "SITE"].includes(from.type)) throw new ValidationError("Choose an active warehouse or site to dispatch from.", { fromLocationId: "Invalid source." });
+  if (!from || from.status !== "ACTIVE" || (!d.direct && !["WAREHOUSE", "SITE"].includes(from.type))) throw new ValidationError("Choose an active warehouse or site to dispatch from.", { fromLocationId: "Invalid source." });
   const toRaw = d.toLocationId ? locs.get(d.toLocationId) : undefined;
   const to = toRaw && toRaw.status === "ACTIVE" ? toRaw : null;
   let projectId = d.projectId;
@@ -130,6 +161,8 @@ async function validateStatic(actor: Actor, d: ChallanData) {
 async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: Awaited<ReturnType<typeof validateStatic>>, extra: { clientKey?: string | null }): Promise<{ id: string; doc: DocumentData; write: () => void }> {
   const orgId = actor.organizationId;
   let { projectId, partyId } = v;
+  // Client deliveries: the order's ship-to (consignee) and bill-to, frozen on the challan.
+  let addresses: { shipTo: AddressSnapshot | null; billTo: AddressSnapshot | null } = { shipTo: null, billTo: null };
   if (d.soId) {
     const so = (await tx.get(ref(orgId, COL.salesOrders, d.soId))).data();
     if (!so || !["APPROVED", "PARTIALLY_FULFILLED"].includes(so.status)) throw new ValidationError("Deliveries can only be made against an approved sales order.", { soId: "Not approved." });
@@ -144,6 +177,7 @@ async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: A
     });
     partyId = so.partyId;
     projectId = so.projectId;
+    addresses = { shipTo: snapshotFrom(so.shipTo), billTo: snapshotFrom(so.billTo) };
   } else if (d.lines.some((l) => l.soLineId)) {
     // Site issue traced to sales-order lines: each must be the same material on an order of this project.
     const sos = d.projectId ? await tx.get(col(orgId, COL.salesOrders).where("projectId", "==", d.projectId)) : null;
@@ -154,7 +188,20 @@ async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: A
       if (!x || !lineBrandIds(x).includes(l.itemBrandId)) throw new ValidationError("Line does not match a sales order of this project (item or brand not allowed on that line).", { [`lines.${i}.soLineId`]: "Mismatch." });
     });
   }
-  if (d.poId) {
+  let supplier: { id: string; name: string | null } | null = null;
+  if (d.direct) {
+    const po = (await tx.get(ref(orgId, COL.purchaseOrders, d.poId!))).data();
+    if (!po) throw new ValidationError("Purchase order not found.", { poId: "Not found." });
+    await assertDirectPo(orgId, po, projectId);
+    const poLines = (po.lines ?? []) as DocumentData[];
+    d.lines.forEach((l, i) => {
+      const pl = l.poLineId ? poLines.find((x) => x.id === l.poLineId && x.itemBrandId === l.itemBrandId) : poLines.find((x) => x.itemBrandId === l.itemBrandId && pendingOnPo(x) > 0) ?? poLines.find((x) => x.itemBrandId === l.itemBrandId);
+      if (!pl) throw new ValidationError(`This material (in this brand) is not on ${po.number}.`, { [`lines.${i}.itemBrandId`]: "Not on the PO." });
+      if (enc.qty(l.quantity) > pendingOnPo(pl)) throw new ValidationError(`Line ${i + 1}: only ${dec.qty(pendingOnPo(pl))} is still to be received on ${po.number}.`, { [`lines.${i}.quantity`]: `Max ${dec.qty(pendingOnPo(pl))}.` });
+      l.poLineId = pl.id;
+    });
+    supplier = { id: po.partyId as string, name: v.parties.get(po.partyId)?.name ?? null };
+  } else if (d.poId) {
     const po = (await tx.get(ref(orgId, COL.purchaseOrders, d.poId))).data();
     if (!po || po.partyId !== partyId) throw new ValidationError("The PO must be with the same supplier.", { poId: "Mismatch." });
     const poLines = (po.lines ?? []) as DocumentData[];
@@ -187,6 +234,11 @@ async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: A
     partyName: partyId ? (v.parties.get(partyId)?.name ?? null) : null,
     poId: d.poId,
     soId: d.soId,
+    ...(d.type === "CLIENT_DELIVERY" ? addresses : {}),
+    direct: !!d.direct,
+    supplierId: supplier?.id ?? null,
+    supplierName: supplier?.name ?? null,
+    directGrnId: null,
     dispatchDate: d.dispatchDate,
     expectedDate: d.expectedDate,
     deliveredDate: null,
@@ -223,6 +275,90 @@ async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: A
 }
 
 /**
+ * READ phase of the receipt half of a direct-supply dispatch: the supplier's delivery document (proof), the PO
+ * (locked; over-receipt re-checked with the receipt tolerance) and the receipt number. `receive` queues each line's
+ * stock IN and PO counters; `write` creates the POSTED receipt, updates the PO and locks the proof.
+ */
+async function prepareDirectReceipt(tx: Transaction, actor: Actor, c: Doc) {
+  const orgId = actor.organizationId;
+  const files = await supplierProof(tx, orgId, c.id);
+  if (!files.length) throw new ValidationError("Upload the supplier's delivery challan or invoice on this challan first: it is the proof of the receipt against the PO.", { proof: "Supplier's delivery challan / invoice required." });
+  const poSnap = await tx.get(ref(orgId, COL.purchaseOrders, c.poId));
+  const po = poSnap.data();
+  if (!po) throw new ValidationError("The purchase order of this challan no longer exists.");
+  await assertDirectPo(orgId, po, c.projectId ?? null);
+  const settings = await getCommercialSettingsFs(orgId);
+  const tolerance = enc.pct(settings.receiptTolerancePct);
+  const poLines = ((po.lines ?? []) as DocumentData[]).map((l) => ({ ...l }));
+  const today = startOfToday();
+  const receiptDate = (c.dispatchDate as string | null) ?? today.toISOString().slice(0, 10);
+  const { number, write: writeNumber } = await prepareDocNumber(tx, orgId, "GRN", toDbDate(receiptDate)!);
+  const grnId = newId();
+  const grnLines: DocumentData[] = [];
+  const now = nowTs();
+  return {
+    grnId,
+    receive(l: DocumentData, stock: StockPosting, base: { itemBrandId: string; projectId: string | null; txnDate: Date; quantity: string }) {
+      const pl = poLines.find((x) => x.id === l.poLineId);
+      if (!pl || pl.itemBrandId !== l.itemBrandId) throw new ValidationError(`Line ${l.lineNo}: the PO line no longer matches this material.`);
+      const allowed = (pl.quantity ?? 0) + Math.round(((pl.quantity ?? 0) * tolerance) / 10000);
+      const expected = pendingOnPo(pl);
+      if ((pl.acceptedQty ?? 0) + (l.quantity ?? 0) > allowed) throw new ValidationError(`Line ${l.lineNo}: ${q3(l.quantity)} is more than is still to be received on ${po.number} (${dec.qty(expected)}). Another receipt may have been posted first — edit this challan.`, { [`lines.${l.lineNo - 1}.quantity`]: `Max ${dec.qty(expected)}.` });
+      pl.receivedQty = (pl.receivedQty ?? 0) + (l.quantity ?? 0);
+      pl.acceptedQty = (pl.acceptedQty ?? 0) + (l.quantity ?? 0);
+      const unitCost = unitRate(m2(pl.taxable), q3(pl.quantity));
+      const lineId = newId();
+      // Expected = what this challan delivers: what is left on the PO stays open there, it is not a shortage.
+      grnLines.push({ id: lineId, lineNo: grnLines.length + 1, poLineId: pl.id, challanLineId: l.id, itemBrandId: l.itemBrandId, itemId: l.itemId ?? pl.itemId ?? null, expectedQty: l.quantity, receivedQty: l.quantity, acceptedQty: l.quantity, damagedQty: 0, rejectedQty: 0, unitCost: enc.rate(unitCost), billedQty: 0, remarks: null });
+      stock.move({ ...base, locationId: c.fromLocationId, type: "RECEIPT", direction: "IN", reference: `${number} / ${po.number}`, unitCost, idempotencyKey: `grn:${grnId}:${lineId}`, sourceType: "grn", sourceId: grnId });
+    },
+    write() {
+      writeNumber();
+      const status = poReceiptStatus({ ...po, lines: poLines });
+      tx.update(poSnap.ref, { lines: poLines, status, ...(status !== po.status ? { version: FieldValue.increment(1) } : {}), updatedAt: now });
+      tx.create(ref(orgId, COL.grns, grnId), {
+        organizationId: orgId,
+        number,
+        poId: c.poId,
+        challanId: null,
+        /** Posted by a direct-supply client challan (supplier → client site); reversed only through that challan. */
+        directChallanId: c.id,
+        projectId: c.projectId ?? null,
+        projectCode: c.projectCode ?? null,
+        locationId: c.fromLocationId,
+        partyId: po.partyId,
+        partyName: c.supplierName ?? null,
+        sourceNumber: po.number,
+        receiptDate,
+        supplierChallanNo: null,
+        supplierInvoiceNo: null,
+        vehicleNo: c.vehicleNo ?? null,
+        receivedByName: c.receiverName ?? null,
+        remarks: `Delivered by the supplier directly to the client's site on challan ${c.number}.`,
+        latitude: null,
+        longitude: null,
+        clientKey: null,
+        status: "POSTED",
+        statusNote: null,
+        version: 1,
+        createdById: actor.id,
+        submittedById: actor.id,
+        submittedAt: now,
+        postedById: actor.id,
+        postedAt: now,
+        reversedById: null,
+        reversedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        lines: grnLines,
+      });
+      lockAttachmentsInTx(tx, orgId, files.map((f) => f.id));
+      auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "grn.posted", entityType: "grn", entityId: grnId, projectId: c.projectId ?? null, summary: `Posted receipt ${number} against ${po.number}: direct supply to the client's site on challan ${c.number}` });
+    },
+  };
+}
+
+/**
  * READ phase of dispatch for a challan doc (draft read in this tx, or created in this tx). Queues stock
  * legs, reads PO / SO lines, prepares the engine + delivery refresh; returns the WRITE phase.
  */
@@ -238,9 +374,10 @@ async function prepareDispatch(tx: Transaction, actor: Actor, c: Doc, opts: { cr
   const lines = (c.lines ?? []) as DocumentData[];
   let po: { ref: FirebaseFirestore.DocumentReference; lines: DocumentData[] } | null = null;
   let so: DocumentData | null = null;
+  const direct = c.direct ? await prepareDirectReceipt(tx, actor, c) : null;
   if (!internal) {
     const poIds = [...new Set(lines.map((l) => l.poLineId).filter(Boolean))];
-    if (poIds.length && c.poId) {
+    if (poIds.length && c.poId && !c.direct) {
       const s = await tx.get(ref(orgId, COL.purchaseOrders, c.poId));
       po = { ref: s.ref, lines: ((s.get("lines") ?? []) as DocumentData[]).map((l) => ({ ...l })) };
     }
@@ -253,6 +390,8 @@ async function prepareDispatch(tx: Transaction, actor: Actor, c: Doc, opts: { cr
       stock.move({ ...base, locationId: sys.TRANSIT, type: "TRANSFER_IN", direction: "IN", idempotencyKey: `challan:${c.id}:${l.id}:transit` });
       if (c.toProjectId) addDelta(docDeltas, c.toProjectId, l.itemBrandId, { challan: { draft: -(l.quantity ?? 0), sent: l.quantity ?? 0 }, traced: l.soLineId ? { [l.soLineId]: l.quantity ?? 0 } : {} });
     } else {
+      // Direct supply: received against the PO into the "Direct supply" location first, then delivered from it.
+      if (direct) direct.receive(l, stock, base);
       stock.move({ ...base, locationId: c.fromLocationId, type: c.type === "RETURN_TO_SUPPLIER" ? "RETURN_TO_SUPPLIER" : "CLIENT_DELIVERY", direction: "OUT", idempotencyKey: `challan:${c.id}:${l.id}:out` });
       if (l.poLineId && po) {
         const pl = po.lines.find((x) => x.id === l.poLineId);
@@ -268,13 +407,14 @@ async function prepareDispatch(tx: Transaction, actor: Actor, c: Doc, opts: { cr
     }
   }
   if (po) writes.push(() => tx.update(po!.ref, { lines: po!.lines, updatedAt: now }));
+  if (direct) writes.push(direct.write);
   await stock.prepare();
   const locs = await locationsById(orgId);
   const projectIds = [c.projectId ?? null, so?.projectId ?? null, c.toProjectId ?? null, locs.get(c.fromLocationId)?.projectId ?? null];
   const commitDelivery = await prepareDeliveryRefresh(tx, orgId, actor.id, projectIds, mergeDeltas(stock.flows, docDeltas));
   return () => {
     if (opts.createdNow) tx.update(ref(orgId, COL.challans, c.id), { status: "DISPATCHED", dispatchedById: actor.id, dispatchedAt: now, dispatchDate: c.dispatchDate ?? today.toISOString().slice(0, 10), version: FieldValue.increment(1), updatedAt: now });
-    else tx.update(ref(orgId, COL.challans, c.id), { status: "DISPATCHED", dispatchedById: actor.id, dispatchedAt: now, dispatchDate: c.dispatchDate ?? today.toISOString().slice(0, 10), version: FieldValue.increment(1), updatedAt: now });
+    else tx.update(ref(orgId, COL.challans, c.id), { status: "DISPATCHED", dispatchedById: actor.id, dispatchedAt: now, dispatchDate: c.dispatchDate ?? today.toISOString().slice(0, 10), ...(direct ? { directGrnId: direct.grnId } : {}), version: FieldValue.increment(1), updatedAt: now });
     for (const w of writes) w();
     for (const [k, d] of docDeltas) {
       const [p, ib] = k.split("__") as [string, string];
@@ -325,9 +465,12 @@ async function loadChallan(actor: Actor, id: string): Promise<Doc> {
   return { ...s.data()!, id: s.id };
 }
 
-/** Signed challan / proof of delivery uploaded on the challan. */
-async function deliveryProof(tx: Transaction | null, orgId: string, challanId: string) {
-  return (await proofFiles(tx, orgId, "challan", challanId)).filter((f) => ["SIGNED_CHALLAN", "DELIVERY_CHALLAN"].includes(f.category));
+/**
+ * Signed challan / proof of delivery uploaded on the challan. On a direct challan the supplier's delivery challan is
+ * also uploaded (as the receipt proof), so only the client's signed challan counts there.
+ */
+async function deliveryProof(tx: Transaction | null, orgId: string, challanId: string, direct = false) {
+  return (await proofFiles(tx, orgId, "challan", challanId)).filter((f) => (direct ? ["SIGNED_CHALLAN"] : ["SIGNED_CHALLAN", "DELIVERY_CHALLAN"]).includes(f.category));
 }
 
 export const challanAction: Api["challanAction"] = async (actor, id, action, opts) => {
@@ -360,12 +503,12 @@ export const challanAction: Api["challanAction"] = async (actor, id, action, opt
   if (action === "deliver") {
     if (INTERNAL.includes(c.type)) throw new ValidationError("Internal transfers are received with a site receipt (GRN) at the destination.");
     // The signed challan / POD must exist in Cloud Storage under this challan (the transaction re-checks the metadata).
-    if (c.type === "CLIENT_DELIVERY") await assertProofStored(orgId, "challan", id, await deliveryProof(null, orgId, id));
+    if (c.type === "CLIENT_DELIVERY") await assertProofStored(orgId, "challan", id, await deliveryProof(null, orgId, id, !!c.direct));
     await adminDb().runTransaction(async (tx) => {
       await read(tx, ["DISPATCHED"]);
       // A client delivery is confirmed only with proof (signed challan / POD), re-checked in the transaction.
-      const proof = c.type === "CLIENT_DELIVERY" ? await deliveryProof(tx, orgId, id) : [];
-      if (c.type === "CLIENT_DELIVERY" && !proof.length) throw new ValidationError("Upload the signed challan or proof of delivery first, then confirm the delivery.", { proof: "Signed challan / POD required." });
+      const proof = c.type === "CLIENT_DELIVERY" ? await deliveryProof(tx, orgId, id, !!c.direct) : [];
+      if (c.type === "CLIENT_DELIVERY" && !proof.length) throw new ValidationError(c.direct ? "Upload the challan signed by the client at site first, then confirm the delivery." : "Upload the signed challan or proof of delivery first, then confirm the delivery.", { proof: "Signed challan / POD required." });
       tx.update(ref(orgId, COL.challans, id), { status: "DELIVERED", deliveredDate: opts.deliveredDate || startOfToday().toISOString().slice(0, 10), receiverName: opts.receiverName ?? c.receiverName ?? null, statusNote: opts.note ?? null, version: FieldValue.increment(1), updatedAt: nowTs() });
       lockAttachmentsInTx(tx, orgId, proof.map((f) => f.id));
       auditTx(tx, { organizationId: orgId, actorId: actor.id, action: "challan.delivered", entityType: "challan", entityId: id, projectId: c.projectId ?? null, summary: `Confirmed delivery of challan ${c.number}${opts.receiverName ? ` (received by ${opts.receiverName})` : ""}` });
@@ -415,7 +558,7 @@ export const getChallan: Api["getChallan"] = async (actor, id) => {
   requirePermission(actor, "grn.view");
   const orgId = actor.organizationId;
   const c = await loadChallan(actor, id);
-  const [names, locs, projects, parties, users, grns, poSnap, soSnap] = await Promise.all([
+  const [names, locs, projects, parties, users, grns, poSnap, soSnap, directGrnSnap] = await Promise.all([
     itemBrandsById(orgId),
     locationsById(orgId),
     projectRefs(orgId),
@@ -424,6 +567,7 @@ export const getChallan: Api["getChallan"] = async (actor, id) => {
     col(orgId, COL.grns).where("challanId", "==", id).get(),
     c.poId ? ref(orgId, COL.purchaseOrders, c.poId).get() : null,
     c.soId ? ref(orgId, COL.salesOrders, c.soId).get() : null,
+    c.directGrnId ? ref(orgId, COL.grns, c.directGrnId).get() : null,
   ]);
   const internal = INTERNAL.includes(c.type);
   const lines = ((c.lines ?? []) as DocumentData[])
@@ -434,7 +578,9 @@ export const getChallan: Api["getChallan"] = async (actor, id) => {
     });
   const transit = lines.some((l) => enc.qty(l.inTransit) > 0);
   const manage = can(actor, "stock.transfer");
-  const podMissing = c.type === "CLIENT_DELIVERY" && c.status === "DISPATCHED" && !(await deliveryProof(null, orgId, id)).length;
+  const podMissing = c.type === "CLIENT_DELIVERY" && c.status === "DISPATCHED" && !(await deliveryProof(null, orgId, id, !!c.direct)).length;
+  /** Direct supply: the supplier's delivery challan / invoice must be on the challan before it can be dispatched. */
+  const supplierProofMissing = !!c.direct && c.status === "DRAFT" && !(await supplierProof(null, orgId, id)).length;
   const loc = (lid: string | null) => {
     const l = lid ? locs.get(lid) : undefined;
     return l ? { id: l.id, name: l.name, address: l.address } : null;
@@ -454,6 +600,13 @@ export const getChallan: Api["getChallan"] = async (actor, id) => {
       fromLocation: loc(c.fromLocationId),
       toLocation: loc(c.toLocationId),
       party: party ? { id: party.id, name: party.name, address: party.address, gstin: party.gstin } : null,
+      /** Client deliveries made against an order with addresses: consignee and bill-to as frozen on the challan. */
+      shipTo: snapshotFrom(c.shipTo),
+      billTo: snapshotFrom(c.billTo),
+      /** Direct from supplier: the supplier (PO party) and the receipt posted on dispatch. */
+      direct: c.direct === true,
+      supplier: c.direct && c.supplierId ? (() => { const sp = parties.get(c.supplierId); return { id: c.supplierId as string, name: sp?.name ?? c.supplierName ?? "Supplier", address: sp?.address ?? null, city: sp?.city ?? null, gstin: sp?.gstin ?? null, stateCode: sp?.stateCode ?? null }; })() : null,
+      directGrn: directGrnSnap?.exists ? { id: directGrnSnap.id, number: directGrnSnap.get("number") as string } : null,
       po: poSnap?.exists ? { id: poSnap.id, number: poSnap.get("number") } : null,
       so: soSnap?.exists ? { id: soSnap.id, number: soSnap.get("number") } : null,
       createdBy: { fullName: users(c.createdById)?.fullName ?? "—" },
@@ -463,8 +616,9 @@ export const getChallan: Api["getChallan"] = async (actor, id) => {
     },
     internal,
     podMissing,
+    supplierProofMissing,
     can: {
-      dispatch: manage && c.status === "DRAFT",
+      dispatch: manage && c.status === "DRAFT" && !supplierProofMissing,
       cancel: manage && c.status === "DRAFT",
       deliver: manage && !internal && c.status === "DISPATCHED" && !podMissing,
       receive: can(actor, "grn.create") && internal && ["DISPATCHED", "PARTIALLY_RECEIVED"].includes(c.status),
@@ -519,7 +673,7 @@ export const challanFormData: Api["challanFormData"] = async (actor) => {
   ]);
   return {
     stock: balances.docs.map((b) => ({ itemBrandId: b.get("itemBrandId") as string, locationId: b.get("locationId") as string, onHand: dec.qty(b.get("onHand")) })),
-    pos: pos.docs.filter((p) => visible(p.get("projectId"))).sort((a, b) => String(b.get("orderDate")).localeCompare(String(a.get("orderDate")))).slice(0, 300).map((p) => ({ id: p.id, number: p.get("number") as string, partyId: p.get("partyId") as string, projectId: (p.get("projectId") ?? null) as string | null })),
+    pos: pos.docs.filter((p) => visible(p.get("projectId"))).sort((a, b) => String(b.get("orderDate")).localeCompare(String(a.get("orderDate")))).slice(0, 300).map((p) => ({ id: p.id, number: p.get("number") as string, partyId: p.get("partyId") as string, projectId: (p.get("projectId") ?? null) as string | null, lines: ((p.get("lines") ?? []) as DocumentData[]).filter((l) => l.itemBrandId).map((l) => ({ itemBrandId: l.itemBrandId as string, pending: dec.qty(pendingOnPo(l)) })) })),
     sos: sos.docs
       .filter((s) => required(s.get("projectId")))
       .sort((a, b) => String(b.get("orderDate")).localeCompare(String(a.get("orderDate"))))

@@ -4,7 +4,7 @@ import { NotFoundError } from "@/lib/errors";
 import { formatDate } from "@/lib/format";
 import { amountInWords, cmpQty, subQty } from "@/lib/money";
 import type { Actor } from "@/lib/permissions/definitions";
-import { docState, humanize, isZero, loadPdfOrg, partyPanel, pct, projectLabel, qty, rate, rs, signDate, taxByRate, termsSection } from "./pdf-kit";
+import { addressPanel, docState, humanize, isZero, loadPdfOrg, partyPanel, pct, projectLabel, qty, rate, rs, signDate, taxByRate, termsSection } from "./pdf-kit";
 
 /**
  * Printable models. Every builder loads through the module's own scoped getter, so the PDF
@@ -264,8 +264,15 @@ const BUILDERS: Record<string, () => Promise<Builder>> = {
         final: c.status !== "DRAFT" && c.status !== "CANCELLED",
         org,
         panels: [
-          { title: "Dispatch from", heading: c.fromLocation?.name ?? "—", lines: [c.fromLocation?.address], fields: [{ label: "Project", value: projectLabel(c.project) }] },
-          party
+          // Direct supply: the supplier ships straight to the client's site on WATCON's challan.
+          c.direct && c.supplier
+            ? { title: "Dispatch from (direct supply)", heading: c.supplier.name, lines: [c.supplier.address, c.supplier.city], fields: [{ label: "GSTIN", value: c.supplier.gstin }, { label: "Against PO", value: c.po?.number }, { label: "Project", value: projectLabel(c.project) }] }
+            : { title: "Dispatch from", heading: c.fromLocation?.name ?? "—", lines: [c.fromLocation?.address], fields: [{ label: "Project", value: projectLabel(c.project) }] },
+          // Client deliveries against an order with a ship-to: the consignee is that address (frozen on the challan),
+          // with the bill-to named for the GST record. Older challans: the client's registered address.
+          c.shipTo
+            ? addressPanel("Consignee (ship to)", c.shipTo, { gstin: false, extra: [{ label: "Bill to", value: c.billTo ? [c.billTo.name, c.billTo.gstin].filter(Boolean).join("  ·  ") : null }] })
+            : party
             ? partyPanel(c.type === "CLIENT_DELIVERY" ? "Consignee" : "Supplier", party, c.toLocation ? [{ label: "Deliver to", value: c.toLocation.name }] : [])
             : { title: "Deliver to", heading: c.toLocation?.name ?? "—", lines: [c.toLocation?.address] },
         ],

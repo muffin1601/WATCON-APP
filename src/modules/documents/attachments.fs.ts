@@ -116,6 +116,8 @@ function view(d: DocumentData & { id: string }, users: Map<string, { fullName: s
     description: d.description ?? null,
     version: d.version ?? 1,
     verificationStatus: d.verificationStatus ?? "PENDING",
+    /** Locked as evidence of a posted / dispatched record: retained, never deleted. */
+    locked: d.locked === true,
     verificationNote: d.verificationNote ?? null,
     verifiedBy: d.verifiedById ? (users.get(d.verifiedById)?.fullName ?? null) : null,
     verifiedAt: toDate(d.verifiedAt)?.toISOString() ?? null,

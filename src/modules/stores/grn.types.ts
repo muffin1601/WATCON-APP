@@ -159,6 +159,7 @@ export interface Api {
             id: string;
             name: string;
         } | null;
+        directChallan: { id: string; number: string } | null;
         challan: {
             number: string;
             id: string;

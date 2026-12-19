@@ -37,6 +37,25 @@ export function partyPanel(title: string, p: PartyLike, extra: PdfPanel["fields"
   };
 }
 
+/**
+ * Bill-to / ship-to card from an address snapshot frozen on the document. `gstin: false` hides the GSTIN row
+ * (delivery addresses carry none).
+ */
+export function addressPanel(title: string, a: { label?: string | null; name: string; address?: string | null; city?: string | null; pincode?: string | null; stateCode?: string | null; gstin?: string | null; contactPerson?: string | null; phone?: string | null }, opts: { gstin?: boolean; extra?: PdfPanel["fields"] } = {}): PdfPanel {
+  const cityLine = [a.city, a.pincode].filter(Boolean).join(" – ");
+  const state = a.stateCode ? `${stateName(a.stateCode)} (${a.stateCode})` : null;
+  return {
+    title,
+    heading: a.name,
+    lines: [a.address, cityLine || null],
+    fields: [
+      opts.gstin === false ? { label: "State", value: state } : { label: "GSTIN", value: [a.gstin ?? "Unregistered", state].filter(Boolean).join("  ·  "), strong: !!a.gstin },
+      { label: "Contact", value: [a.contactPerson, a.phone].filter(Boolean).join("  ·  ") || null },
+      ...(opts.extra ?? []),
+    ],
+  };
+}
+
 // ─────────────────────────── Status ───────────────────────────
 
 const PENDING_DEFAULT = ["PENDING_APPROVAL", "INTERNAL_REVIEW", "AWARD_PENDING"];

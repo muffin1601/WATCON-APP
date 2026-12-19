@@ -23,6 +23,7 @@ import {
   projectRefs,
   requiredScopeFilter,
   superAdminIds,
+  type PartyView,
 } from "@/modules/commercial/core.fs";
 import { computeMilestones, validateSchedule, type MilestoneInput } from "@/modules/commercial/payment-terms";
 import { priceDocument } from "@/modules/commercial/pricing";
@@ -31,6 +32,7 @@ import { queueAutoReservations } from "@/modules/inventory/reservations.fs";
 import { prepareRequirementSync } from "@/modules/planning/requirements.fs";
 import { startOfToday } from "@/modules/tasks/rules";
 import { dayOf, decM, decP, decQ, decR, loadClientFs, milestoneDocs, partySelect, readClientPo, soQtyByLineFs, userRefs, type D } from "./fs-shared";
+import { BILL_TO_REGISTERED, SHIP_TO_MANUAL, addressLine, canBill, canDeliver, defaultAddressIds, registeredSnapshot, snapshotFrom, snapshotOfAddress, type AddressSnapshot } from "@/modules/parties/addresses";
 import type { Api } from "./sales-order.types";
 import { applyExtraDiscount, orderInstallAmount, soAmendmentSchema, soListQuerySchema, soSchema, type ExtraDiscount } from "./sales-order.shared";
 
@@ -57,10 +59,49 @@ const soRef = (orgId: string, id: string) => ref(orgId, COL.salesOrders, id);
 
 type BuiltLine = { id: string | null; lineNo: number; clientPoLineId: string | null; itemBrandId: string | null; itemId: string | null; allowedItemBrandIds: string[]; kind: "MATERIAL" | "SERVICE" | "INSTALLATION"; description: string; part: string | null; hsnSac: string | null; unit: string; quantity: string; rate: string; discountPct: string; itemDiscountPct: string; gstRate: string; taxable: string; taxAmount: string; total: string; installBasis: "PERCENT" | "PER_UNIT" | "ORDER_PERCENT" | null; installValue: string | null };
 
+/**
+ * Bill-to / ship-to of an order, frozen as snapshots. A chosen address must be an active address of THIS client
+ * that can serve the role; an address the order already uses keeps its stored snapshot even if it has since been
+ * made inactive (an amendment need not re-pick it). With no choice given, the client's defaults apply.
+ */
+/** Billing method of a stored order (orders made before it existed bill by delivery). */
+export const billingMethodOf = (so: DocumentData | undefined | null): "DELIVERY" | "TERMS" => (so?.billingMethod === "TERMS" ? "TERMS" : "DELIVERY");
+
+function resolveSoAddresses(party: PartyView, data: Pick<SoData, "billToAddressId" | "shipToAddressId" | "deliveryAddress">, current?: DocumentData) {
+  const defaults = defaultAddressIds(party.addresses);
+  const pick = (id: string, role: "billTo" | "shipTo"): AddressSnapshot => {
+    const field = role === "billTo" ? "billToAddressId" : "shipToAddressId";
+    const kept = snapshotFrom(current?.[role]);
+    if (kept?.addressId === id) {
+      const a = party.addresses.find((x) => x.id === id);
+      if (!a || a.status !== "ACTIVE") return kept;
+    }
+    const a = party.addresses.find((x) => x.id === id);
+    if (!a) throw new ValidationError("That address is not in this client's address book.", { [field]: "Not this client's address." });
+    if (a.status !== "ACTIVE") throw new ValidationError(`The address "${a.label}" is inactive. Choose another or re-activate it on the client.`, { [field]: "Inactive address." });
+    if (role === "billTo" && !canBill(a)) throw new ValidationError(`"${a.label}" is a delivery-only address and cannot be billed to.`, { [field]: "Delivery-only address." });
+    if (role === "shipTo" && !canDeliver(a)) throw new ValidationError(`"${a.label}" is a billing-only address and cannot be delivered to.`, { [field]: "Billing-only address." });
+    return snapshotOfAddress(a);
+  };
+  const billChoice = data.billToAddressId ?? defaults.billTo ?? BILL_TO_REGISTERED;
+  const billTo = billChoice === BILL_TO_REGISTERED ? registeredSnapshot(party) : pick(billChoice, "billTo");
+  const shipChoice = data.shipToAddressId ?? defaults.shipTo ?? SHIP_TO_MANUAL;
+  const shipTo = shipChoice === SHIP_TO_MANUAL ? null : pick(shipChoice, "shipTo");
+  return {
+    billToAddressId: billTo.addressId,
+    billTo,
+    shipToAddressId: shipTo?.addressId ?? null,
+    shipTo,
+    // The one-line delivery address other screens show: the chosen book address, else what was typed.
+    deliveryAddress: shipTo ? `${shipTo.name}, ${addressLine(shipTo)}` : data.deliveryAddress,
+  };
+}
+
 /** sales-order.buildSo — validates, prices and resolves the lines; client-PO ceiling (reads the contract + its orders in `tx`). */
-async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, excludeSoId?: string) {
+async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, excludeSoId?: string, current?: DocumentData) {
   const orgId = actor.organizationId;
   const party = await loadClientFs(actor, data.partyId);
+  const addresses = resolveSoAddresses(party, data, current);
   const settings = await getCommercialSettingsFs(orgId);
   let cpo: D | null = null;
   if (data.clientPoId) {
@@ -69,7 +110,10 @@ async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, exc
     if (c.projectId !== data.projectId || c.partyId !== data.partyId) throw new ValidationError("The client PO belongs to another project or client.", { clientPoId: "Different project / client." });
     cpo = c;
   }
-  const mode = taxModeFor(settings.stateCode, cpo?.placeOfSupply ?? party.stateCode);
+  // Place of supply: the linked client PO's when it sets one, else the bill-to state (the GSTIN the bill is raised
+  // on, so the client can take the credit), else the client's registered state. It decides CGST + SGST or IGST.
+  const placeOfSupply: string | null = cpo?.placeOfSupply ?? addresses.billTo.stateCode ?? party.stateCode;
+  const mode = taxModeFor(settings.stateCode, placeOfSupply);
   const ibMap = await itemBrandsById(orgId);
   const cpoLines = new Map(((cpo?.lines ?? []) as DocumentData[]).map((l) => [l.id as string, l]));
   const resolved = data.lines.map((l0, i) => {
@@ -140,12 +184,14 @@ async function buildSoFs(tx: Transaction | null, actor: Actor, data: SoData, exc
     clientPoId: data.clientPoId,
     orderDate: data.orderDate,
     deliveryDate: data.deliveryDate,
-    deliveryAddress: data.deliveryAddress,
+    ...addresses,
     deliverySchedule: data.deliverySchedule,
     billingSchedule: data.billingSchedule,
     paymentTerms: data.paymentTerms ?? (party.paymentTermsDays !== null ? `${party.paymentTermsDays} days from invoice` : null),
     notes: data.notes,
     extraDiscount: extra,
+    billingMethod: data.billingMethod ?? billingMethodOf(current),
+    placeOfSupply,
     taxMode: mode,
     taxable: priced.totals.taxable,
     taxAmount: priced.totals.tax,
@@ -231,7 +277,7 @@ export function soMilestoneDocs(total: string, milestones: MilestoneInput[]) {
 }
 
 /** Stored milestone → MilestoneInput (to re-base a percentage schedule on a new total). */
-const toMilestoneInput = (m: DocumentData): MilestoneInput => ({ label: m.label, basis: m.basis === "AMOUNT" ? "AMOUNT" : "PERCENT", value: m.basis === "AMOUNT" ? dec.money(m.amount) : dec.rate(m.percent ?? 0), trigger: m.trigger, dueDate: m.dueDate ?? null, days: m.days ?? null, note: m.note ?? null });
+const toMilestoneInput = (m: DocumentData): MilestoneInput => ({ label: m.label, basis: m.basis === "AMOUNT" ? "AMOUNT" : "PERCENT", value: m.basis === "AMOUNT" ? dec.money(m.amount) : dec.rate(m.percent ?? 0), trigger: m.trigger, dueDate: m.dueDate ?? null, days: m.days ?? null, note: m.note ?? null, scope: m.scope === "TOTAL" ? "TOTAL" : "PER_ITEM" });
 
 // ─────────────────────────── Create (also used by quotation → SO) ───────────────────────────
 
@@ -280,11 +326,18 @@ function soRow(d: D) {
     orderDate: toDateReq(d.orderDate),
     deliveryDate: toDate(d.deliveryDate),
     deliveryAddress: str(d.deliveryAddress),
+    billToAddressId: str(d.billToAddressId),
+    shipToAddressId: str(d.shipToAddressId),
+    /** Frozen bill-to; older orders have none (the PDF then falls back to the client's registered address). */
+    billTo: snapshotFrom(d.billTo),
+    shipTo: snapshotFrom(d.shipTo),
     deliverySchedule: str(d.deliverySchedule),
     billingSchedule: str(d.billingSchedule),
     paymentTerms: str(d.paymentTerms),
     extraDiscount: extraDiscountOf(d.extraDiscount),
     taxMode: d.taxMode,
+    placeOfSupply: str(d.placeOfSupply),
+    billingMethod: billingMethodOf(d),
     taxable: decM(d.taxable),
     taxAmount: decM(d.taxAmount),
     total: decM(d.total),
@@ -337,7 +390,7 @@ export const updateSalesOrder: Api["updateSalesOrder"] = async (actor, id, versi
     const snap = await tx.get(soRef(actor.organizationId, id));
     assertTransition(snap.data(), EDITABLE, version, "sales order");
     const cur = snap.data()!;
-    const { header, lines, itemOf } = await buildSoFs(tx, actor, data, id);
+    const { header, lines, itemOf } = await buildSoFs(tx, actor, data, id, cur);
     const lineDocs = applyLinesFs(cur.lines ?? [], lines, itemOf);
     let milestones = (cur.milestones ?? []) as DocumentData[];
     if (data.milestones !== undefined) milestones = soMilestoneDocs(header.total, data.milestones as MilestoneInput[]);
@@ -478,13 +531,29 @@ type Snapshot = { header: Record<string, unknown>; lines: Record<string, unknown
 /** sales-order.snapshotOf on a stored order. */
 function snapshotOf(so: DocumentData): Snapshot {
   return {
-    header: { revision: so.revision ?? 0, deliveryDate: so.deliveryDate ?? null, deliveryAddress: so.deliveryAddress ?? null, deliverySchedule: so.deliverySchedule ?? null, billingSchedule: so.billingSchedule ?? null, paymentTerms: so.paymentTerms ?? null, notes: so.notes ?? null, extraDiscount: extraDiscountOf(so.extraDiscount), total: dec.money(so.total) },
+    header: { revision: so.revision ?? 0, deliveryDate: so.deliveryDate ?? null, billingMethod: billingMethodOf(so), billTo: snapshotFrom(so.billTo), shipTo: snapshotFrom(so.shipTo), deliveryAddress: so.deliveryAddress ?? null, deliverySchedule: so.deliverySchedule ?? null, billingSchedule: so.billingSchedule ?? null, paymentTerms: so.paymentTerms ?? null, notes: so.notes ?? null, extraDiscount: extraDiscountOf(so.extraDiscount), total: dec.money(so.total) },
     lines: [...((so.lines ?? []) as DocumentData[])].sort((a, b) => a.lineNo - b.lineNo).map((l) => ({ id: l.id, lineNo: l.lineNo, clientPoLineId: l.clientPoLineId ?? null, itemBrandId: l.itemBrandId ?? null, kind: l.kind, description: l.description, hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: dec.qty(l.quantity), rate: dec.rate(l.rate), discountPct: Number(dec.pct(l.discountPct)).toFixed(2), itemDiscountPct: Number(dec.pct(l.itemDiscountPct ?? l.discountPct)).toFixed(2), allowedItemBrandIds: allowedOf(l), gstRate: Number(dec.pct(l.gstRate)).toFixed(2), total: dec.money(l.total), deliveredQty: dec.qty(l.deliveredQty), invoicedQty: dec.qty(l.invoicedQty) })),
   };
 }
 
 const normalise = (lines: Record<string, unknown>[]) => lines.map((l) => [l.id ?? null, l.itemBrandId ?? null, l.clientPoLineId ?? null, l.description, l.unit, String(Number(l.quantity)), String(Number(l.rate)), String(Number(l.discountPct)), String(Number(l.itemDiscountPct ?? l.discountPct)), String(Number(l.gstRate)), JSON.stringify(l.allowedItemBrandIds ?? (l.itemBrandId ? [l.itemBrandId] : []))]);
-const sameHeader = (a: Record<string, unknown>, b: Record<string, unknown>) => ["deliveryAddress", "deliverySchedule", "billingSchedule", "paymentTerms", "notes", "deliveryDate"].every((k) => (a[k] ?? null) === (b[k] ?? null)) && JSON.stringify(a.extraDiscount ?? null) === JSON.stringify(b.extraDiscount ?? null);
+const sameHeader = (a: Record<string, unknown>, b: Record<string, unknown>) => ["deliveryAddress", "deliverySchedule", "billingSchedule", "paymentTerms", "notes", "deliveryDate"].every((k) => (a[k] ?? null) === (b[k] ?? null)) && (a.billingMethod ?? "DELIVERY") === (b.billingMethod ?? "DELIVERY") && JSON.stringify(a.extraDiscount ?? null) === JSON.stringify(b.extraDiscount ?? null) && JSON.stringify(a.billTo ?? null) === JSON.stringify(b.billTo ?? null) && JSON.stringify(a.shipTo ?? null) === JSON.stringify(b.shipTo ?? null);
+
+/**
+ * Once running bills exist, an amendment may not switch the order between CGST + SGST and IGST (e.g. by billing a
+ * branch in another state): bills already raised would no longer match the order. Cancel them first, or raise a
+ * separate order for the other registration.
+ */
+async function assertTaxModeKept(tx: Transaction, orgId: string, so: D, nextMode: string, nextMethod?: string) {
+  const methodChanged = !!nextMethod && nextMethod !== billingMethodOf(so);
+  if ((so.taxMode ?? "INTRA") === nextMode && !methodChanged) return;
+  const bills = await tx.get(col(orgId, COL.raBills).where("soId", "==", so.id));
+  const live = bills.docs.filter((b) => b.get("status") !== "CANCELLED");
+  if (!live.length) return;
+  if (methodChanged) throw new ValidationError(`The billing method cannot change: ${live.length} running bill${live.length > 1 ? "s are" : " is"} already raised on this order under the current method. Cancel them first.`, { billingMethod: "Bills already raised." });
+  const label = (m: string) => (m === "INTER" ? "IGST" : "CGST + SGST");
+  throw new ValidationError(`This change moves the order from ${label(so.taxMode ?? "INTRA")} to ${label(nextMode)}, but ${live.length} running bill${live.length > 1 ? "s are" : " is"} already raised on it. Keep a billing address in the same state, or cancel those bills first.`, { billToAddressId: "Changes the GST type after billing." });
+}
 
 /** sales-order.validateAgainstHistory (stored lines). */
 function validateAgainstHistory(before: DocumentData[], lines: BuiltLine[], itemOf: (old: DocumentData) => string | null) {
@@ -515,9 +584,10 @@ export const requestSoAmendment: Api["requestSoAmendment"] = async (actor, soId,
   const admins = await superAdminIds(orgId, actor.id);
   const result = await adminDb().runTransaction(async (tx) => {
     const full = { ...(await tx.get(soRef(orgId, soId))).data()!, id: soId } as D;
-    const proposedInput = proposedInputOf(full, { deliveryDate: data.deliveryDate, deliveryAddress: data.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: data.paymentTerms, notes: data.notes, extraDiscount: data.extraDiscount ?? null }, data.lines);
-    const { header, lines, itemOf } = await buildSoFs(tx, actor, proposedInput, soId);
+    const proposedInput = proposedInputOf(full, { deliveryDate: data.deliveryDate, billingMethod: data.billingMethod, billToAddressId: data.billToAddressId, shipToAddressId: data.shipToAddressId, deliveryAddress: data.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: data.paymentTerms, notes: data.notes, extraDiscount: data.extraDiscount ?? null }, data.lines);
+    const { header, lines, itemOf } = await buildSoFs(tx, actor, proposedInput, soId, full);
     validateAgainstHistory(full.lines ?? [], lines, itemOf);
+    await assertTaxModeKept(tx, orgId, full, header.taxMode, header.billingMethod);
     const before = snapshotOf(full);
     if (JSON.stringify(normalise(before.lines)) === JSON.stringify(normalise(lines as unknown as Record<string, unknown>[])) && sameHeader(before.header, header)) throw new ValidationError("Nothing has changed. Edit at least one line or detail.");
     const commitGuard = await claimUnique(tx, orgId, PENDING_GUARD, soId, reqId, () => new ConflictError("There is already a pending amendment request for this sales order. Withdraw it or wait for the decision."));
@@ -531,7 +601,7 @@ export const requestSoAmendment: Api["requestSoAmendment"] = async (actor, soId,
       projectId: so.projectId,
       requestNo,
       reason: data.reason,
-      proposed: JSON.parse(JSON.stringify({ header: { deliveryDate: data.deliveryDate, deliveryAddress: data.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: header.paymentTerms, notes: data.notes, extraDiscount: header.extraDiscount, total: header.total }, lines: lines.map((l) => ({ ...l, id: l.id ?? null })) })),
+      proposed: JSON.parse(JSON.stringify({ header: { deliveryDate: data.deliveryDate, billingMethod: header.billingMethod, billToAddressId: header.billToAddressId ?? BILL_TO_REGISTERED, shipToAddressId: header.shipToAddressId ?? SHIP_TO_MANUAL, billTo: header.billTo, shipTo: header.shipTo, deliveryAddress: header.deliveryAddress, deliverySchedule: data.deliverySchedule, billingSchedule: data.billingSchedule, paymentTerms: header.paymentTerms, notes: data.notes, extraDiscount: header.extraDiscount, total: header.total }, lines: lines.map((l) => ({ ...l, id: l.id ?? null })) })),
       beforeSnapshot: JSON.parse(JSON.stringify(before)),
       status: "PENDING",
       requestedById: actor.id,
@@ -594,9 +664,12 @@ export const decideSoAmendment: Api["decideSoAmendment"] = async (actor, request
     }
     if (!(LOCKED as readonly string[]).includes(so.status)) throw new ValidationError("The sales order is no longer open for amendment.");
     const p = req.proposed as { header: Record<string, unknown>; lines: unknown[] };
-    const data = proposedInputOf(so, { ...p.header, total: undefined }, p.lines);
-    const { header, lines, itemOf } = await buildSoFs(tx, actor, data, so.id);
+    // Requests raised before the address book carry no choice: keep what the order had.
+    const keepAddr = { billingMethod: (p.header.billingMethod as string | undefined) ?? billingMethodOf(so), billToAddressId: p.header.billToAddressId ?? str(so.billToAddressId) ?? BILL_TO_REGISTERED, shipToAddressId: p.header.shipToAddressId ?? str(so.shipToAddressId) ?? SHIP_TO_MANUAL };
+    const data = proposedInputOf(so, { ...p.header, ...keepAddr, billTo: undefined, shipTo: undefined, total: undefined }, p.lines);
+    const { header, lines, itemOf } = await buildSoFs(tx, actor, data, so.id, so);
     validateAgainstHistory(so.lines ?? [], lines, itemOf);
+    await assertTaxModeKept(tx, orgId, so, header.taxMode, header.billingMethod);
     const lineDocs = applyLinesFs(so.lines ?? [], lines, itemOf);
     const revision = (so.revision ?? 0) + 1;
     let milestones = (so.milestones ?? []) as DocumentData[];

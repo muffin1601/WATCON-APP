@@ -42,9 +42,9 @@ export function GrnActions({ id, version, can, proofMissing = [] }: { id: string
 
 type ChallanCan = { dispatch: boolean; cancel: boolean; deliver: boolean; receive: boolean; closeDiscrepancy: boolean; writeOff: boolean };
 
-export function ChallanActions({ id, version, can, internal }: { id: string; version: number; can: ChallanCan; internal: boolean }) {
+export function ChallanActions({ id, version, can, internal, direct = false }: { id: string; version: number; can: ChallanCan; internal: boolean; direct?: boolean }) {
   const defs: DocActionDef[] = [];
-  if (can.dispatch) defs.push({ key: "dispatch", label: "Dispatch", icon: Truck, variant: "default", confirm: { title: "Dispatch this challan?", description: internal ? "Stock leaves the source location and shows as “in transit” until the destination records a receipt." : "Stock is deducted from the source location now." }, success: "Challan dispatched." });
+  if (can.dispatch) defs.push({ key: "dispatch", label: "Dispatch", icon: Truck, variant: "default", confirm: { title: "Dispatch this challan?", description: internal ? "Stock leaves the source location and shows as “in transit” until the destination records a receipt." : direct ? "The receipt against the supplier's PO and the delivery to the client are recorded now, together. The material never enters a store." : "Stock is deducted from the source location now." }, success: "Challan dispatched." });
   if (can.deliver) defs.push({ key: "deliver", label: "Confirm delivery", icon: CircleCheck, variant: "default", confirm: { title: "Confirm delivery", description: "Record who received the material. The signed challan / proof of delivery is already attached.", noteLabel: "Received by (name)", input: true }, success: "Delivery confirmed." });
   if (can.closeDiscrepancy) {
     defs.push({ key: "close_return", label: "Close – return shortfall to source", icon: Undo2, confirm: { title: "Return the undelivered quantity to the source?", description: "Whatever is still in transit goes back to the source location and the challan is closed.", noteLabel: "Explanation", noteRequired: true }, success: "Challan closed — shortfall returned to source." });

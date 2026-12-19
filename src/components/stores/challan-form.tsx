@@ -30,7 +30,7 @@ const TYPES: { key: ChallanType; title: string; help: string; icon: typeof Truck
 
 export type ChallanFormData = {
   stock: { itemBrandId: string; locationId: string; onHand: string }[];
-  pos: { id: string; number: string; partyId: string; projectId: string | null }[];
+  pos: { id: string; number: string; partyId: string; projectId: string | null; lines?: { itemBrandId: string; pending: string }[] }[];
   sos: { id: string; number: string; partyId: string; projectId: string; lines: { itemBrandId: string; brands: string[]; pending: string }[] }[];
 };
 
@@ -47,6 +47,8 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
   const [partyId, setParty] = useState<string | null>(null);
   const [poId, setPo] = useState<string | null>(null);
   const [soId, setSo] = useState<string | null>(initial.soId);
+  /** Client delivery straight from the supplier (PO) to the client's site. */
+  const [direct, setDirect] = useState(false);
   const [head, setHead] = useState({ dispatchDate: today, expectedDate: "", vehicleNo: "", transporter: "", lrNumber: "", driverName: "", driverPhone: "", senderName: "", receiverName: "", remarks: "" });
   const [lines, setLines] = useState<Line[]>(() => (initial.itemBrandId ? [{ key: newId(), itemBrandId: initial.itemBrandId, quantity: initial.qty, remarks: "" }] : initial.soId ? soLines(initial.soId) : [{ key: newId(), itemBrandId: null, quantity: "", remarks: "" }]));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -77,7 +79,29 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
   // Any brand allowed on an order line may be delivered against it (its pending quantity shows on each of them).
   const soPending = new Map<string, string>();
   for (const l of so?.lines ?? []) for (const b of l.brands.length ? l.brands : [l.itemBrandId]) soPending.set(b, addQty(soPending.get(b) ?? "0", l.pending));
-  const itemChoices = (type === "CLIENT_DELIVERY" && so ? options.filter((o) => soPending.has(o.id)) : options).map((o) => ({ value: o.id, label: `${o.itemName} — ${o.brandName}`, hint: `${stockAt.has(o.id) ? `${formatQty(stockAt.get(o.id))} ${o.unit} here` : "none at source"}${soPending.has(o.id) ? ` · ${formatQty(soPending.get(o.id))} to deliver` : ""}` }));
+  const isDirect = type === "CLIENT_DELIVERY" && direct;
+  // Direct supply: the supplier's open POs for this project (or general POs) that carry something the order still needs.
+  const directPos = data.pos.filter((p) => (!p.projectId || p.projectId === projectId) && (p.lines ?? []).some((l) => cmpQty(l.pending, "0") > 0 && (!so || soPending.has(l.itemBrandId))));
+  const po = data.pos.find((p) => p.id === poId);
+  const poPending = new Map<string, string>();
+  for (const l of po?.lines ?? []) if (cmpQty(l.pending, "0") > 0) poPending.set(l.itemBrandId, addQty(poPending.get(l.itemBrandId) ?? "0", l.pending));
+  const itemChoices = (type === "CLIENT_DELIVERY" && so ? options.filter((o) => soPending.has(o.id) && (!isDirect || !po || poPending.has(o.id))) : options).map((o) => ({
+    value: o.id,
+    label: `${o.itemName} — ${o.brandName}`,
+    hint: isDirect
+      ? `${poPending.has(o.id) ? `${formatQty(poPending.get(o.id))} ${o.unit} left on the PO` : "not on the PO"}${soPending.has(o.id) ? ` · ${formatQty(soPending.get(o.id))} to deliver` : ""}`
+      : `${stockAt.has(o.id) ? `${formatQty(stockAt.get(o.id))} ${o.unit} here` : "none at source"}${soPending.has(o.id) ? ` · ${formatQty(soPending.get(o.id))} to deliver` : ""}`,
+  }));
+  /** Direct supply: lines for what the order still needs AND the PO still has to supply (the smaller of the two). */
+  function directLines(soKey: string | null, poKey: string | null): Line[] {
+    const s1 = data.sos.find((x) => x.id === soKey);
+    const p1 = data.pos.find((x) => x.id === poKey);
+    if (!s1 || !p1) return lines;
+    const need = new Map<string, string>();
+    for (const l of s1.lines) for (const b of l.brands.length ? l.brands : [l.itemBrandId]) need.set(b, addQty(need.get(b) ?? "0", l.pending));
+    const out = (p1.lines ?? []).filter((l) => cmpQty(l.pending, "0") > 0 && cmpQty(need.get(l.itemBrandId) ?? "0", "0") > 0).map((l) => ({ key: newId(), itemBrandId: l.itemBrandId, quantity: cmpQty(l.pending, need.get(l.itemBrandId)!) < 0 ? l.pending : need.get(l.itemBrandId)!, remarks: "" }));
+    return out.length ? out : [{ key: newId(), itemBrandId: null, quantity: "", remarks: "" }];
+  }
 
   const fromChoices = (() => {
     const sites = locations.filter((l) => l.type === "SITE" && l.status === "ACTIVE");
@@ -95,6 +119,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
     setParty(null);
     setPo(null);
     setSo(null);
+    setDirect(false);
     setErrors({});
   }
   function changeProject(pid: string | null) {
@@ -110,10 +135,11 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
     const payload = {
       type,
       projectId,
-      fromLocationId,
+      fromLocationId: isDirect ? null : fromLocationId,
+      direct: isDirect,
       toLocationId: type === "RETURN_TO_STORE" ? toLocationId : null,
       partyId: type === "CLIENT_DELIVERY" ? (so?.partyId ?? null) : type === "RETURN_TO_SUPPLIER" ? partyId : null,
-      poId: type === "RETURN_TO_SUPPLIER" ? poId : null,
+      poId: type === "RETURN_TO_SUPPLIER" || isDirect ? poId : null,
       soId: type === "CLIENT_DELIVERY" ? soId : null,
       ...head,
       lines: lines.map((l) => ({ itemBrandId: l.itemBrandId, quantity: l.quantity, remarks: l.remarks })),
@@ -126,7 +152,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
       return;
     }
     setDirty(false);
-    toast.success("Challan saved as draft. Dispatch it when the vehicle leaves.");
+    toast.success(isDirect ? "Challan saved as draft. Upload the supplier's delivery challan or invoice, then dispatch it." : "Challan saved as draft. Dispatch it when the vehicle leaves.");
     router.push(`/challans/${res.data.id}`);
   }
 
@@ -184,10 +210,39 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
               onChange={(v) => {
                 touch();
                 setSo(v);
-                if (v) setLines(soLines(v));
+                if (v) setLines(isDirect ? directLines(v, poId) : soLines(v));
               }}
               placeholder={projectId ? "Select the approved sales order" : "Select the project first"}
               invalid={!!errors.soId}
+            />
+          </Field>
+        )}
+        {type === "CLIENT_DELIVERY" && (
+          <Field id="ch-source" label="Material comes from" className="sm:col-span-2" help={isDirect ? "The supplier ships straight to the client's site. When you dispatch, the receipt against the PO and the delivery to the client are recorded together; the material never enters a store." : undefined}>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant={!direct ? "default" : "outline"} onClick={() => (touch(), setDirect(false), setPo(null), soId && setLines(soLines(soId)))}>
+                <Warehouse /> Our store / site
+              </Button>
+              <Button type="button" size="sm" variant={direct ? "default" : "outline"} onClick={() => (touch(), setDirect(true), setPo(null))}>
+                <Truck /> Directly from supplier
+              </Button>
+            </div>
+          </Field>
+        )}
+        {isDirect && (
+          <Field id="ch-po" label="Supplier's purchase order" required error={errors.poId} help={so && !directPos.length ? "No open PO of this project supplies what this order still needs." : "Lines are filled with what the order needs and the PO still has to supply."} className="sm:col-span-2">
+            <SingleSelect
+              id="ch-po"
+              options={directPos.map((p) => ({ value: p.id, label: p.number, hint: suppliers.find((x) => x.id === p.partyId)?.name }))}
+              value={poId}
+              disabled={!projectId}
+              onChange={(v) => {
+                touch();
+                setPo(v);
+                if (v && soId) setLines(directLines(soId, v));
+              }}
+              placeholder={directPos.length ? "Select the supplier's PO" : "No open purchase order"}
+              invalid={!!errors.poId}
             />
           </Field>
         )}
@@ -201,9 +256,15 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
             </Field>
           </>
         )}
-        <Field id="ch-from" label={type === "SITE_TO_SITE" ? "From which site" : "Dispatch from"} required error={errors.fromLocationId}>
-          <SingleSelect id="ch-from" options={fromChoices.map((l) => ({ value: l.id, label: l.name, hint: l.type === "SITE" ? "Site store" : "Warehouse" }))} value={fromLocationId} onChange={(v) => (touch(), setFrom(v))} placeholder={fromChoices.length ? "Select location" : "No stock location available"} invalid={!!errors.fromLocationId} />
-        </Field>
+        {isDirect ? (
+          <Field id="ch-from" label="Dispatch from">
+            <p className="flex h-9 items-center text-sm">{po ? `${suppliers.find((x) => x.id === po.partyId)?.name ?? "Supplier"} (direct)` : "The supplier on the PO"}</p>
+          </Field>
+        ) : (
+          <Field id="ch-from" label={type === "SITE_TO_SITE" ? "From which site" : "Dispatch from"} required error={errors.fromLocationId}>
+            <SingleSelect id="ch-from" options={fromChoices.map((l) => ({ value: l.id, label: l.name, hint: l.type === "SITE" ? "Site store" : "Warehouse" }))} value={fromLocationId} onChange={(v) => (touch(), setFrom(v))} placeholder={fromChoices.length ? "Select location" : "No stock location available"} invalid={!!errors.fromLocationId} />
+          </Field>
+        )}
         {type === "RETURN_TO_STORE" ? (
           <Field id="ch-to" label="To warehouse" required error={errors.toLocationId}>
             <SingleSelect id="ch-to" options={warehouses.map((l) => ({ value: l.id, label: l.name }))} value={toLocationId} onChange={(v) => (touch(), setTo(v))} placeholder="Select warehouse" />
@@ -227,7 +288,8 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
         </h2>
         {lines.map((l, i) => {
           const opt = options.find((o) => o.id === l.itemBrandId);
-          const avail = l.itemBrandId ? (stockAt.get(l.itemBrandId) ?? "0") : null;
+          // Direct supply: what the chosen PO still has to supply (nothing to compare until a PO is picked).
+          const avail = l.itemBrandId ? (isDirect ? (po ? (poPending.get(l.itemBrandId) ?? "0") : null) : (stockAt.get(l.itemBrandId) ?? "0")) : null;
           const short = avail !== null && /^\d+(\.\d+)?$/.test(l.quantity) && cmpQty(l.quantity, avail) > 0;
           const err = (f: string) => errors[`lines.${i}.${f}`];
           return (
@@ -242,7 +304,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
                 {avail !== null && (
                   <p className={cn("mt-1 text-right text-xs", short ? "font-medium text-destructive" : "text-muted-foreground")}>
                     {short ? "Only " : ""}
-                    {formatQty(avail)} {opt?.unit} at source
+                    {formatQty(avail)} {opt?.unit} {isDirect ? "left on the PO" : "at source"}
                   </p>
                 )}
                 {err("quantity") && <p className="mt-1 text-right text-xs text-destructive">{err("quantity")}</p>}

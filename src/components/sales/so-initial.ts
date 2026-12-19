@@ -1,3 +1,4 @@
+import { BILL_TO_REGISTERED, SHIP_TO_MANUAL, type AddressSnapshot } from "@/modules/parties/addresses";
 import type { ExtraDiscount } from "@/modules/sales/sales-order.shared";
 import type { OrderInstall, SoFormValues, SoLine } from "./so-form";
 
@@ -8,6 +9,11 @@ type SoLike = {
   orderDate: Date;
   deliveryDate: Date | null;
   deliveryAddress: string | null;
+  billToAddressId?: string | null;
+  shipToAddressId?: string | null;
+  billingMethod?: "DELIVERY" | "TERMS";
+  billTo?: AddressSnapshot | null;
+  shipTo?: AddressSnapshot | null;
   deliverySchedule: string | null;
   billingSchedule: string | null;
   paymentTerms: string | null;
@@ -25,6 +31,11 @@ export function soInitial(so: SoLike): SoFormValues {
     orderDate: so.orderDate.toISOString().slice(0, 10),
     deliveryDate: so.deliveryDate?.toISOString().slice(0, 10) ?? "",
     deliveryAddress: so.deliveryAddress ?? "",
+    // Orders made before the address book: registered bill-to, typed delivery address (what they already show).
+    billToAddressId: so.billToAddressId ?? BILL_TO_REGISTERED,
+    shipToAddressId: so.shipToAddressId ?? SHIP_TO_MANUAL,
+    billingMethod: so.billingMethod === "TERMS" ? "TERMS" : "DELIVERY",
+    addressLabels: Object.fromEntries([so.billTo, so.shipTo].filter((a): a is AddressSnapshot => !!a?.addressId).map((a) => [a.addressId!, a.label ?? a.name])),
     deliverySchedule: so.deliverySchedule ?? "",
     billingSchedule: so.billingSchedule ?? "",
     paymentTerms: so.paymentTerms ?? "",

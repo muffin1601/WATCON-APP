@@ -29,8 +29,14 @@ export interface Api {
         number: string;
         id: string;
     } | null;
+    method: import("./billing-terms").BillingMethod;
     lines: SoLinePosition[];
+    /** Payment-term instalments the order can claim now (delivery billing: advance terms on the advance bill only). */
+    terms: import("./billing-terms").TermClaim[];
+    /** Payment-terms billing: what a final bill would claim (everything left of every term). */
+    finalTerms: import("./billing-terms").TermClaim[];
     statement: {
+        advanceMode: "NONE" | "BILLED" | "RECEIPTS";
         previousValue: string;
         previousBilled: string;
         previousOutstanding: string;

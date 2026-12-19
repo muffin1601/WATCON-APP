@@ -10,6 +10,7 @@ import { can } from "@/lib/permissions/definitions";
 import { parseInput, requirePermission } from "@/modules/commercial/core";
 import type { Api } from "./service.types";
 import { partyCapabilities } from "./service.shared";
+import { addressesOf } from "./addresses";
 import { partyInputSchema, partyListQuerySchema } from "./validation";
 
 /**
@@ -48,7 +49,7 @@ export const partyOptions: Api["partyOptions"] = async (actor, kind) => {
   return rows
     .sort(by((p) => p.name as string, "asc"))
     .slice(0, 3000)
-    .map((p) => ({ id: p.id, code: p.code, name: p.name, gstin: str(p.gstin), stateCode: str(p.stateCode), paymentTermsDays: p.paymentTermsDays ?? null, tdsSection: str(p.tdsSection), tdsRate: pct2(p.tdsRate), status: p.status }));
+    .map((p) => ({ id: p.id, code: p.code, name: p.name, gstin: str(p.gstin), stateCode: str(p.stateCode), paymentTermsDays: p.paymentTermsDays ?? null, tdsSection: str(p.tdsSection), tdsRate: pct2(p.tdsRate), status: p.status, addresses: kind === "supplier" ? [] : addressesOf(p.addresses).filter((a) => a.status === "ACTIVE") }));
 };
 
 const FIELDS = ["name", "legalName", "isClient", "isSupplier", "gstin", "pan", "stateCode", "address", "city", "pincode", "contactPerson", "phone", "email", "whatsappNumber", "paymentTermsDays", "tdsSection", "bankName", "bankAccount", "ifsc", "notes", "status"] as const;
@@ -72,6 +73,7 @@ export const getParty: Api["getParty"] = async (actor, id) => {
     createdBy: creator ? { fullName: creator.fullName } : null,
     creditLimit: money2(p.creditLimit),
     tdsRate: pct2(p.tdsRate),
+    addresses: addressesOf(p.addresses),
     capabilities: partyCapabilities(actor),
   } as Awaited<ReturnType<Api["getParty"]>>;
 };

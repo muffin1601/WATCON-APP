@@ -72,6 +72,8 @@ export interface Api {
         retentionAmount: string;
         advanceRecovery: string;
         advanceRecoveryPct: string | null;
+        advanceRecoveryGst: string;
+        billingMethod: "DELIVERY" | "TERMS";
         otherDeductions: string;
         shortageCredit: string;
         gstAmount: string;
@@ -117,6 +119,9 @@ export interface Api {
             claimedAmount: string;
             certifiedQty: string | null;
             certifiedAmount: string | null;
+            /** Payment-milestone lines: the milestone % and the value it is taken of (null on quantity lines). */
+            termPct: string | null;
+            termBase: string | null;
             cumulativeQty: string;
             clientPoLine: {
                 description: string;
@@ -156,6 +161,9 @@ export interface Api {
             stateCode: string | null;
             city: string | null;
         };
+        billTo: import("@/modules/parties/addresses").AddressSnapshot | null;
+        shipTo: import("@/modules/parties/addresses").AddressSnapshot | null;
+        placeOfSupply: string | null;
         clientPo: {
             number: string;
             id: string;

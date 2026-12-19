@@ -10,7 +10,13 @@ const optDate = z.union([dateString, z.literal(""), z.null()]).optional().transf
 export const challanSchema = z.object({
   type: z.enum(CHALLAN_TYPES),
   projectId: optId,
-  fromLocationId: uuid,
+  /** Not used for a direct-from-supplier challan (the server uses the "Direct supply" location). */
+  fromLocationId: optId,
+  /**
+   * CLIENT_DELIVERY only: material goes straight from the supplier (`poId`) to the client's site. On dispatch the
+   * PO receipt and the client delivery are posted together.
+   */
+  direct: z.boolean().optional().default(false),
   toLocationId: optId,
   partyId: optId,
   poId: optId,

@@ -63,6 +63,7 @@ export function summarise(so: SoForBilling, received: string) {
         percent: m.percent?.toFixed(4).replace(/\.?0+$/, "") ?? null,
         amount: amt,
         trigger: m.trigger,
+        scope: (m as { scope?: string }).scope === "TOTAL" ? "TOTAL" : "PER_ITEM",
         triggerLabel: TRIGGERS[m.trigger as Trigger] ?? m.trigger,
         dueDate: m.dueDate?.toISOString().slice(0, 10) ?? null,
         days: m.days,

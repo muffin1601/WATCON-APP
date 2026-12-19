@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { callAction } from "@/lib/call-action";
 import { formatINR } from "@/lib/money";
 import { cn } from "@/lib/utils";
-import { BUILT_IN_TEMPLATES, computeMilestones, TRIGGERS, TRIGGER_KEYS, validateSchedule, type MilestoneInput, type Trigger } from "@/modules/commercial/payment-terms";
+import { BUILT_IN_TEMPLATES, computeMilestones, TERM_SCOPES, TRIGGERS, TRIGGER_KEYS, validateSchedule, type MilestoneInput, type TermScope, type Trigger } from "@/modules/commercial/payment-terms";
 import { savePaymentTemplateAction } from "@/modules/sales/quotation-actions";
 
 export type SavedTemplate = { id: string; name: string; milestones: MilestoneInput[] };
@@ -134,9 +134,16 @@ export function MilestoneBuilder({ total, value, onChange, savedTemplates = [], 
                     </option>
                   ))}
                 </select>
+                <select aria-label={`Milestone ${i + 1} claimed on running bills`} title="How running bills claim this term: its % of every item (line by line), or one line for its % of the order total" className={sel} value={m.scope ?? "PER_ITEM"} onChange={(e) => set(i, { scope: e.target.value as TermScope })}>
+                  {(Object.keys(TERM_SCOPES) as TermScope[]).map((k) => (
+                    <option key={k} value={k}>
+                      Bill {TERM_SCOPES[k].toLowerCase()}
+                    </option>
+                  ))}
+                </select>
                 {m.trigger === "ON_DATE" && <Input aria-label={`Milestone ${i + 1} due date`} type="date" value={m.dueDate ?? ""} onChange={(e) => set(i, { dueDate: e.target.value || null })} />}
                 {m.trigger === "NET_DAYS" && <Input aria-label={`Milestone ${i + 1} days`} inputMode="numeric" placeholder="Days after invoice" value={m.days ?? ""} onChange={(e) => set(i, { days: e.target.value === "" ? null : Number(e.target.value) })} />}
-                <Input aria-label={`Milestone ${i + 1} note`} className={cn(m.trigger !== "ON_DATE" && m.trigger !== "NET_DAYS" && "sm:col-span-2")} placeholder="Note (optional), e.g. against proforma" value={m.note ?? ""} onChange={(e) => set(i, { note: e.target.value || null })} />
+                <Input aria-label={`Milestone ${i + 1} note`} className={cn(m.trigger !== "ON_DATE" && m.trigger !== "NET_DAYS" ? "sm:col-span-1" : "sm:col-span-3")} placeholder="Note (optional), e.g. against proforma" value={m.note ?? ""} onChange={(e) => set(i, { note: e.target.value || null })} />
               </div>
             </div>
           );
