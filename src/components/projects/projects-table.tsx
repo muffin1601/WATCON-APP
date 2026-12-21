@@ -92,7 +92,6 @@ export function ProjectsTable({ rows, canEdit, canArchive, canCreate }: { rows: 
     },
     { id: "address", header: "Site address", cell: ({ row }) => <span className="line-clamp-2 max-w-64 text-sm text-muted-foreground">{row.original.siteAddress}</span> },
     { id: "status", header: "Status", sortKey: "status", cell: ({ row }) => <StatusBadge kind="project" status={row.original.status} /> },
-    { id: "manager", header: "Manager", cell: ({ row }) => <span className="whitespace-nowrap">{row.original.manager ?? "—"}</span> },
     // Tasks temporarily hidden from projects: flip SHOW_PROJECT_TASKS to bring these columns back.
     ...(SHOW_PROJECT_TASKS
       ? [
