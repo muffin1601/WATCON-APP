@@ -21,12 +21,16 @@ import { createChallanAction } from "@/modules/stores/actions";
 
 export type ChallanType = "ISSUE_TO_SITE" | "SITE_TO_SITE" | "RETURN_TO_STORE" | "RETURN_TO_SUPPLIER" | "CLIENT_DELIVERY";
 
-const TYPES: { key: ChallanType; title: string; help: string; icon: typeof Truck }[] = [
+/** "DIRECT_SUPPLY" is a client delivery whose material comes straight from the supplier's PO (not a separate type on the server). */
+type TypeChoice = ChallanType | "DIRECT_SUPPLY";
+
+const TYPES: { key: TypeChoice; title: string; help: string; icon: typeof Truck }[] = [
   { key: "ISSUE_TO_SITE", title: "Send from store to site", help: "Material leaves the central store for this project's site.", icon: Warehouse },
   { key: "SITE_TO_SITE", title: "Bring from another site", help: "Transfer surplus material from another site to this project.", icon: ArrowLeftRight },
   { key: "RETURN_TO_STORE", title: "Return site material to store", help: "Unused material goes back from this site to the store.", icon: Undo2 },
   { key: "RETURN_TO_SUPPLIER", title: "Return to supplier", help: "Send rejected or excess material back to the supplier.", icon: Building2 },
   { key: "CLIENT_DELIVERY", title: "Deliver to client", help: "Supply material to the client against the project's sales order.", icon: UserRound },
+  { key: "DIRECT_SUPPLY", title: "Direct from supplier to client", help: "The supplier ships straight to the client's site. Our challan goes with their delivery.", icon: Truck },
 ];
 
 export type ChallanFormData = {
@@ -192,10 +196,10 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {TYPES.map((t) => {
             const Icon = t.icon;
-            const on = t.key === type;
+            const on = t.key === "DIRECT_SUPPLY" ? isDirect : t.key === type && !isDirect;
             return (
               <label key={t.key} className={cn("flex cursor-pointer gap-3 rounded-xl border bg-card p-3 transition-colors", on ? "border-primary ring-2 ring-primary/30" : "hover:bg-accent")}>
-                <input type="radio" name="challan-type" className="sr-only" checked={on} onChange={() => changeType(t.key)} />
+                <input type="radio" name="challan-type" className="sr-only" checked={on} onChange={() => (t.key === "DIRECT_SUPPLY" ? (changeType("CLIENT_DELIVERY"), setDirect(true)) : changeType(t.key))} />
                 <Icon className={cn("mt-0.5 size-5 shrink-0", on ? "text-primary" : "text-muted-foreground")} aria-hidden />
                 <span>
                   <span className="block text-sm font-medium">{t.title}</span>
