@@ -21,6 +21,8 @@ export const challanSchema = z.object({
   partyId: optId,
   poId: optId,
   soId: optId,
+  /** CLIENT_DELIVERY only: a delivery address of the client's book to ship to; blank = the order's own ship-to. */
+  shipToAddressId: z.string().trim().max(64).optional().nullable().transform((v) => (v ? v : null)),
   dispatchDate: dateString,
   expectedDate: optDate,
   vehicleNo: optionalText("Vehicle no.", 30),

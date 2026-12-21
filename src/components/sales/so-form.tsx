@@ -300,7 +300,12 @@ export function SoForm({ mode, initial, soId, version, projects, clients, client
           {(lockProject || headerLocked || mode === "edit") && project ? (
             <p className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm font-medium">{project.code} – {project.name}</p>
           ) : (
-            <SingleSelect id="so-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => set({ projectId: x, clientPoId: null })} allowClear={false} placeholder="Select project" invalid={!!errors.projectId} />
+            <SingleSelect id="so-project" options={projects.map((p) => ({ value: p.id, label: p.name, hint: p.code }))} value={v.projectId} onChange={(x) => {
+                // A project that records its client fills the client (with that client's default addresses) when none is chosen yet.
+                const own = projects.find((p) => p.id === x)?.clientId;
+                const c = own && !v.partyId ? clients.find((cl) => cl.id === own && cl.status === "ACTIVE") : undefined;
+                set({ projectId: x, clientPoId: null, ...(c ? { partyId: c.id, ...defaultChoices(c) } : {}) });
+              }} allowClear={false} placeholder="Select project" invalid={!!errors.projectId} />
           )}
         </Field>
         <Field id="so-party" label="Client" required error={errors.partyId} help={client ? `Tax: ${taxMode === "INTRA" ? "CGST + SGST (same state)" : "IGST (inter-state)"}` : undefined}>

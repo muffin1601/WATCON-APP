@@ -76,6 +76,7 @@ export interface Api {
             fullName: string;
             designation: string | null;
         } | null;
+        client: { id: string; name: string } | null;
         createdBy: {
             id: string;
             fullName: string;
@@ -106,6 +107,7 @@ export interface Api {
         code: string;
         createdById: string;
         managerId: string | null;
+        clientId: string | null;
         siteAddress: string;
         startDate: Date | null;
         expectedCompletionDate: Date | null;
@@ -123,6 +125,7 @@ export interface Api {
     id: string;
     name: string;
     code: string;
+    clientId: string | null;
 }[]>;
   createProject(actor: Actor, input: unknown): Promise<{
     id: string;
@@ -134,6 +137,7 @@ export interface Api {
     code: string;
     createdById: string;
     managerId: string | null;
+        clientId: string | null;
     siteAddress: string;
     startDate: Date | null;
     expectedCompletionDate: Date | null;
@@ -152,6 +156,7 @@ export interface Api {
     code: string;
     createdById: string;
     managerId: string | null;
+        clientId: string | null;
     siteAddress: string;
     startDate: Date | null;
     expectedCompletionDate: Date | null;
@@ -170,6 +175,7 @@ export interface Api {
     code: string;
     createdById: string;
     managerId: string | null;
+        clientId: string | null;
     siteAddress: string;
     startDate: Date | null;
     expectedCompletionDate: Date | null;

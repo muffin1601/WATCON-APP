@@ -14,6 +14,8 @@ export const projectInputSchema = z
     priority: z.enum(PRIORITIES),
     status: z.enum(PROJECT_STATUSES),
     managerId: z.union([uuid, z.literal(""), z.null()]).optional().transform((v) => (v ? v : null)),
+    /** The client this site is for (optional). Its delivery addresses fill the site address. */
+    clientId: z.union([uuid, z.literal(""), z.null()]).optional().transform((v) => (v ? v : null)),
     memberIds: z.array(uuid).max(200).default([]),
   })
   .superRefine((v, ctx) => {

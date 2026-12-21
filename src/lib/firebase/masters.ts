@@ -112,6 +112,7 @@ export type ProjectRec = {
   priority: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
   status: "PLANNING" | "ACTIVE" | "ON_HOLD" | "COMPLETED" | "CANCELLED";
   managerId: string | null;
+  clientId: string | null;
   createdById: string;
   archivedAt: Date | null;
   archivedById: string | null;
@@ -134,6 +135,7 @@ export const toProject = (d: D): ProjectRec => ({
   priority: d.priority,
   status: d.status,
   managerId: str(d.managerId),
+  clientId: str(d.clientId),
   createdById: d.createdById,
   archivedAt: toDate(d.archivedAt),
   archivedById: str(d.archivedById),

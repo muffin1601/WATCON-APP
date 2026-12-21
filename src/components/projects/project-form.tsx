@@ -4,7 +4,9 @@ import { callAction } from "@/lib/call-action";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Loader2 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { Controller, useForm } from "react-hook-form";
+import { useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
+import { SingleSelect } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { PRIORITY_LABELS, PROJECT_STATUS_LABELS } from "@/lib/format";
 import { applyActionResult } from "@/lib/forms";
+import { addressLine, canDeliver, type PartyAddress } from "@/modules/parties/addresses";
 import { createProjectAction, updateProjectAction } from "@/modules/projects/actions";
 import { projectInputSchema, type ProjectData, type ProjectInput } from "@/modules/projects/validation";
 
@@ -19,8 +22,12 @@ import { projectInputSchema, type ProjectData, type ProjectInput } from "@/modul
  * Project form. People are not added to a project here — work reaches people through tasks assigned per
  * project. managerId / memberIds stay in the form values untouched, so editing keeps any existing ones.
  */
-export function ProjectForm({ projectId, code, defaults }: { projectId?: string; code?: string; defaults?: Partial<ProjectInput> }) {
+export type ProjectClientOpt = { id: string; name: string; addresses?: PartyAddress[] };
+
+export function ProjectForm({ projectId, code, defaults, clients = [] }: { projectId?: string; code?: string; defaults?: Partial<ProjectInput>; clients?: ProjectClientOpt[] }) {
   const router = useRouter();
+  // Picking a saved address only fills the site address text; the project keeps the text, not the address id.
+  const [addressId, setAddressId] = useState<string | null>(null);
   const form = useForm<ProjectInput, unknown, ProjectData>({
     resolver: zodResolver(projectInputSchema),
     defaultValues: {
@@ -32,11 +39,14 @@ export function ProjectForm({ projectId, code, defaults }: { projectId?: string;
       priority: "MEDIUM",
       status: "PLANNING",
       managerId: null,
+      clientId: null,
       memberIds: [],
       ...defaults,
     },
   });
   const { errors, isSubmitting } = form.formState;
+  const clientId = useWatch({ control: form.control, name: "clientId" }) ?? null;
+  const sites = (clients.find((c) => c.id === clientId)?.addresses ?? []).filter((a) => a.status === "ACTIVE" && canDeliver(a));
 
   async function onSubmit(values: ProjectData) {
     const res = projectId ? await callAction(updateProjectAction, projectId, values) : await callAction(createProjectAction, values);
@@ -54,6 +64,37 @@ export function ProjectForm({ projectId, code, defaults }: { projectId?: string;
           <Input id="code" value={code ?? "Auto-generated"} disabled readOnly />
         </Field>
         <div className="hidden sm:block" />
+        {clients.length > 0 && (
+          <>
+            <Field id="clientId" label="Client" error={errors.clientId?.message} help="Optional. The client this site is for. Their saved delivery addresses can fill the site address.">
+              <SingleSelect
+                id="clientId"
+                options={clients.map((c) => ({ value: c.id, label: c.name }))}
+                value={clientId}
+                onChange={(v) => {
+                  form.setValue("clientId", v ?? null, { shouldDirty: true });
+                  setAddressId(null);
+                }}
+                placeholder="Select client"
+                invalid={!!errors.clientId}
+              />
+            </Field>
+            <Field id="siteAddressBook" label="Client's saved address" help={clientId && !sites.length ? "This client has no delivery address yet. Type the site address below." : undefined}>
+              <SingleSelect
+                id="siteAddressBook"
+                options={sites.map((a) => ({ value: a.id, label: a.label, hint: [a.city, a.pincode].filter(Boolean).join(" ") || undefined }))}
+                value={addressId}
+                disabled={!clientId || !sites.length}
+                onChange={(v) => {
+                  setAddressId(v);
+                  const a = sites.find((x) => x.id === v);
+                  if (a) form.setValue("siteAddress", [a.name, addressLine(a)].filter(Boolean).join(", "), { shouldDirty: true, shouldValidate: true });
+                }}
+                placeholder={clientId ? "Select a saved address" : "Select the client first"}
+              />
+            </Field>
+          </>
+        )}
         <Field id="siteAddress" label="Site address" required error={errors.siteAddress?.message} className="sm:col-span-2">
           <Textarea id="siteAddress" rows={2} aria-invalid={!!errors.siteAddress} {...form.register("siteAddress")} />
         </Field>

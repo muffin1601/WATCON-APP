@@ -140,6 +140,7 @@ function projectRow(p: ProjectRec) {
     priority: p.priority,
     status: p.status,
     managerId: p.managerId,
+    clientId: p.clientId,
     createdById: p.createdById,
     archivedAt: p.archivedAt,
     archivedById: p.archivedById,
@@ -157,12 +158,13 @@ export const getProject: Api["getProject"] = async (actor, id) => {
   const [projects, users] = await Promise.all([projectsById(actor.organizationId), usersById(actor.organizationId)]);
   const p = projects.get(id);
   if (!p || !projectVisible(actor, p)) throw new NotFoundError("Project");
-  const [counts, updates] = await Promise.all([taskCountsByProject(actor, [p.id]), latestStatusUpdates(actor.organizationId, p.id, 1)]);
+  const [counts, updates, clientSnap] = await Promise.all([taskCountsByProject(actor, [p.id]), latestStatusUpdates(actor.organizationId, p.id, 1), p.clientId ? ref(actor.organizationId, COL.parties, p.clientId).get() : null]);
   const manager = p.managerId ? users.get(p.managerId) : undefined;
   return {
     project: {
       ...projectRow(p),
       manager: manager ? { id: manager.id, fullName: manager.fullName, designation: manager.designation } : null,
+      client: clientSnap?.exists ? { id: clientSnap.id, name: clientSnap.get("name") as string } : null,
       createdBy: person(users.get(p.createdById)) ?? { id: p.createdById, fullName: "Unknown" },
       archivedBy: person(p.archivedById ? users.get(p.archivedById) : null),
       members: p.memberIds
@@ -183,7 +185,7 @@ export const listProjectOptions: Api["listProjectOptions"] = async (actor, opts 
     .filter((p) => (opts.forTaskCreation ? projectManageable(actor, p) && !p.archivedAt && p.status !== "CANCELLED" : projectVisible(actor, p)))
     .sort(by((p) => p.name, "asc"))
     .slice(0, 1000)
-    .map((p) => ({ id: p.id, code: p.code, name: p.name }));
+    .map((p) => ({ id: p.id, code: p.code, name: p.name, clientId: p.clientId }));
 };
 
 function parseProject(input: unknown): ProjectData {
@@ -199,6 +201,13 @@ async function assertActiveUsers(orgId: string, ids: string[], field: string) {
   if (unique.some((u) => users.get(u)?.status !== "ACTIVE")) throw new ValidationError("Selected people must be active team members.", { [field]: "One or more selected people are inactive or do not exist." });
 }
 
+/** The chosen client must be an existing client party. */
+async function assertClient(orgId: string, clientId: string | null) {
+  if (!clientId) return;
+  const snap = await ref(orgId, COL.parties, clientId).get();
+  if (!snap.exists || !snap.get("isClient")) throw new ValidationError("Choose an existing client.", { clientId: "Not a client." });
+}
+
 function projectFields(data: ProjectData) {
   return {
     name: data.name,
@@ -210,6 +219,7 @@ function projectFields(data: ProjectData) {
     priority: data.priority,
     status: data.status,
     managerId: data.managerId,
+    clientId: data.clientId,
   };
 }
 
@@ -217,6 +227,7 @@ export const createProject: Api["createProject"] = async (actor, input) => {
   if (!can(actor, "projects.create")) throw new ForbiddenError();
   const data = parseProject(input);
   await assertActiveUsers(actor.organizationId, [...(data.managerId ? [data.managerId] : []), ...data.memberIds], "memberIds");
+  await assertClient(actor.organizationId, data.clientId);
   const id = newId();
   const now = nowTs();
   const memberIds = [...new Set(data.memberIds)];
@@ -256,6 +267,7 @@ export const updateProject: Api["updateProject"] = async (actor, id, input) => {
   if (!can(actor, "projects.edit")) throw new ForbiddenError();
   const data = parseProject(input);
   const before = await findManageable(actor, id);
+  if (data.clientId !== before.clientId) await assertClient(actor.organizationId, data.clientId);
   await assertActiveUsers(actor.organizationId, [...(data.managerId && data.managerId !== before.managerId ? [data.managerId] : []), ...data.memberIds.filter((m) => !before.memberIds.includes(m))], "memberIds");
   const next = [...new Set(data.memberIds)];
   const toAdd = next.filter((m) => !before.memberIds.includes(m));
@@ -263,7 +275,7 @@ export const updateProject: Api["updateProject"] = async (actor, id, input) => {
   const now = nowTs();
   const fields = projectFields(data);
   const prev = { ...before, startDate: dayStr(before.startDate), expectedCompletionDate: dayStr(before.expectedCompletionDate) };
-  const changed = (["name", "siteAddress", "description", "startDate", "expectedCompletionDate", "priority", "status", "managerId"] as const).filter((k) => String(prev[k] ?? "") !== String(fields[k] ?? ""));
+  const changed = (["name", "siteAddress", "description", "startDate", "expectedCompletionDate", "priority", "status", "managerId", "clientId"] as const).filter((k) => String(prev[k] ?? "") !== String(fields[k] ?? ""));
   await adminDb().runTransaction(async (tx) => {
     const r = ref(actor.organizationId, COL.projects, id);
     const snap = await tx.get(r);

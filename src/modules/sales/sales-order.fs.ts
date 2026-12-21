@@ -902,8 +902,11 @@ export const salesOrderPrefill: Api["salesOrderPrefill"] = async (actor, opts) =
       .map(({ l, left }) => ({ clientPoLineId: l.id, description: l.description, allowedItemBrandIds: (l.allowedItemBrandIds ?? []) as string[], hsnSac: l.hsnSac ?? null, unit: l.unit, quantity: left, rate: dec.rate(l.rate), discountPct: String(Number(dec.pct(l.discountPct))), gstRate: String(Number(dec.pct(l.gstRate))), note: `Contract line ${l.lineNo}${l.boqRef ? ` (${l.boqRef})` : ""}: ${dec.qty(l.quantity)} ${l.unit}, ${used.get(l.id) ?? "0"} already on orders` }));
   } else if (projectId) {
     await assertProjectVisibleFs(actor, projectId);
+    // The project's own client comes first; else the client of its latest active client PO, else of its latest order.
+    const own = (await ref(orgId, COL.projects, projectId).get()).get("clientId");
     const cpos = (await col(orgId, COL.clientPos).where("projectId", "==", projectId).get()).docs.filter((d) => d.get("status") === "ACTIVE").sort((a, b) => String(b.get("poDate")).localeCompare(String(a.get("poDate"))));
-    if (cpos[0]) partyId = cpos[0].get("partyId");
+    if (typeof own === "string" && own) partyId = own;
+    else if (cpos[0]) partyId = cpos[0].get("partyId");
     else {
       const sos = (await col(orgId, COL.salesOrders).where("projectId", "==", projectId).get()).docs.filter((d) => d.get("status") !== "CANCELLED").sort((a, b) => toDateReq(b.get("createdAt")).getTime() - toDateReq(a.get("createdAt")).getTime());
       partyId = sos[0]?.get("partyId") ?? null;

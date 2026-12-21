@@ -313,6 +313,7 @@ async function Overview({ user, project, counts, capabilities, sp, commercial }:
             <h2 className="text-sm font-semibold">Project details</h2>
             {project.description && <p className="mt-2 text-sm whitespace-pre-line text-foreground/90">{project.description}</p>}
             <dl className="mt-3 space-y-2 text-sm">
+              <Detail icon={UserRound} label="Client" value={project.client ? <Link href={`/parties/${project.client.id}`} className="text-primary hover:underline">{project.client.name}</Link> : "—"} />
               <Detail icon={MapPin} label="Site address" value={project.siteAddress} />
               <Detail icon={UserRound} label="Project manager" value={project.manager ? project.manager.fullName : "—"} />
               <Detail icon={CalendarDays} label="Start → target completion" value={`${formatDate(project.startDate)} → ${formatDate(project.expectedCompletionDate)}`} />
@@ -374,7 +375,7 @@ async function Overview({ user, project, counts, capabilities, sp, commercial }:
   );
 }
 
-function Detail({ icon: Icon, label, value }: { icon: typeof MapPin; label: string; value: string }) {
+function Detail({ icon: Icon, label, value }: { icon: typeof MapPin; label: string; value: React.ReactNode }) {
   return (
     <div className="flex gap-2">
       <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />

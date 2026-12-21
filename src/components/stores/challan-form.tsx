@@ -16,6 +16,7 @@ import { callAction } from "@/lib/call-action";
 import { formatQty } from "@/lib/format";
 import { cmpQty, addQty } from "@/lib/money";
 import { cn, newId } from "@/lib/utils";
+import { canDeliver, addressLine, type PartyAddress } from "@/modules/parties/addresses";
 import { createChallanAction } from "@/modules/stores/actions";
 
 export type ChallanType = "ISSUE_TO_SITE" | "SITE_TO_SITE" | "RETURN_TO_STORE" | "RETURN_TO_SUPPLIER" | "CLIENT_DELIVERY";
@@ -36,7 +37,7 @@ export type ChallanFormData = {
 
 type Line = { key: string; itemBrandId: string | null; quantity: string; remarks: string };
 
-export function ChallanForm({ initial, lockProject, projects, locations, options, suppliers, clients, data, today }: { initial: { type: ChallanType; projectId: string | null; itemBrandId: string | null; qty: string; soId: string | null }; lockProject: boolean; projects: ProjectOpt[]; locations: LocOpt[]; options: ItemBrandOpt[]; suppliers: PartyOpt[]; clients: PartyOpt[]; data: ChallanFormData; today: string }) {
+export function ChallanForm({ initial, lockProject, projects, locations, options, suppliers, clients, data, today }: { initial: { type: ChallanType; projectId: string | null; itemBrandId: string | null; qty: string; soId: string | null }; lockProject: boolean; projects: ProjectOpt[]; locations: LocOpt[]; options: ItemBrandOpt[]; suppliers: PartyOpt[]; clients: (PartyOpt & { addresses?: PartyAddress[] })[]; data: ChallanFormData; today: string }) {
   const router = useRouter();
   const [type, setType] = useState<ChallanType>(initial.type);
   const [projectId, setProjectId] = useState<string | null>(initial.projectId);
@@ -47,6 +48,8 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
   const [partyId, setParty] = useState<string | null>(null);
   const [poId, setPo] = useState<string | null>(null);
   const [soId, setSo] = useState<string | null>(initial.soId);
+  /** Client delivery: a delivery address of the client's book; null = the order's own ship-to. */
+  const [shipToAddressId, setShipTo] = useState<string | null>(null);
   /** Client delivery straight from the supplier (PO) to the client's site. */
   const [direct, setDirect] = useState(false);
   const [head, setHead] = useState({ dispatchDate: today, expectedDate: "", vehicleNo: "", transporter: "", lrNumber: "", driverName: "", driverPhone: "", senderName: "", receiverName: "", remarks: "" });
@@ -76,6 +79,8 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
   const project = projects.find((p) => p.id === projectId);
   const projectSos = data.sos.filter((s) => s.projectId === projectId);
   const so = data.sos.find((s) => s.id === soId);
+  const shipChoices = (clients.find((c) => c.id === so?.partyId)?.addresses ?? []).filter((a) => a.status === "ACTIVE" && canDeliver(a));
+  const shipAddr = shipChoices.find((a) => a.id === shipToAddressId);
   // Any brand allowed on an order line may be delivered against it (its pending quantity shows on each of them).
   const soPending = new Map<string, string>();
   for (const l of so?.lines ?? []) for (const b of l.brands.length ? l.brands : [l.itemBrandId]) soPending.set(b, addQty(soPending.get(b) ?? "0", l.pending));
@@ -119,6 +124,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
     setParty(null);
     setPo(null);
     setSo(null);
+    setShipTo(null);
     setDirect(false);
     setErrors({});
   }
@@ -128,6 +134,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
     setFrom(defaultFrom(type, pid));
     setPo(null);
     setSo(null);
+    setShipTo(null);
   }
 
   async function save() {
@@ -141,6 +148,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
       partyId: type === "CLIENT_DELIVERY" ? (so?.partyId ?? null) : type === "RETURN_TO_SUPPLIER" ? partyId : null,
       poId: type === "RETURN_TO_SUPPLIER" || isDirect ? poId : null,
       soId: type === "CLIENT_DELIVERY" ? soId : null,
+      shipToAddressId: type === "CLIENT_DELIVERY" ? shipToAddressId : null,
       ...head,
       lines: lines.map((l) => ({ itemBrandId: l.itemBrandId, quantity: l.quantity, remarks: l.remarks })),
     };
@@ -210,10 +218,23 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
               onChange={(v) => {
                 touch();
                 setSo(v);
+                setShipTo(null);
                 if (v) setLines(isDirect ? directLines(v, poId) : soLines(v));
               }}
               placeholder={projectId ? "Select the approved sales order" : "Select the project first"}
               invalid={!!errors.soId}
+            />
+          </Field>
+        )}
+        {type === "CLIENT_DELIVERY" && so && (
+          <Field id="ch-shipto" label="Deliver to" error={errors.shipToAddressId} help={shipAddr ? `${shipAddr.name}, ${addressLine(shipAddr)}` : "The delivery address on the sales order. Pick another to ship to a different site."} className="sm:col-span-2">
+            <SingleSelect
+              id="ch-shipto"
+              options={shipChoices.map((a) => ({ value: a.id, label: a.label, hint: [a.city, a.pincode].filter(Boolean).join(" ") || undefined }))}
+              value={shipToAddressId}
+              onChange={(v) => (touch(), setShipTo(v))}
+              placeholder="Same as the sales order"
+              invalid={!!errors.shipToAddressId}
             />
           </Field>
         )}

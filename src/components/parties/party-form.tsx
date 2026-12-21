@@ -1,9 +1,10 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2 } from "lucide-react";
+import { Loader2, Plus, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { Controller, useForm } from "react-hook-form";
+import { useState } from "react";
+import { Controller, useForm, useWatch } from "react-hook-form";
 import type { z } from "zod";
 import { SingleSelect } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
@@ -12,15 +13,71 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useUnsavedWarning } from "@/hooks/use-unsaved-warning";
+import { toast } from "sonner";
 import { callAction } from "@/lib/call-action";
 import { applyActionResult } from "@/lib/forms";
 import { GST_STATES, TDS_SECTIONS } from "@/lib/gst";
 import { createPartyAction, updatePartyAction } from "@/modules/parties/actions";
+import { partyAddressSchema, type AddressKind } from "@/modules/parties/addresses";
 import { partyInputSchema, type PartyInput } from "@/modules/parties/validation";
 
 type Output = z.output<typeof partyInputSchema>;
 
 const stateOptions = Object.entries(GST_STATES).map(([value, name]) => ({ value, label: `${value} – ${name}` }));
+
+type AddrRow = { key: number; label: string; name: string; address: string; city: string; stateCode: string | null; pincode: string; gstin: string; contactPerson: string; phone: string };
+const blankRow = (key: number, label = ""): AddrRow => ({ key, label, name: "", address: "", city: "", stateCode: null, pincode: "", gstin: "", contactPerson: "", phone: "" });
+const rowStarted = (r: AddrRow) => !!(r.name || r.address || r.city || r.pincode || r.gstin || r.stateCode || r.contactPerson || r.phone);
+
+/** One billing or delivery address block on the Add client form. */
+function AddressRowFields({ kind, row, errors, onChange, onRemove }: { kind: AddressKind; row: AddrRow; errors: Record<string, string>; onChange: (p: Partial<AddrRow>) => void; onRemove?: () => void }) {
+  const billing = kind === "BILLING";
+  const id = (f: string) => `${kind}-${row.key}-${f}`;
+  return (
+    <div className="space-y-3 rounded-lg border p-3 sm:col-span-2">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field id={id("label")} label="Label" error={errors.label} help="How you will recognise it, e.g. Head Office, Noida Site.">
+          <Input id={id("label")} autoComplete="off" value={row.label} onChange={(e) => onChange({ label: e.target.value })} />
+        </Field>
+        <Field id={id("name")} label={billing ? "Billing name" : "Consignee / site name"} error={errors.name} help={billing ? "As on the GST registration." : "Who receives the material."}>
+          <Input id={id("name")} autoComplete="off" value={row.name} onChange={(e) => onChange({ name: e.target.value })} />
+        </Field>
+      </div>
+      <Field id={id("address")} label="Address" error={errors.address}>
+        <Textarea id={id("address")} rows={2} value={row.address} onChange={(e) => onChange({ address: e.target.value })} />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field id={id("city")} label="City" error={errors.city}>
+          <Input id={id("city")} autoComplete="off" value={row.city} onChange={(e) => onChange({ city: e.target.value })} />
+        </Field>
+        <Field id={id("state")} label="State" error={errors.stateCode}>
+          <SingleSelect id={id("state")} options={stateOptions} value={row.stateCode} onChange={(v) => onChange({ stateCode: v })} placeholder="Select state" searchPlaceholder="Search state or code…" invalid={!!errors.stateCode} />
+        </Field>
+        <Field id={id("pin")} label="PIN code" error={errors.pincode}>
+          <Input id={id("pin")} inputMode="numeric" maxLength={6} autoComplete="off" value={row.pincode} onChange={(e) => onChange({ pincode: e.target.value })} />
+        </Field>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {billing && (
+          <Field id={id("gstin")} label="GSTIN" error={errors.gstin} help="Blank if unregistered.">
+            <Input id={id("gstin")} className="uppercase" maxLength={15} autoComplete="off" value={row.gstin} onChange={(e) => onChange({ gstin: e.target.value })} />
+          </Field>
+        )}
+        <Field id={id("contact")} label="Contact person" error={errors.contactPerson}>
+          <Input id={id("contact")} autoComplete="off" value={row.contactPerson} onChange={(e) => onChange({ contactPerson: e.target.value })} />
+        </Field>
+        <Field id={id("phone")} label="Phone" error={errors.phone}>
+          <Input id={id("phone")} type="tel" autoComplete="off" value={row.phone} onChange={(e) => onChange({ phone: e.target.value })} />
+        </Field>
+      </div>
+      {onRemove && (
+        <Button type="button" variant="ghost" size="sm" onClick={onRemove}>
+          <X /> Remove this address
+        </Button>
+      )}
+    </div>
+  );
+}
 
 export function PartyForm({ partyId, code, defaults, returnTo }: { partyId?: string; code?: string; defaults?: Partial<PartyInput>; returnTo?: string }) {
   const router = useRouter();
@@ -54,10 +111,55 @@ export function PartyForm({ partyId, code, defaults, returnTo }: { partyId?: str
     },
   });
   const { errors, isSubmitting, isDirty } = form.formState;
-  useUnsavedWarning(isDirty && !isSubmitting);
+  const isClient = useWatch({ control: form.control, name: "isClient" });
+  // Billing / delivery addresses are entered here only when adding; after that they are managed on the client page.
+  const [billing, setBilling] = useState<AddrRow>(blankRow(0, "Billing address"));
+  const [deliveries, setDeliveries] = useState<AddrRow[]>([blankRow(1, "Delivery address")]);
+  const [nextKey, setNextKey] = useState(2);
+  const [addrErrors, setAddrErrors] = useState<Record<number, Record<string, string>>>({});
+  useUnsavedWarning((isDirty || rowStarted(billing) || deliveries.some(rowStarted)) && !isSubmitting);
+
+  /** Started blocks → address-book entries (the first of each kind is the default). */
+  function buildAddresses(values: Output) {
+    const errs: Record<number, Record<string, string>> = {};
+    const out: unknown[] = [];
+    const rows: [AddrRow, AddressKind, boolean][] = [[billing, "BILLING", true], ...deliveries.map((d, i): [AddrRow, AddressKind, boolean] => [d, "DELIVERY", i === 0])];
+    for (const [r, kind, isDefault] of rows) {
+      if (!rowStarted(r)) continue;
+      const fallbackName = kind === "BILLING" ? values.legalName || values.name : values.name;
+      const input = {
+        kind,
+        label: r.label || (kind === "BILLING" ? "Billing address" : "Delivery address"),
+        name: r.name || fallbackName,
+        address: r.address,
+        city: r.city,
+        stateCode: r.stateCode,
+        pincode: r.pincode,
+        gstin: kind === "BILLING" ? r.gstin : null,
+        contactPerson: r.contactPerson,
+        phone: r.phone,
+        isDefaultBilling: kind === "BILLING" && isDefault,
+        isDefaultDelivery: kind === "DELIVERY" && isDefault,
+      };
+      const parsed = partyAddressSchema.safeParse(input);
+      if (!parsed.success) errs[r.key] = Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0] ?? "form"), i.message]));
+      else out.push(input);
+    }
+    setAddrErrors(errs);
+    return Object.keys(errs).length ? null : out;
+  }
 
   async function onSubmit(values: Output) {
-    const res = partyId ? await callAction(updatePartyAction, partyId, values) : await callAction(createPartyAction, values);
+    let payload: unknown = values;
+    if (!partyId && values.isClient) {
+      const addresses = buildAddresses(values);
+      if (!addresses) {
+        toast.error("Check the billing / delivery address details.");
+        return;
+      }
+      payload = { ...values, addresses };
+    }
+    const res = partyId ? await callAction(updatePartyAction, partyId, values) : await callAction(createPartyAction, payload);
     if (!applyActionResult(res, form.setError, partyId ? "Party updated" : "Party created")) return;
     form.reset(form.getValues());
     router.push(returnTo ?? `/parties/${res.data.id}`);
@@ -129,6 +231,32 @@ export function PartyForm({ partyId, code, defaults, returnTo }: { partyId?: str
           <Input inputMode="numeric" maxLength={6} autoComplete="off" {...reg("pincode")} />
         </Field>
       </FormSection>
+
+      {!partyId && isClient && (
+        <>
+          <FormSection title="Billing address" description="Where bills are raised. Leave blank to bill on the registered address above. The name and GSTIN here appear on the bill.">
+            <AddressRowFields kind="BILLING" row={billing} errors={addrErrors[billing.key] ?? {}} onChange={(p) => setBilling((r) => ({ ...r, ...p }))} />
+          </FormSection>
+          <FormSection title="Delivery addresses" description="Sites or warehouses where material is delivered. They can be picked as the site address when creating a project, and as the delivery address on challans.">
+            {deliveries.map((d) => (
+              <AddressRowFields key={d.key} kind="DELIVERY" row={d} errors={addrErrors[d.key] ?? {}} onChange={(p) => setDeliveries((rows) => rows.map((r) => (r.key === d.key ? { ...r, ...p } : r)))} onRemove={deliveries.length > 1 ? () => setDeliveries((rows) => rows.filter((r) => r.key !== d.key)) : undefined} />
+            ))}
+            <div className="sm:col-span-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDeliveries((rows) => [...rows, blankRow(nextKey, `Delivery address ${rows.length + 1}`)]);
+                  setNextKey((k) => k + 1);
+                }}
+              >
+                <Plus /> Add another delivery address
+              </Button>
+            </div>
+          </FormSection>
+        </>
+      )}
 
       <FormSection title="Commercial & bank">
         <Field id="paymentTermsDays" label="Payment terms (days)" error={errors.paymentTermsDays?.message} help="Used to compute due dates on bills and invoices.">

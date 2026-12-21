@@ -1,6 +1,6 @@
 import "server-only";
 import type { DocumentData } from "firebase-admin/firestore";
-import { ConflictError, NotFoundError } from "@/lib/errors";
+import { ConflictError, NotFoundError, ValidationError } from "@/lib/errors";
 import { adminDb } from "@/lib/firebase/admin";
 import { usersById } from "@/lib/firebase/masters";
 import { dec, enc } from "@/lib/firebase/numbers";
@@ -10,7 +10,8 @@ import { can } from "@/lib/permissions/definitions";
 import { parseInput, requirePermission } from "@/modules/commercial/core";
 import type { Api } from "./service.types";
 import { partyCapabilities } from "./service.shared";
-import { addressesOf } from "./addresses";
+import { z } from "zod";
+import { MAX_ADDRESSES, addressesOf, partyAddressSchema, type PartyAddress } from "./addresses";
 import { partyInputSchema, partyListQuerySchema } from "./validation";
 
 /**
@@ -87,6 +88,19 @@ const toDoc = (data: PartyData) => ({ ...data, nameLower: lower(data.name), cred
 export const createParty: Api["createParty"] = async (actor, input) => {
   requirePermission(actor, "parties.manage");
   const data = parseInput(partyInputSchema, input);
+  // Billing / delivery addresses entered on the Add form become the first entries of the client's address book.
+  const extra = parseInput(z.array(partyAddressSchema).max(MAX_ADDRESSES), (input as { addresses?: unknown } | null)?.addresses ?? []);
+  if (extra.length && !data.isClient) throw new ValidationError("Billing and delivery addresses are kept for clients. Mark this party as a client first.");
+  const labels = extra.map((a) => a.label.toLowerCase());
+  if (new Set(labels).size !== labels.length) throw new ValidationError("Each address needs its own label.");
+  const book: PartyAddress[] = extra.map((a) => ({ ...a, id: newId(), status: "ACTIVE" as const }));
+  for (const role of ["isDefaultBilling", "isDefaultDelivery"] as const) {
+    let seen = false;
+    for (const a of book) {
+      if (a[role] && seen) a[role] = false;
+      seen ||= a[role];
+    }
+  }
   const id = newId();
   const now = nowTs();
   const code = await adminDb().runTransaction(async (tx) => {
@@ -94,7 +108,7 @@ export const createParty: Api["createParty"] = async (actor, input) => {
     if (data.gstin) claims.push(await claimUnique(tx, actor.organizationId, GSTIN, data.gstin, id, gstinClash));
     const code = await allocateCode(tx, actor.organizationId, "PARTY");
     claims.forEach((commit) => commit());
-    tx.create(ref(actor.organizationId, COL.parties, id), { ...toDoc(data), organizationId: actor.organizationId, code, createdById: actor.id, createdAt: now, updatedAt: now });
+    tx.create(ref(actor.organizationId, COL.parties, id), { ...toDoc(data), addresses: book, organizationId: actor.organizationId, code, createdById: actor.id, createdAt: now, updatedAt: now });
     touch(tx, actor.organizationId, COL.parties);
     auditTx(tx, { organizationId: actor.organizationId, actorId: actor.id, action: "party.created", entityType: "party", entityId: id, summary: `Created ${[data.isClient && "client", data.isSupplier && "supplier"].filter(Boolean).join(" & ")} ${code} – ${data.name}` });
     return code;

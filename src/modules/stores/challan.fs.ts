@@ -1,5 +1,5 @@
 import "server-only";
-import { snapshotFrom, type AddressSnapshot } from "@/modules/parties/addresses";
+import { addressesOf, canDeliver, snapshotFrom, snapshotOfAddress, type AddressSnapshot } from "@/modules/parties/addresses";
 import { FieldValue, type DocumentData, type Transaction } from "firebase-admin/firestore";
 import { NotFoundError, ValidationError } from "@/lib/errors";
 import { adminDb } from "@/lib/firebase/admin";
@@ -178,6 +178,15 @@ async function prepareCreate(tx: Transaction, actor: Actor, d: ChallanData, v: A
     partyId = so.partyId;
     projectId = so.projectId;
     addresses = { shipTo: snapshotFrom(so.shipTo), billTo: snapshotFrom(so.billTo) };
+    if (d.shipToAddressId) {
+      // Ship to another delivery address of this client's book (e.g. a different site) instead of the order's own.
+      const book = addressesOf((await tx.get(ref(orgId, COL.parties, so.partyId))).data()?.addresses);
+      const a = book.find((x) => x.id === d.shipToAddressId);
+      if (!a) throw new ValidationError("That address is not in this client's address book.", { shipToAddressId: "Not this client's address." });
+      if (a.status !== "ACTIVE") throw new ValidationError(`The address "${a.label}" is inactive.`, { shipToAddressId: "Inactive address." });
+      if (!canDeliver(a)) throw new ValidationError(`"${a.label}" is a billing-only address and cannot be delivered to.`, { shipToAddressId: "Billing-only address." });
+      addresses = { ...addresses, shipTo: snapshotOfAddress(a) };
+    }
   } else if (d.lines.some((l) => l.soLineId)) {
     // Site issue traced to sales-order lines: each must be the same material on an order of this project.
     const sos = d.projectId ? await tx.get(col(orgId, COL.salesOrders).where("projectId", "==", d.projectId)) : null;
