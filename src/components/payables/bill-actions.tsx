@@ -1,5 +1,6 @@
 "use client";
 
+import { SHOW_NOTES } from "@/lib/features";
 import { Ban, CheckCircle2, Pencil, ShieldAlert, ThumbsDown, ThumbsUp, Wallet } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
@@ -37,7 +38,7 @@ export function BillActions({ id, version, can, hasExceptions, projectId }: { id
       )}
       <DocActions
         actions={can.requestChange ? [...defs, requestChangeDef()] : defs}
-        moreLinks={can.note ? [{ label: "Credit / debit note", href: `/notes/new?billId=${id}` }] : []}
+        moreLinks={SHOW_NOTES && can.note ? [{ label: "Credit / debit note", href: `/notes/new?billId=${id}` }] : []}
         run={withRequestChange("supplier_bill", id, (key, note) => callAction(billActionAction, id, (key === "override" ? (can.approve ? "approve" : "submit") : key) as never, { version, note, override: key === "override" }))}
         onDone={(key, res) => {
           const d = (res as { data?: { approved?: boolean; exceptions?: string[] } }).data;

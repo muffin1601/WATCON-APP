@@ -1,4 +1,5 @@
 import { ArrowRight, Inbox, PackageCheck, Truck } from "lucide-react";
+import { SHOW_INBOX } from "@/lib/features";
 import Link from "next/link";
 import { COL } from "@/lib/firebase/paths";
 import { col } from "@/lib/firebase/store";
@@ -16,7 +17,7 @@ async function overdueDeliveries(user: Actor): Promise<number> {
 
 /** Dashboard card: what is waiting on this user across modules (approvals, receipts, late deliveries). */
 export async function MyWork({ user }: { user: Actor }) {
-  const showApprovals = can(user, "approvals.view") || user.role === "SUPER_ADMIN";
+  const showApprovals = SHOW_INBOX && (can(user, "approvals.view") || user.role === "SUPER_ADMIN");
   const [approvals, amendments, overdue] = await Promise.all([
     showApprovals ? listApprovals(user) : Promise.resolve([]),
     showApprovals ? listSoAmendmentRequests(user) : Promise.resolve([]),

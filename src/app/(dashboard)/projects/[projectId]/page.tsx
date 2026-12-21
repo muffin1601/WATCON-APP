@@ -18,6 +18,7 @@ import { MrpSection } from "@/components/planning/mrp-section";
 import { ProjectArchiveButton } from "@/components/projects/project-archive-button";
 import { PROJECT_TABS } from "@/components/projects/project-breadcrumbs";
 import { SHOW_PROJECT_TASKS } from "@/components/projects/flags";
+import { SHOW_NOTES, SHOW_TALLY_RECORDS } from "@/lib/features";
 import { ProjectSwitcher } from "@/components/projects/project-switcher";
 import { StatusUpdateForm } from "@/components/projects/status-update-form";
 import { ReportActions } from "@/components/reports/report-actions";
@@ -92,7 +93,7 @@ function buildGroups(user: Actor, counts: Partial<Record<DocKind, DocCount>>, ta
     { key: "purchases", label: "Purchases", tabs: [...doc("purchase-orders"), ...doc("rate-enquiries"), ...doc("supplier-bills"), ...doc("payments")] },
     { key: "site", label: "Site Challans", tabs: [...doc("challans"), ...doc("site-receipts")] },
     { key: "billing", label: "Running Bills", tabs: [...doc("running-bills")] },
-    { key: "accounts", label: "Accounts", tabs: [...perm("accounts.view", "accounts"), ...doc("client-receipts"), ...doc("notes")] },
+    { key: "accounts", label: "Accounts", tabs: [...perm("accounts.view", "accounts"), ...doc("client-receipts"), ...(SHOW_NOTES ? doc("notes") : [])] },
     { key: "records", label: "Documents", tabs: [{ key: "documents", label: PROJECT_TABS.documents }, { key: "activity", label: PROJECT_TABS.activity }, { key: "history", label: PROJECT_TABS.history }, { key: "team", label: PROJECT_TABS.team }] },
   ];
   const hidden = new Set<string>([
@@ -315,7 +316,6 @@ async function Overview({ user, project, counts, capabilities, sp, commercial }:
             <dl className="mt-3 space-y-2 text-sm">
               <Detail icon={UserRound} label="Client" value={project.client ? <Link href={`/parties/${project.client.id}`} className="text-primary hover:underline">{project.client.name}</Link> : "—"} />
               <Detail icon={MapPin} label="Site address" value={project.siteAddress} />
-              <Detail icon={UserRound} label="Project manager" value={project.manager ? project.manager.fullName : "—"} />
               <Detail icon={CalendarDays} label="Start → target completion" value={`${formatDate(project.startDate)} → ${formatDate(project.expectedCompletionDate)}`} />
             </dl>
           </section>
@@ -497,9 +497,9 @@ async function AccountsTab({ user, projectId }: { user: Actor; projectId: string
         { label: "Sales Order value", value: figures.salesOrderValue, href: tab("sales-orders") },
         { label: "Running bills", value: figures.runningBills, href: tab("running-bills") },
         { label: "Remaining to receive on running bills", value: figures.runningBillsDue, href: tab("running-bills"), tone: cmpMoney(figures.runningBillsDue, "0") > 0 ? "warn" : undefined },
-        { label: "Tally invoice value (reference)", value: figures.tallyInvoiceValue, href: "/invoice-records" },
+        ...(SHOW_TALLY_RECORDS ? [{ label: "Tally invoice value (reference)", value: figures.tallyInvoiceValue, href: "/invoice-records" }] : []),
         { label: "Client payments received", value: figures.clientPaymentsReceived, href: tab("client-receipts"), tone: "good" },
-        { label: "Outstanding invoice amount", value: figures.outstandingInvoice, href: "/invoice-records", tone: cmpMoney(figures.outstandingInvoice, "0") > 0 ? "warn" : undefined },
+        ...(SHOW_TALLY_RECORDS ? [{ label: "Outstanding invoice amount", value: figures.outstandingInvoice, href: "/invoice-records", tone: cmpMoney(figures.outstandingInvoice, "0") > 0 ? ("warn" as const) : undefined }] : []),
         { label: "Contract not yet billed", value: figures.unbilled, href: tab("running-bills") },
         { label: "Remaining contract payment", value: figures.remainingContractPayment, href: "#client-summary" },
         { label: "Client advances", value: figures.clientAdvances, href: tab("client-receipts") },

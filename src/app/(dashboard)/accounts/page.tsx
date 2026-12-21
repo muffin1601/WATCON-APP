@@ -1,5 +1,6 @@
 import { BookOpen } from "lucide-react";
 import { RecordClientPaymentButton } from "@/components/payables/client-account";
+import { SHOW_TALLY_RECORDS } from "@/lib/features";
 import { can } from "@/lib/permissions/definitions";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -95,12 +96,16 @@ async function Overview({ user, projectId, clientId }: { user: User; projectId?:
     { label: "Running bills", value: t.runningBills, href: qs("/running-bills"), help: "Running bills submitted to the client (this-bill value, incl. GST)." },
     { label: "Delivered, not yet billed (excl. GST)", value: t.deliveredNotBilled, href: qs("/running-bills/new"), help: "Material delivered (at sales-order rates) minus running bills raised, both excluding GST — ready to bill. Open to create the running bill.", tone: pos(t.deliveredNotBilled) ? "warn" : undefined },
     { label: "Contract not yet billed", value: t.unbilled, href: qs("/sales-orders", "status=APPROVED", cq), help: "Sales order value not yet on a running bill (delivered or not)." },
+    ...(!SHOW_TALLY_RECORDS ? [] : [
     { label: "Tally invoices recorded", value: t.tallyInvoiceValue, href: qs("/invoice-records"), help: "Invoices raised in Tally and recorded here (references only — Tally is the official source)." },
     { label: "Credit notes", value: t.creditNotes, href: qs("/invoice-records"), help: "Client credit notes recorded against Tally invoices." },
+    ] satisfies Fig[]),
     { label: "Client payments received", value: t.clientPaymentsReceived, href: qs("/payments", "direction=IN", cq), help: "Money received from clients (incl. TDS deducted by them).", tone: "good" },
     { label: "Client advances", value: t.clientAdvances, href: qs("/payments", "direction=IN", "advances=1", cq), help: "Money received beyond the running bills due — held as advance." },
     { label: "Client outstanding (running bills)", value: t.clientOutstanding, href: qs("/running-bills"), help: "Certified running bills minus the payments applied to them (oldest first).", tone: pos(t.clientOutstanding) ? "warn" : undefined },
+    ...(!SHOW_TALLY_RECORDS ? [] : [
     { label: "Outstanding against Tally invoices", value: t.outstandingInvoice, href: qs("/invoice-records"), help: "Tally invoiced (less credit notes) minus money received. Indicative — invoices are never “paid” here.", tone: pos(t.outstandingInvoice) ? "warn" : undefined },
+    ] satisfies Fig[]),
     { label: "Remaining contract payment", value: t.remainingContractPayment, href: qs("/sales-orders", "status=APPROVED", cq), help: "Contract value not yet received." },
   ];
   const supplier: Fig[] = [

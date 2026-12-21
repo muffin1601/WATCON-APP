@@ -13,3 +13,12 @@ export const SHOW_TASKS = false;
  * memberships are kept (editing a member keeps them). Set to true to bring it all back.
  */
 export const SHOW_DEPARTMENTS = false;
+
+/** SHOW_INBOX: the approvals inbox (/approvals) and its dashboard tiles. Off: the page redirects and the links are hidden. */
+export const SHOW_INBOX = false;
+
+/** SHOW_TALLY_RECORDS: Tally invoice records (/invoice-records). Off: the pages redirect and menu / quick-add links are hidden. */
+export const SHOW_TALLY_RECORDS = false;
+
+/** SHOW_NOTES: credit / debit notes (/notes). Off: the pages redirect and menu, project tab and bill links are hidden. */
+export const SHOW_NOTES = false;

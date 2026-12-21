@@ -32,7 +32,7 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SHOW_TASKS, SHOW_DEPARTMENTS } from "@/lib/features";
+import { SHOW_DEPARTMENTS, SHOW_INBOX, SHOW_NOTES, SHOW_TALLY_RECORDS, SHOW_TASKS } from "@/lib/features";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 
@@ -53,7 +53,7 @@ export function navGroups(user: NavUser): Group[] {
       label: null,
       items: [
         { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-        ...item(has("approvals.view"), { href: "/approvals", label: "Inbox", icon: Inbox }),
+        ...item(SHOW_INBOX && has("approvals.view"), { href: "/approvals", label: "Inbox", icon: Inbox }),
         { href: "/projects", label: "Projects", icon: FolderKanban },
         ...item(SHOW_TASKS, { href: "/tasks", label: "Tasks", icon: ListChecks }),
       ],
@@ -94,9 +94,9 @@ export function navGroups(user: NavUser): Group[] {
       label: "Accounts",
       items: [
         ...item(has("accounts.view"), { href: "/accounts", label: "Project Accounts", icon: Wallet }),
-        ...(user.tallyRecords ? item(has("invoice.view"), { href: "/invoice-records", label: "Tally Invoice Records", icon: FileText }) : []),
+        ...(SHOW_TALLY_RECORDS && user.tallyRecords ? item(has("invoice.view"), { href: "/invoice-records", label: "Tally Invoice Records", icon: FileText }) : []),
         ...item(has("payments.view"), { href: "/payments", label: "Payments & Receipts", icon: HandCoins }),
-        ...item(has("bills.view"), { href: "/notes", label: "Credit / Debit Notes", icon: StickyNote }),
+        ...item(SHOW_NOTES && has("bills.view"), { href: "/notes", label: "Credit / Debit Notes", icon: StickyNote }),
       ],
     },
     {

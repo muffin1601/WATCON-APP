@@ -1,4 +1,4 @@
-import { SHOW_TASKS } from "@/lib/features";
+import { SHOW_TALLY_RECORDS, SHOW_TASKS } from "@/lib/features";
 import type { PermissionKey } from "@/lib/permissions/definitions";
 
 /**
@@ -31,5 +31,5 @@ const ALL_QUICK_ACTIONS: QuickAction[] = [
   { key: "paymentOut", label: "Supplier payment", group: "Accounts", perm: "payments.manage", href: (p) => withProject("/payments/new", p, "direction=OUT") },
 ];
 
-/** Tasks are temporarily switched off (see `@/lib/features`). */
-export const QUICK_ACTIONS = ALL_QUICK_ACTIONS.filter((a) => SHOW_TASKS || a.key !== "task");
+/** Tasks and Tally records are temporarily switched off (see `@/lib/features`). */
+export const QUICK_ACTIONS = ALL_QUICK_ACTIONS.filter((a) => (SHOW_TASKS || a.key !== "task") && (SHOW_TALLY_RECORDS || a.key !== "tally"));
