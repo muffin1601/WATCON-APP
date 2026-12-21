@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
+import { SHOW_DEPARTMENTS } from "@/lib/features";
 import { DepartmentMultiSelect, SingleSelect, departmentOptions, type DepartmentOption } from "@/components/forms/combobox";
 import { Field, FormSection } from "@/components/forms/field";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ import { createMemberAction, updateMemberAction } from "@/modules/members/action
 import { ASSIGNABLE_ROLES, memberUpdateSchema } from "@/modules/members/validation";
 
 const ROLE_HELP: Record<string, string> = {
-  ADMIN: "Admins manage projects, departments, members, tasks and commercial records within their permissions.",
+  ADMIN: "Admins manage projects, members and commercial records within their permissions.",
   USER: "Users see and update their own assigned tasks.",
   PROJECT_MANAGER: "Requirements, requisitions, site receipts, running bills and project accounts for their projects.",
   SITE_ENGINEER: "Site receipts, consumption, requisitions and measurements for their projects.",
@@ -101,6 +102,7 @@ export function MemberForm({ departments, memberId, employeeCode, defaults, canA
         </Field>
       </FormSection>
 
+      {SHOW_DEPARTMENTS && (
       <FormSection title="Departments" description="A member can belong to several departments; one is primary.">
         <Field id="primaryDepartmentId" label="Primary department" error={errors.primaryDepartmentId?.message}>
           <Controller
@@ -135,6 +137,7 @@ export function MemberForm({ departments, memberId, employeeCode, defaults, canA
           />
         </Field>
       </FormSection>
+      )}
 
       <FormSection title="Account" description={isEdit ? "Sign-in identity and access level." : "The member signs in with this email or username."}>
         <Field id="email" label="Email" required error={errors.email?.message}>

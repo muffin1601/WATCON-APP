@@ -41,7 +41,7 @@ export default async function ReportsPage({ searchParams }: PageProps<"/reports"
             ))}
           </div>
         )}
-        <p className="mt-6 text-xs text-muted-foreground">Task reports (project, department and member task lists) are available from those pages&apos; print / export buttons.</p>
+        <p className="mt-6 text-xs text-muted-foreground">Task reports (project and member task lists) are available from those pages&apos; print / export buttons.</p>
       </>
     );
   }

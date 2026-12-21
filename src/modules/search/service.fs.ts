@@ -2,7 +2,7 @@ import "server-only";
 import type { DocumentData, Query } from "firebase-admin/firestore";
 import { DOC_TYPES, fiscalYearOf } from "@/lib/doc-numbering";
 import { can, type Actor, type PermissionKey } from "@/lib/permissions/definitions";
-import { SHOW_TASKS } from "@/lib/features";
+import { SHOW_DEPARTMENTS, SHOW_TASKS } from "@/lib/features";
 import { departmentsById, memberVisible, projectsById, projectVisible, usersById, visibleTasks } from "@/lib/firebase/masters";
 import { COL, type CollectionName } from "@/lib/firebase/paths";
 import { col, has } from "@/lib/firebase/store";
@@ -45,7 +45,7 @@ export async function globalSearch(actor: Actor, raw: string): Promise<SearchHit
   const projectHits = [...projects.values()].filter((p) => projectVisible(actor, p) && (has(p.name, q) || has(p.code, q) || has(p.siteAddress, q))).slice(0, 5);
   const taskHits = tasks.filter((t) => has(t.title, q) || has(t.code, q)).slice(0, 6);
   const memberHits = [...users.values()].filter((u) => memberVisible(actor, u) && (has(u.fullName, q) || has(u.employeeCode, q) || has(u.email, q))).slice(0, 5);
-  const deptHits = [...departments.values()].filter((d) => has(d.name, q) || has(d.code, q)).slice(0, 4);
+  const deptHits = !SHOW_DEPARTMENTS ? [] : [...departments.values()].filter((d) => has(d.name, q) || has(d.code, q)).slice(0, 4);
   const [docHits, partyHits, itemHits] = await Promise.all([searchDocuments(actor, q, projects), searchParties(actor, q), searchItems(actor, q)]);
   return [
     ...projectHits.map((p) => ({ type: "project" as const, id: p.id, title: p.name, subtitle: `${p.code} · ${p.siteAddress}`, href: `/projects/${p.id}` })),

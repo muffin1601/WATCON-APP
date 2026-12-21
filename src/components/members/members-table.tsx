@@ -7,7 +7,7 @@ import { EmptyState } from "@/components/shared/states";
 import { DataTable, type DataTableColumn } from "@/components/tables/data-table";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { SHOW_TASKS } from "@/lib/features";
+import { SHOW_DEPARTMENTS, SHOW_TASKS } from "@/lib/features";
 import { MemberStatusConfirm } from "./member-actions";
 
 export type MemberRow = {
@@ -84,16 +84,20 @@ export function MembersTable({ rows, canCreate }: { rows: MemberRow[]; canCreate
       ),
     },
     { id: "designation", header: "Designation", cell: ({ row }) => <span className="text-muted-foreground">{row.original.designation ?? "—"}</span> },
-    {
-      id: "department",
-      header: "Department",
-      cell: ({ row }) => (
-        <span className="whitespace-nowrap">
-          {row.original.primaryDepartment ?? "—"}
-          {row.original.otherDepartments > 0 && <span className="ml-1 text-xs text-muted-foreground">+{row.original.otherDepartments}</span>}
-        </span>
-      ),
-    },
+    ...(SHOW_DEPARTMENTS
+      ? [
+          {
+            id: "department",
+            header: "Department",
+            cell: ({ row }: { row: { original: MemberRow } }) => (
+              <span className="whitespace-nowrap">
+                {row.original.primaryDepartment ?? "—"}
+                {row.original.otherDepartments > 0 && <span className="ml-1 text-xs text-muted-foreground">+{row.original.otherDepartments}</span>}
+              </span>
+            ),
+          },
+        ]
+      : []),
     { id: "email", header: "Email", cell: ({ row }) => <span className="text-muted-foreground">{row.original.email}</span> },
     { id: "phone", header: "Phone", cell: ({ row }) => <span className="whitespace-nowrap text-muted-foreground">{row.original.phone ?? "—"}</span> },
     ...(SHOW_TASKS

@@ -32,7 +32,7 @@ import {
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { SHOW_TASKS } from "@/lib/features";
+import { SHOW_TASKS, SHOW_DEPARTMENTS } from "@/lib/features";
 import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 
@@ -106,7 +106,7 @@ export function navGroups(user: NavUser): Group[] {
     {
       label: "Settings",
       items: [
-        { href: "/departments", label: "Departments", icon: ClipboardCheck },
+        ...(SHOW_DEPARTMENTS ? [{ href: "/departments", label: "Departments", icon: ClipboardCheck }] : []),
         user.canViewMembers ? { href: "/team-members", label: "Team Members", icon: Users } : { href: `/team-members/${user.id}`, label: "My Profile", icon: UserRound, match: "/team-members" },
         { href: "/settings", label: "Administration", icon: Settings },
       ],

@@ -13,7 +13,7 @@ import { TaskTable } from "@/components/tasks/task-table";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { requireUser } from "@/lib/auth/session";
-import { SHOW_TASKS } from "@/lib/features";
+import { SHOW_DEPARTMENTS, SHOW_TASKS } from "@/lib/features";
 import { formatDate, formatDateTime, initials } from "@/lib/format";
 import { orNotFound } from "@/lib/pages";
 import { can } from "@/lib/permissions/definitions";
@@ -93,7 +93,9 @@ export default async function MemberProfilePage({ params, searchParams }: PagePr
             ))}
           </dl>
         </section>
-        <section className="rounded-xl border bg-card p-5" aria-labelledby="memberships">
+        <section className="rounded-xl border bg-card p-5" aria-label="Departments and projects">
+          {SHOW_DEPARTMENTS && (
+            <>
           <h2 id="memberships" className="mb-3 text-sm font-semibold">
             Departments
           </h2>
@@ -114,7 +116,9 @@ export default async function MemberProfilePage({ params, searchParams }: PagePr
               ))}
             </ul>
           )}
-          <h2 className="mt-5 mb-3 border-t pt-4 text-sm font-semibold">Projects</h2>
+            </>
+          )}
+          <h2 className={SHOW_DEPARTMENTS ? "mt-5 mb-3 border-t pt-4 text-sm font-semibold" : "mb-3 text-sm font-semibold"}>Projects</h2>
           {projects.length === 0 ? (
             <p className="text-sm text-muted-foreground">No visible projects.</p>
           ) : (

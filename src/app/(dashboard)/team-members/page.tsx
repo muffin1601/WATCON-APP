@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { requirePagePermission } from "@/lib/auth/session";
 import { ROLE_LABELS, can } from "@/lib/permissions/definitions";
 import { listDepartmentOptions } from "@/modules/departments/service";
+import { SHOW_DEPARTMENTS } from "@/lib/features";
 import { listMembers } from "@/modules/members/service";
 
 export const metadata: Metadata = { title: "Team Members" };
@@ -23,7 +24,7 @@ export default async function TeamMembersPage({ searchParams }: PageProps<"/team
     <>
       <PageHeader
         title="Team Members"
-        description="Employees, their departments and workload."
+        description={SHOW_DEPARTMENTS ? "Employees, their departments and workload." : "Employees and their workload."}
         breadcrumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Team Members" }]}
         actions={
           canCreate && (
@@ -35,9 +36,9 @@ export default async function TeamMembersPage({ searchParams }: PageProps<"/team
           )
         }
       />
-      <FilterBar params={["q", "departmentId", "role", "status"]}>
+      <FilterBar params={SHOW_DEPARTMENTS ? ["q", "departmentId", "role", "status"] : ["q", "role", "status"]}>
         <SearchInput placeholder="Search name, ID, email…" />
-        <FilterSelect param="departmentId" label="Department" options={departments.map((d) => ({ value: d.id, label: d.name }))} />
+        {SHOW_DEPARTMENTS && <FilterSelect param="departmentId" label="Department" options={departments.map((d) => ({ value: d.id, label: d.name }))} />}
         <FilterSelect param="role" label="Role" options={Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }))} />
         <FilterSelect
           param="status"
