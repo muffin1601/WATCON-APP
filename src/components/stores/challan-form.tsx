@@ -51,13 +51,13 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
   const [toLocationId, setTo] = useState<string | null>(initial.type === "RETURN_TO_STORE" ? (warehouses[0]?.id ?? null) : null);
   const [partyId, setParty] = useState<string | null>(null);
   const [poId, setPo] = useState<string | null>(null);
-  const [soId, setSo] = useState<string | null>(initial.soId);
+  const [soId, setSo] = useState<string | null>(() => initial.soId ?? (initial.itemBrandId ? null : autoSo(initial.type, initial.projectId)));
   /** Client delivery: a delivery address of the client's book; null = the order's own ship-to. */
   const [shipToAddressId, setShipTo] = useState<string | null>(null);
   /** Client delivery straight from the supplier (PO) to the client's site. */
   const [direct, setDirect] = useState(false);
   const [head, setHead] = useState({ dispatchDate: today, expectedDate: "", vehicleNo: "", transporter: "", lrNumber: "", driverName: "", driverPhone: "", senderName: "", receiverName: "", remarks: "" });
-  const [lines, setLines] = useState<Line[]>(() => (initial.itemBrandId ? [{ key: newId(), itemBrandId: initial.itemBrandId, quantity: initial.qty, remarks: "" }] : initial.soId ? soLines(initial.soId) : [{ key: newId(), itemBrandId: null, quantity: "", remarks: "" }]));
+  const [lines, setLines] = useState<Line[]>(() => (initial.itemBrandId ? [{ key: newId(), itemBrandId: initial.itemBrandId, quantity: initial.qty, remarks: "" }] : (initial.soId ?? autoSo(initial.type, initial.projectId)) ? soLines((initial.soId ?? autoSo(initial.type, initial.projectId))!) : [{ key: newId(), itemBrandId: null, quantity: "", remarks: "" }]));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -68,6 +68,17 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
     if (t === "ISSUE_TO_SITE") return warehouses[0]?.id ?? null;
     if (t === "SITE_TO_SITE") return null;
     return siteOf(pid) ?? (t === "RETURN_TO_STORE" ? null : (warehouses[0]?.id ?? null));
+  }
+  /** Sends and client deliveries follow the project's sales order: picked for you when the project has just one. */
+  function autoSo(t: ChallanType, pid: string | null): string | null {
+    if (t !== "ISSUE_TO_SITE" && t !== "CLIENT_DELIVERY") return null;
+    const list = data.sos.filter((x) => x.projectId === pid);
+    return list.length === 1 ? list[0]!.id : null;
+  }
+  /** Picks the order (or clears it) and fills the lines with what it still needs. */
+  function applySo(id: string | null) {
+    setSo(id);
+    if (id) setLines(soLines(id));
   }
   function soLines(id: string): Line[] {
     const so = data.sos.find((s) => s.id === id);
@@ -94,7 +105,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
   const po = data.pos.find((p) => p.id === poId);
   const poPending = new Map<string, string>();
   for (const l of po?.lines ?? []) if (cmpQty(l.pending, "0") > 0) poPending.set(l.itemBrandId, addQty(poPending.get(l.itemBrandId) ?? "0", l.pending));
-  const itemChoices = (type === "CLIENT_DELIVERY" && so ? options.filter((o) => soPending.has(o.id) && (!isDirect || !po || poPending.has(o.id))) : options).map((o) => ({
+  const itemChoices = ((type === "CLIENT_DELIVERY" || type === "ISSUE_TO_SITE") && so ? options.filter((o) => soPending.has(o.id) && (!isDirect || !po || poPending.has(o.id))) : options).map((o) => ({
     value: o.id,
     label: `${o.itemName} — ${o.brandName}`,
     hint: isDirect
@@ -127,7 +138,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
     setTo(t === "RETURN_TO_STORE" ? (warehouses[0]?.id ?? null) : null);
     setParty(null);
     setPo(null);
-    setSo(null);
+    applySo(autoSo(t, projectId));
     setShipTo(null);
     setDirect(false);
     setErrors({});
@@ -137,7 +148,7 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
     setProjectId(pid);
     setFrom(defaultFrom(type, pid));
     setPo(null);
-    setSo(null);
+    applySo(autoSo(type, pid));
     setShipTo(null);
   }
 
@@ -212,8 +223,8 @@ export function ChallanForm({ initial, lockProject, projects, locations, options
       </fieldset>
 
       <FormSection title="Route">
-        {type === "CLIENT_DELIVERY" && (
-          <Field id="ch-so" label="Sales order" required error={errors.soId} help={projectId && !projectSos.length ? "This project has no approved sales order with material to deliver." : "Lines are filled with the quantity still to deliver."} className="sm:col-span-2">
+        {(type === "CLIENT_DELIVERY" || type === "ISSUE_TO_SITE") && (
+          <Field id="ch-so" label="Sales order" required={type === "CLIENT_DELIVERY"} error={errors.soId} help={projectId && !projectSos.length ? "This project has no approved sales order with material still to send." : type === "ISSUE_TO_SITE" ? "Lines are filled with what the order still needs. Only its items can be sent to the site." : "Lines are filled with the quantity still to deliver."} className="sm:col-span-2">
             <SingleSelect
               id="ch-so"
               options={projectSos.map((s) => ({ value: s.id, label: s.number, hint: clients.find((c) => c.id === s.partyId)?.name }))}
