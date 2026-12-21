@@ -9,8 +9,8 @@ import { canAny } from "@/lib/permissions/definitions";
 import { assertProjectVisibleFs, DRIVING_SO, partiesById, requiredScopeFilter } from "@/modules/commercial/core.fs";
 import { TRIGGERS, type Trigger } from "@/modules/commercial/payment-terms";
 import type { Api } from "./client-account.types";
+import { raBilledTaxable, raBilledValue, soIdsWithAdvanceBill } from "./ra-billed";
 import { computeRaSettlement, readSettlementDocs } from "./ra-settlement.fs";
-import { RA_CERTIFIED } from "./shared";
 import { docs, readSoBills, soBillingPositionFs, soSiteReceivedByLineFs } from "./so-running-bill.fs";
 
 /**
@@ -24,8 +24,6 @@ import { docs, readSoBills, soBillingPositionFs, soSiteReceivedByLineFs } from "
 type D = DocumentData & { id: string };
 const m2 = (v: unknown) => dec.money(v ?? 0);
 const max0 = (v: string) => (cmpMoney(v, "0") > 0 ? v : "0.00");
-const certified = (s: unknown) => (RA_CERTIFIED as readonly string[]).includes(String(s));
-const raValue = (b: D) => addMoney(certified(b.status) ? m2(b.certifiedAmount) : m2(b.claimedAmount), m2(b.gstAmount));
 
 export const clientAccount: Api["clientAccount"] = async (actor, opts) => {
   if (!canAny(actor, "payments.view", "so.view", "rabill.view")) throw new ForbiddenError();
@@ -80,8 +78,10 @@ export const clientAccount: Api["clientAccount"] = async (actor, opts) => {
   const dispatchedValue = addMoney("0", ...material.map((l) => withGst(l.delivered, l.rate, l.gstRate)));
   const recvMap = new Map(siteRecv.flatMap((m) => [...m]));
   const receivedAtSiteValue = addMoney("0", ...material.map((l) => withGst(recvMap.get(l.soLineId) ?? "0", l.rate, l.gstRate)));
-  const runningBillValue = addMoney("0", ...raBills.map((b) => (certified(b.status) ? m2(b.certifiedAmount) : m2(b.claimedAmount))));
-  const runningBillTotal = addMoney("0", ...raBills.filter((b) => !["DRAFT", "INTERNAL_REVIEW"].includes(b.status)).map(raValue));
+  // A billed advance counts once: on the advance bill, not again inside later bills' recovered value.
+  const advSos = soIdsWithAdvanceBill(docs(billDocs));
+  const runningBillValue = addMoney("0", ...raBills.map((b) => raBilledTaxable(b, advSos)));
+  const runningBillTotal = addMoney("0", ...raBills.filter((b) => !["DRAFT", "INTERNAL_REVIEW"].includes(b.status)).map((b) => raBilledValue(b, advSos)));
 
   // Tally invoice records (reference only).
   const inv = docs(invDocs).filter((i) => i.status !== "CANCELLED" && (!opts.soId || i.soId === opts.soId));

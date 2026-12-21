@@ -12,6 +12,7 @@ import { requirePermission } from "@/modules/commercial/core";
 import { clientAccount, type ClientAccount } from "@/modules/sales/client-account";
 import { computeRaSettlement, readSettlementDocs } from "@/modules/sales/ra-settlement.fs";
 import { tallySummary } from "@/modules/sales/invoice-record";
+import { raBilledTaxable, soIdsWithAdvanceBill } from "@/modules/sales/ra-billed";
 import { getMrp } from "@/modules/planning/service";
 import type { LedgerEntry } from "./accounts";
 import { sumFinancials, type ProjectFinancials } from "./finance-core";
@@ -110,12 +111,15 @@ export async function projectFinancialsFs(orgId: string, projectIds: string[]): 
   const activeSoCpos = new Set(sos.filter((s) => SO_ACTIVE.includes(s.status) && s.clientPoId).map((s) => s.clientPoId as string));
   for (const c of cpos) if (["ACTIVE", "COMPLETED", "CLOSED"].includes(c.status) && !activeSoCpos.has(c.id)) { const x = f(c.projectId); if (x) x.contractValue = addMoney(x.contractValue, m2(c.total)); }
   for (const s of sos) if (SO_ACTIVE.includes(s.status)) { const x = f(s.projectId); if (x) x.contractValue = addMoney(x.contractValue, m2(s.total)); }
+  // A billed advance counts once: on the advance bill, not again inside later bills' recovered value.
+  const advSos = soIdsWithAdvanceBill(ras);
   for (const r of ras) {
     const x = f(r.projectId);
     if (!x || !RA_CERTIFIED.includes(r.status)) continue;
-    x.billed = addMoney(x.billed, m2(r.certifiedAmount), m2(r.gstAmount));
-    x.billedTaxable = addMoney(x.billedTaxable, m2(r.certifiedAmount));
-    x.certified = addMoney(x.certified, m2(r.certifiedAmount));
+    const taxable = raBilledTaxable(r, advSos);
+    x.billed = addMoney(x.billed, taxable, m2(r.gstAmount));
+    x.billedTaxable = addMoney(x.billedTaxable, taxable);
+    x.certified = addMoney(x.certified, taxable);
   }
   for (const p of pays) {
     const x = f(p.projectId);
@@ -285,7 +289,9 @@ export async function projectAccountsDashboardFs(actor: Actor, projectId: string
   }
   const otherExpenses = addMoney(ZERO, ...approved.flatMap((b) => [m2(b.charges), ...((b.lines ?? []) as DocumentData[]).filter((l) => !l.itemBrandId).map((l) => m2(l.taxable))]));
   const contractTaxable = addMoney(ZERO, ...sos.docs.filter((s) => SO_ACTIVE.includes(s.get("status"))).map((s) => m2(s.get("taxable"))));
-  const rev = addMoney(ZERO, ...ras.docs.filter((r) => RA_CERTIFIED.includes(r.get("status"))).map((r) => m2(r.get("certifiedAmount"))));
+  const raDocs = ras.docs.map(withId);
+  const advSos = soIdsWithAdvanceBill(raDocs);
+  const rev = addMoney(ZERO, ...raDocs.filter((r) => RA_CERTIFIED.includes(r.status)).map((r) => raBilledTaxable(r, advSos)));
   const materialCost = costMap.get(projectId) ?? ZERO;
   const estProfit = subMoney(contractTaxable, addMoney(materialCost, otherExpenses, estRemaining));
   const actual = cmpMoney(rev, "0") > 0 ? subMoney(rev, addMoney(materialCost, otherExpenses)) : null;

@@ -507,6 +507,13 @@ export const salesOrderAction: Api["salesOrderAction"] = async (actor, id, actio
         if (((cur.lines ?? []) as DocumentData[]).some((l) => (l.deliveredQty ?? 0) > 0)) throw new ValidationError("Material has already been delivered against this order, so it cannot be cancelled. Close it instead.");
         const challans = await tx.get(col(orgId, COL.challans).where("soId", "==", id));
         if (challans.docs.some((c) => c.get("status") !== "CANCELLED")) throw new ValidationError("Delivery challans exist for this order. Cancel them first.");
+        // A cancelled order leaves the contract, so its bills and client money must not stay live against it
+        // (they would still count as billed / received, above the contract).
+        const [raBills, receipts] = await Promise.all([tx.get(col(orgId, COL.raBills).where("soId", "==", id)), tx.get(col(orgId, COL.payments).where("soId", "==", id))]);
+        const liveBills = raBills.docs.filter((b) => b.get("status") !== "CANCELLED");
+        if (liveBills.length) throw new ValidationError(`Running bills exist for this order (${liveBills.map((b) => `RA-${b.get("raNumber")} ${b.get("number")}`).join(", ")}). Cancel them first.`);
+        const liveReceipts = receipts.docs.filter((p) => p.get("direction") === "IN" && p.get("status") === "POSTED" && !p.get("refundOfId") && (p.get("amount") ?? 0) + (p.get("tdsAmount") ?? 0) > (p.get("refundedAmount") ?? 0));
+        if (liveReceipts.length) throw new ValidationError(`Client receipts are recorded against this order (${liveReceipts.map((p) => p.get("number")).join(", ")}). Cancel them (and record them again against the right order) or refund them first.`);
         const withdraw = await prepareWithdrawPending(tx, orgId, id, "Sales order cancelled");
         const resIds = await soReservations(tx, orgId, id);
         const commitReq = await prepareRequirementSync(tx, orgId, actor.id, so.projectId, { soOverrides: new Map([[id, { ...cur, status: "CANCELLED" }]]) });

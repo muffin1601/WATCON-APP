@@ -26,8 +26,8 @@ export type ProjectFinancials = {
 
 export const KPI_HELP = {
   contractValue: "Total value (incl. GST) of active, completed or closed client purchase orders, plus approved sales orders not linked to a client PO — after revisions and amendments.",
-  billed: "Running bills certified by the client (incl. GST). There is no invoice system.",
-  certified: "Gross value certified by the client on running bills.",
+  billed: "Running bills certified by the client (incl. GST). An advance billed on an advance bill is counted once — not again when later bills recover it. There is no invoice system.",
+  certified: "Value certified by the client on running bills (excl. GST). An advance billed on an advance bill is counted once — not again when later bills recover it.",
   received: "Client receipts recorded against this project (cash/bank + TDS deducted by the client).",
   receivable: "Certified running bills' net payable minus the client payments applied to them (oldest bill first). Invoices are records only.",
   committed: "Purchase orders approved or later (incl. GST), excluding drafts, rejected and cancelled orders.",
