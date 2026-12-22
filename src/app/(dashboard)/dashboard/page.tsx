@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { MyWork } from "@/components/insights/my-work";
 import { QUICK_ACTIONS, type QuickActionKey } from "@/components/layout/quick-actions";
 import { StatusBadge } from "@/components/shared/badges";
 import { PageHeader } from "@/components/shared/page-header";
@@ -103,8 +102,6 @@ export default async function DashboardPage({ searchParams }: PageProps<"/dashbo
           ))}
         </div>
       )}
-
-      <MyWork user={user} />
 
       {links.length > 0 && (
         <nav aria-label="Shortcuts" className="mb-6">
