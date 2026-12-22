@@ -34,7 +34,7 @@ export async function MyWork({ user }: { user: Actor }) {
   return (
     <section aria-label="My work" className="mb-6 rounded-xl border bg-card">
       <h2 className="border-b px-5 py-3 text-sm font-semibold">My work</h2>
-      <div className="grid gap-px bg-border sm:grid-cols-3">
+      <div className={`grid gap-px overflow-hidden rounded-b-xl bg-border ${tiles.length === 3 ? "sm:grid-cols-3" : tiles.length === 2 ? "sm:grid-cols-2" : ""}`}>
         {tiles.map((t) => (
           <Link key={t.href} href={t.href} className="flex items-center gap-3 bg-card px-5 py-4 hover:bg-muted/40">
             <t.icon className={t.tone ? "size-5 text-amber-600" : "size-5 text-muted-foreground"} aria-hidden />
